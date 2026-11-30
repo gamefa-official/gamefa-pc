@@ -272,6 +272,7 @@ pub struct Presenter {
 /// How long the end of an English line is remembered (a translation can come minutes late: the
 /// first one, while the offline model downloads).
 const ENDED_KEEP: Duration = Duration::from_secs(3600);
+const MIN_SHOW: Duration = Duration::from_millis(400);
 
 impl Presenter {
     /// A translation is ready; false (dropped) when its line was cleared by a page meanwhile.
@@ -304,7 +305,8 @@ impl Presenter {
                     let end = self.ended.get(&(area.clone(), s.seq)).copied().or_else(|| self.pending.get(&area).filter(|p| p.0 > s.seq).map(|p| p.1));
                     end.is_some_and(|end| {
                         let lag = s.shown_at.saturating_duration_since(s.en_start).min(MAX_LAG);
-                        now >= end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start))
+                        // (Gamefa, owner 2026-11-30: no flicker: every line stays MIN_SHOW at the least)
+                        now >= (end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start))).max(s.shown_at + MIN_SHOW)
                     })
                 }
             };
@@ -383,6 +385,17 @@ mod presenter_tests {
     const A: &str = "subtitles";
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_line_stays_400_ms_at_the_least() {
+        let t = Instant::now();
+        let mut p = Presenter::default();
+        p.ready(A, 1, t);
+        p.tick(t + ms(100));
+        p.ended(A, 1, t + ms(120));
+        assert_eq!(p.tick(t + ms(490)), vec![]);
+        assert_eq!(p.tick(t + ms(500)), vec![Act::Hide { area: A.into() }]);
     }
 
     #[test]

@@ -695,6 +695,14 @@ impl Default for ProfileOpts {
     }
 }
 
+/// The subtitles' Persian above the game's own: its bottom at 0.77 of the picture, over GTA VI's highest line.
+fn gamefa_above_subtitles(a: &mut Area) {
+    a.placement = "custom".into();
+    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.57, 0.80, 0.20);
+    a.out_valign = "bottom".into();
+    a.out_halign = "center".into();
+}
+
 /// GTA VI's game pages (pages/gta6.js `pages.option`).
 const GTA6_PAGES: [&str; 4] = ["wasted", "pause_menu", "game_notices", "weapon_wheel"];
 
@@ -1067,17 +1075,15 @@ impl Config {
                 self.profile_opts.more.insert(k.clone(), on);
             }
         }
-        // Gamefa PC 0.1.59 (owner 2026-11-30, F095: the Persian and the English unreadable on each other): the
-        // subtitles' Persian on a dark box unless the player chose another background («ظاهر زیرنویس» › «پس‌زمینه»)
+        // Gamefa PC 0.1.60 (owner 2026-11-30, F096: "show it above the English subtitle, without a background, no
+        // jumping"): the subtitles' Persian in one fixed place above the game's subtitles, not placed by the English as
+        // read (it landed on a line of a stack); no box behind it unless the player chose one
         if active.game == "gta6" {
-            let style = self.style.clone();
-            for a in self.areas.iter_mut().filter(|a| a.id == "subtitles" && a.background == "none") {
-                let mut st = a.style.clone().unwrap_or_else(|| style.clone());
-                st.bg_color = "#000000".into();
-                st.bg_opacity = 0.65;
-                st.padding = st.padding.max(6.0);
-                a.style = Some(st);
-                a.background = String::new();
+            for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
+                a.background = "none".into();
+                if a.placement != "custom" {
+                    gamefa_above_subtitles(a);
+                }
             }
         }
         if let Some(look) = self.gamefa_look.clone().filter(|_| active.game == "gta6") {
@@ -1522,6 +1528,7 @@ impl GamefaLook {
             let mut st = a.style.clone().unwrap_or_else(|| style.clone());
             st.bg_color = "#000000".into();
             st.bg_opacity = o;
+            a.background = if o > 0.0 { String::new() } else { "none".into() };
             if o > 0.0 && st.padding < 6.0 {
                 st.padding = 6.0;
             }
@@ -1536,7 +1543,7 @@ impl GamefaLook {
                 a.out_valign = if top { "top" } else { "middle" }.into();
                 a.out_halign = "center".into();
             }
-            "game" => a.placement = "above_text".into(),
+            "game" => gamefa_above_subtitles(a),
             _ => {}
         }
     }
@@ -1547,15 +1554,12 @@ mod gamefa_look_tests {
     use super::*;
 
     #[test]
-    fn the_subtitles_have_a_dark_box_and_are_the_only_area_on() {
+    fn the_subtitles_persian_is_above_the_english_without_a_box() {
         let mut c = Config::default();
         c.normalize();
         let a = c.areas.iter().find(|a| a.id == "subtitles").expect("subtitles");
-        assert_eq!((a.background.as_str(), a.style.as_ref().unwrap().bg_opacity), ("", 0.65));
+        assert_eq!((a.background.as_str(), a.placement.as_str(), a.out_valign.as_str()), ("none", "custom", "bottom"));
         assert!(c.areas.iter().all(|a| a.enabled == (a.id == "subtitles")));
-        c.gamefa_look = Some(GamefaLook { bg: "none".into(), ..GamefaLook::default() });
-        c.normalize();
-        assert_eq!(c.areas.iter().find(|a| a.id == "subtitles").unwrap().style.as_ref().unwrap().bg_opacity, 0.0);
     }
 
     #[test]
@@ -1571,6 +1575,7 @@ mod gamefa_look_tests {
         assert_eq!(a.style.as_ref().unwrap().bg_opacity, 0.9);
         c.gamefa_look.as_mut().unwrap().place = "game".into();
         c.normalize();
-        assert_eq!(c.areas.iter().find(|a| a.id == "subtitles").unwrap().placement, "above_text");
+        let a = c.areas.iter().find(|a| a.id == "subtitles").unwrap();
+        assert_eq!((a.placement.as_str(), a.out_y + a.out_h < 0.78), ("custom", true));
     }
 }
