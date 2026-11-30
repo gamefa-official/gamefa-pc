@@ -1,0 +1,16 @@
+{
+  "name": "legacy-tv-page",
+  "private": true,
+  "description": "Makes web/legacy/: the TV page for TVs with an old browser (LG webOS 3 and 4: Chromium 38 and 53)",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@babel/core": "7.26.0",
+    "@babel/preset-env": "7.26.0",
+    "core-js-bundle": "3.39.0",
+    "regenerator-runtime": "0.14.1",
+    "url-search-params-polyfill": "8.2.5",
+    "whatwg-fetch": "3.6.20"
+  }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "vi-translator-psn"
+description = "PS5 Remote Play's shared side for VI Translator: the PSN sign-in that gives the account ID, the linked PS5's keys, the Link Device PIN and why linking failed. chiaki-ng itself (finding, linking, streaming) is built by each app"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[dependencies]
+base64 = "0.23.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Android: HTTPS checked against Mozilla's root certificates, as the core's own downloads (the
+# system's verifier needs a JNI setup a UniFFI library can't do)
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1.0.12"

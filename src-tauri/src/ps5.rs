@@ -1,0 +1,708 @@
+//! Gamefa (owner 2026-11-22: "no capture card; the second account to Remote Play, without Sony's sign-in, in a
+//! section of the app: the account, then pair, exactly as Android"): the PS5 connection of Gamefa PC.
+//!
+//! 1. The second account's PSN Online ID -> its account ID by gamefa.com (gamefa::psn_lookup), as the phone
+//!    app does; 2. the PS5 found on the home network (the console's own discovery: SRCH on UDP 9302);
+//! 3. its Pair Device PIN -> gamefa-chiaki (chiaki-ng with Gamefa's command line: regist / wakeup /
+//!    stream --ps5) pairs and keeps the keys here (gamefa-ps5.json); 4. «شروع»: the PS5 woken if it rests,
+//!    the game opened in gamefa-chiaki's window, and that window becomes this app's source.
+
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+/// The PS5's discovery port and protocol version (as chiaki's discovery)
+const PS5_PORT: u16 = 9302;
+const PROTOCOL: &str = "00030010";
+/// gamefa-chiaki's own settings profile (apart from a chiaki-ng the player may have) and so its window's
+/// title ("chiaki-ng:<profile>"): this app's source
+const PROFILE: &str = "gamefa";
+pub const CHIAKI_WINDOW: &str = "chiaki-ng:gamefa";
+
+/// A console that answered on the home network.
+#[derive(Serialize, Clone, Debug)]
+pub struct Console {
+    pub host: String,
+    pub name: String,
+    /// "on" (ready) or "standby" (rest mode)
+    pub status: String,
+    pub id: String,
+}
+
+/// The paired PS5 and what gamefa-chiaki needs to reach it.
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Paired {
+    pub host: String,
+    pub nickname: String,
+    pub mac: String,
+    pub online_id: String,
+    pub regist_key_hex: String,
+    pub morning: String,
+    /// the second account's Account-ID (base64), kept for pairing again
+    pub account: String,
+}
+
+fn paired_path(data: &Path) -> PathBuf {
+    data.join("gamefa-ps5.json")
+}
+
+pub fn load(data: &Path) -> Paired {
+    std::fs::read_to_string(paired_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+pub fn save(data: &Path, p: &Paired) {
+    if let Ok(s) = serde_json::to_string(p) {
+        let _ = std::fs::write(paired_path(data), s);
+    }
+}
+
+pub fn forget(data: &Path) {
+    let _ = std::fs::remove_file(paired_path(data));
+}
+
+/// Where gamefa-chiaki is: <settings>/chiaki/…/chiaki.exe (the portable build's folder, as unpacked)
+pub fn chiaki_exe(data: &Path) -> PathBuf {
+    let name = if cfg!(windows) { "chiaki.exe" } else { "chiaki" };
+    let root = data.join("chiaki");
+    let direct = root.join(name);
+    if direct.exists() {
+        return direct;
+    }
+    for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        let p = e.path().join(name);
+        if p.exists() {
+            return p;
+        }
+    }
+    direct
+}
+
+/// gamefa's description of the current gamefa-chiaki build: {version, url, sha256, size, sig}
+const CHIAKI_JSON: &str = "https://play.gamefa.com/gtr/dl/chiaki.json";
+
+/// gamefa-chiaki's description on gamefa's server (chiaki.json).
+fn chiaki_json(c: &reqwest::blocking::Client) -> Result<serde_json::Value, String> {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // (Gamefa PC 0.1.39: else from gamefa's server as it is now, app.gamefa.com or app.diginoy.com)
+    c.get(format!("{CHIAKI_JSON}?t={t}"))
+        .send()
+        .and_then(|r| r.error_for_status())
+        .and_then(|r| r.json())
+        .or_else(|_| c.get(format!("{}/dl/chiaki.json?t={t}", vi_translator_core::gamefa_net::base())).send().and_then(|r| r.error_for_status()).and_then(|r| r.json()))
+        .map_err(|_| "برنامهٔ ریموت روی سرور گیمفا پیدا نشد؛ کمی بعد دوباره امتحان کنید.".to_string())
+}
+
+/// The gamefa-chiaki version unpacked here ("" for one from before Gamefa PC 0.1.43, which didn't write it down).
+fn chiaki_version_path(data: &Path) -> PathBuf {
+    data.join("chiaki-version.txt")
+}
+
+/// Gamefa PC 0.1.43 (owner 2026-11-24: "the remote window sometimes shows chiaki's logo: only Gamefa's, always"; the
+/// logo is now in gamefa-chiaki itself): gamefa-chiaki was fetched once and never again, so a new build on gamefa's
+/// server is fetched by itself (at start and every 12 hours), unpacked beside the old one and swapped in only when the
+/// remote isn't running (else tried again later). Only for a PC that has it already.
+pub fn update_chiaki(data: &Path) {
+    if !chiaki_exe(data).exists() {
+        return;
+    }
+    let Ok(c) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(1800)).build() else { return };
+    let Ok(j) = chiaki_json(&c) else { return };
+    let have = std::fs::read_to_string(chiaki_version_path(data)).unwrap_or_default();
+    let want = j["version"].as_str().unwrap_or("");
+    if want.is_empty() || have.trim() == want {
+        return;
+    }
+    #[cfg(windows)]
+    if crate::capture::find_window(CHIAKI_WINDOW).is_some_and(|h| h != 0) {
+        return;
+    }
+    let _ = fetch_chiaki(data, &|_| {});
+}
+
+/// Gamefa: gamefa-chiaki fetched from gamefa's server (its zip checked against Gamefa's key, the same as the app's own
+/// updates) and unpacked beside the settings. `progress` gets the percent.
+pub fn fetch_chiaki(data: &Path, progress: &dyn Fn(u32)) -> Result<(), String> {
+    use std::io::Read as _;
+    let c = reqwest::blocking::Client::builder().timeout(Duration::from_secs(1800)).build().map_err(|e| e.to_string())?;
+    let j = chiaki_json(&c)?;
+    let (url, version, sig) = (j["url"].as_str().unwrap_or(""), j["version"].as_str().unwrap_or(""), j["sig"].as_str().unwrap_or(""));
+    if url.is_empty() || sig.is_empty() {
+        return Err("برنامهٔ ریموت هنوز آماده نیست.".into());
+    }
+    let mut r = c.get(url).send().and_then(|r| r.error_for_status()).map_err(|_| "دانلود برنامهٔ ریموت انجام نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    let total = r.content_length().unwrap_or(0);
+    let mut bytes = Vec::with_capacity(total as usize);
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = r.read(&mut buf).map_err(|_| "دانلود برنامهٔ ریموت نیمه‌کاره ماند؛ دوباره امتحان کنید.".to_string())?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        if total > 0 {
+            progress((bytes.len() as u64 * 100 / total) as u32);
+        }
+    }
+    crate::updater::verify_gamefa(&crate::updater::signed_text("gamefa-chiaki-windows-x64.zip", version, &bytes), sig)
+        .map_err(|_| "فایل برنامهٔ ریموت امضای گیمفا را نداشت؛ نصب نشد.".to_string())?;
+    // (0.1.43: unpacked beside the one in use, then swapped: a remote that's running keeps its files)
+    let root = data.join("chiaki");
+    let fresh = data.join("chiaki.new");
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
+    let zip = data.join("gamefa-chiaki.zip");
+    std::fs::write(&zip, &bytes).map_err(|e| e.to_string())?;
+    // (Windows 10 and 11 have bsdtar, which unpacks a zip)
+    let mut tar = Command::new("tar");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        tar.creation_flags(0x0800_0000);
+    }
+    let ok = tar.arg("-xf").arg(&zip).arg("-C").arg(&fresh).status().map(|s| s.success()).unwrap_or(false);
+    let _ = std::fs::remove_file(&zip);
+    let unpacked = |dir: &Path| {
+        let name = if cfg!(windows) { "chiaki.exe" } else { "chiaki" };
+        dir.join(name).exists() || std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.path().join(name).exists())
+    };
+    if !ok || !unpacked(&fresh) {
+        let _ = std::fs::remove_dir_all(&fresh);
+        return Err("باز کردن برنامهٔ ریموت انجام نشد.".into());
+    }
+    let old = data.join("chiaki.old");
+    let _ = std::fs::remove_dir_all(&old);
+    if root.exists() && std::fs::rename(&root, &old).is_err() {
+        let _ = std::fs::remove_dir_all(&fresh);
+        return Err("برنامهٔ ریموت باز است؛ آن را ببندید و دوباره امتحان کنید.".into());
+    }
+    if std::fs::rename(&fresh, &root).is_err() {
+        let _ = std::fs::rename(&old, &root);
+        return Err("باز کردن برنامهٔ ریموت انجام نشد.".into());
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    let _ = std::fs::write(chiaki_version_path(data), version);
+    Ok(())
+}
+
+/// "HTTP/1.1 200 Ok\nhost-id:…\nhost-name:…\nhost-type:PS5\n…" -> the console
+fn parse(reply: &str, from: Ipv4Addr) -> Option<Console> {
+    let mut lines = reply.lines();
+    let first = lines.next()?;
+    let status = if first.contains(" 200") {
+        "on"
+    } else if first.contains(" 620") {
+        "standby"
+    } else {
+        return None;
+    };
+    let mut name = String::new();
+    let mut id = String::new();
+    let mut kind = String::new();
+    for l in lines {
+        if let Some((k, v)) = l.split_once(':') {
+            match k.trim() {
+                "host-name" => name = v.trim().to_string(),
+                "host-id" => id = v.trim().to_string(),
+                "host-type" => kind = v.trim().to_string(),
+                _ => {}
+            }
+        }
+    }
+    if !kind.eq_ignore_ascii_case("PS5") {
+        return None;
+    }
+    Some(Console { host: from.to_string(), name: if name.is_empty() { "PS5".into() } else { name }, status: status.into(), id })
+}
+
+/// The PS5s on the home network (asked by broadcast, and at `also` directly), within `wait`.
+pub fn discover(also: Option<&str>, wait: Duration) -> Vec<Console> {
+    let Ok(sock) = UdpSocket::bind(("0.0.0.0", 0)) else { return Vec::new() };
+    let _ = sock.set_broadcast(true);
+    let _ = sock.set_read_timeout(Some(Duration::from_millis(200)));
+    let msg = format!("SRCH * HTTP/1.1\ndevice-discovery-protocol-version:{PROTOCOL}\n");
+    let mut found: Vec<Console> = Vec::new();
+    let until = Instant::now() + wait;
+    let mut next_send = Instant::now();
+    let mut buf = [0u8; 2048];
+    while Instant::now() < until {
+        if Instant::now() >= next_send {
+            let _ = sock.send_to(msg.as_bytes(), (Ipv4Addr::BROADCAST, PS5_PORT));
+            if let Some(h) = also.and_then(|h| h.parse::<Ipv4Addr>().ok()) {
+                let _ = sock.send_to(msg.as_bytes(), (h, PS5_PORT));
+            }
+            next_send = Instant::now() + Duration::from_millis(600);
+        }
+        if let Ok((n, SocketAddr::V4(from))) = sock.recv_from(&mut buf) {
+            if let Some(c) = parse(&String::from_utf8_lossy(&buf[..n]), *from.ip()) {
+                if !found.iter().any(|x| x.host == c.host) {
+                    found.push(c);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Gamefa PC 0.1.10 (owner 2026-11-23: "after the 8-digit number it says not connected, get the number again;
+/// I took it several times"): gamefa-chiaki reads its options only BEFORE the command (Qt's
+/// ParseAsPositionalArguments, as chiaki-ng's own `chiaki --registkey … stream <nickname> <host>`): after it they
+/// were taken as names, so regist got no host, no PIN and no --out file, and every pairing ended as «وصل نشد»
+/// (wakeup and stream the same). Every option first, then the command, then the stream's nickname and host.
+fn regist_args(host: &str, account: &str, pin: &str, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = ["--ps5", "--host", host, "--accountid", account, "--pin", pin, "--out"].iter().map(|s| std::ffi::OsString::from(*s)).collect();
+    a.push(out.as_os_str().to_owned());
+    a.push("regist".into());
+    a
+}
+
+fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
+    ["--ps5", "--host", host, "--registkeyhex", regist_key_hex, "wakeup"].iter().map(|s| s.to_string()).collect()
+}
+
+/// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
+/// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
+/// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
+/// `--fullscreen`, so the subtitles at the bottom are never cut off.
+fn fill_option() -> &'static str {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        if h > 0 && w as f64 / h as f64 > 1.95 {
+            return "--fullscreen";
+        }
+    }
+    "--zoom"
+}
+
+fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String> {
+    let res = if resolution == 720 { "720" } else { "1080" };
+    let fps = if fps == 30 { "30" } else { "60" };
+    let nickname = if p.nickname.is_empty() { "PS5" } else { p.nickname.as_str() };
+    // (--exit-app-on-stream-exit, owner 2026-11-23: "closing the chiaki window closes it fully": not back to its own window)
+    ["--profile", PROFILE, "--ps5", "--registkeyhex", &p.regist_key_hex, "--morning", &p.morning, "--resolution", res, "--fps", fps, "--exit-app-on-stream-exit", fill, "stream", nickname, &p.host]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// Gamefa PC 0.1.15 (owner 2026-11-23: "chiaki's icon isn't nice: Gamefa's icon in another colour"; a PlayStation logo
+/// would be Sony's trademark): gamefa-chiaki's window gets Gamefa's icon in blue (its title bar, the taskbar, Alt+Tab),
+/// set from here as soon as the window is there (no new gamefa-chiaki build), for a minute (a new window too).
+#[cfg(windows)]
+pub fn brand_window() {
+    const ICON: &[u8] = include_bytes!("../icons/chiaki-icon.png");
+    std::thread::spawn(|| {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, SendMessageW, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, WM_SETICON};
+        let mut done: Vec<isize> = Vec::new();
+        for _ in 0..120 {
+            std::thread::sleep(Duration::from_millis(500));
+            let Some(hwnd) = crate::capture::find_window(CHIAKI_WINDOW) else { continue };
+            if hwnd == 0 {
+                continue;
+            }
+            // (0.1.19: full screen, kept so for the minute: chiaki puts its window back after its own full screen)
+            cover_screen(HWND(hwnd as *mut _));
+            if done.contains(&hwnd) {
+                continue;
+            }
+            done.push(hwnd);
+            let h = HWND(hwnd as *mut _);
+            for (which, size) in [(ICON_BIG, 48), (ICON_SMALL, 16)] {
+                // (a PNG inside an icon resource: Windows Vista and later)
+                if let Ok(icon) = unsafe { CreateIconFromResourceEx(ICON, true, 0x0003_0000, size, size, LR_DEFAULTCOLOR) } {
+                    unsafe {
+                        SendMessageW(h, WM_SETICON, Some(WPARAM(which as usize)), Some(LPARAM(icon.0 as isize)));
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn brand_window() {}
+
+/// Gamefa PC 0.1.19 (owner 2026-11-23, picture F010: "the taskbar shows; «شروع بازی» must be a whole full screen, no green
+/// line or margin at the top"): chiaki-ng goes full screen for --zoom, then shows its window again as a normal one
+/// (its RunStream: main_window.show() after the full screen), so the title bar and the taskbar stayed. Its window is
+/// made borderless over its monitor's whole rectangle and brought to the front (Windows then hides the taskbar, as for a
+/// game), unless it already is.
+#[cfg(windows)]
+fn cover_screen(h: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GetWindowRect, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_SHOWWINDOW,
+        WS_CAPTION, WS_THICKFRAME,
+    };
+    unsafe {
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(m, &mut mi).as_bool() {
+            return;
+        }
+        let r = mi.rcMonitor;
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let framed = style & ((WS_CAPTION.0 | WS_THICKFRAME.0) as isize) != 0;
+        let mut now = RECT::default();
+        let _ = GetWindowRect(h, &mut now);
+        if !framed && now.left == r.left && now.top == r.top && now.right == r.right && now.bottom == r.bottom {
+            return;
+        }
+        if framed {
+            SetWindowLongPtrW(h, GWL_STYLE, style & !((WS_CAPTION.0 | WS_THICKFRAME.0) as isize));
+        }
+        let _ = SetWindowPos(h, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+/// Gamefa PC 0.1.15 (owner 2026-11-23: "«شروع بازی» opens another chiaki window when one is open: the old one should
+/// close, then the new one open"): every gamefa-chiaki window (its own profile's title) asked to close, and its
+/// process ended if it is still there after 3 s. True when one was there. (Two windows of the same title could
+/// also leave the picture read from the old, disconnected one.)
+#[cfg(windows)]
+fn close_running() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
+    let start = Instant::now();
+    let mut asked: Vec<isize> = Vec::new();
+    while let Some(hwnd) = crate::capture::find_window(CHIAKI_WINDOW).filter(|h| *h != 0) {
+        let h = HWND(hwnd as *mut _);
+        if start.elapsed() > Duration::from_secs(6) {
+            break; // (cannot be ended: let the new one start anyway)
+        }
+        if start.elapsed() > Duration::from_secs(3) {
+            let mut pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                if pid != 0 {
+                    if let Ok(proc_) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                        let _ = TerminateProcess(proc_, 0);
+                        let _ = CloseHandle(proc_);
+                    }
+                }
+            }
+        } else if !asked.contains(&hwnd) {
+            unsafe {
+                let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+            asked.push(hwnd);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    !asked.is_empty()
+}
+
+#[cfg(not(windows))]
+fn close_running() -> bool {
+    false
+}
+
+/// Gamefa PC 0.1.15 (owner 2026-11-23: "closing the chiaki window: closed fully, no sleep message"): gamefa-chiaki's
+/// own profile (Qt's settings in the registry: HKCU\Software\Chiaki\Chiaki-gamefa) set to do nothing when the
+/// stream ends: no «put the PS5 to sleep?» question, the PS5 stays as it is.
+#[cfg(windows)]
+fn quiet_disconnect() {
+    use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+    let v: Vec<u16> = "nothing".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let _ = RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            windows::core::w!("Software\\Chiaki\\Chiaki-gamefa\\settings"),
+            windows::core::w!("disconnect_action"),
+            REG_SZ.0,
+            Some(v.as_ptr() as *const core::ffi::c_void),
+            (v.len() * 2) as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn quiet_disconnect() {}
+
+/// gamefa-chiaki's command, without a console window of its own
+fn chiaki(data: &Path) -> Result<Command, String> {
+    let exe = chiaki_exe(data);
+    if !exe.exists() {
+        return Err("برنامهٔ ریموت (gamefa-chiaki) هنوز روی این کامپیوتر نیست.".into());
+    }
+    #[allow(unused_mut)]
+    let mut c = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    Ok(c)
+}
+
+/// Pair with the PS5 at `host` by its Pair Device PIN: the keys kept here.
+pub fn pair(data: &Path, host: &str, online_id: &str, account: &str, pin: &str) -> Result<Paired, String> {
+    let pin: String = pin.chars().filter(|c| c.is_ascii_digit()).collect();
+    if pin.len() != 8 {
+        return Err("عدد Pair Device باید ۸ رقم باشد.".into());
+    }
+    let out = data.join("chiaki-regist.json");
+    let _ = std::fs::remove_file(&out);
+    // (what gamefa-chiaki said, kept beside the settings for the next problem: chiaki-regist.log)
+    let log = std::fs::File::create(data.join("chiaki-regist.log")).ok();
+    let mut cmd = chiaki(data)?;
+    cmd.args(regist_args(host, account, &pin, &out));
+    if let Some(f) = log {
+        if let Ok(f2) = f.try_clone() {
+            cmd.stdout(f).stderr(f2);
+        }
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("برنامهٔ ریموت باز نشد: {e}"))?;
+    let until = Instant::now() + Duration::from_secs(80);
+    loop {
+        if let Ok(Some(_)) = child.try_wait() {
+            break;
+        }
+        if Instant::now() > until {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let answer = std::fs::read_to_string(&out).ok();
+    let j: serde_json::Value = answer.as_deref().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let _ = std::fs::remove_file(&out);
+    if answer.is_none() {
+        return Err("برنامهٔ ریموت جواب نداد. برنامهٔ گیمفا را ببندید، دوباره باز کنید و با عدد تازهٔ Pair Device دوباره امتحان کنید.".into());
+    }
+    if j["ok"].as_bool() != Some(true) {
+        return Err(match j["error"].as_str() {
+            Some("timeout") => "PS5 جواب نداد. روشن باشد، روی همین شبکه باشد و صفحهٔ Pair Device باز باشد.".into(),
+            Some("args") => "آیدی یا عدد درست نبود.".into(),
+            _ => "PS5 وصل نشد. عدد Pair Device را دوباره بگیرید (هر عدد ۵ دقیقه کار می‌کند) و مطمئن شوید در PS5 با همان حسابی وارد شده‌اید که آیدی‌اش را این‌جا نوشتید: حساب اصلی (دستهٔ PS5 وصل به کامپیوتر) یا حساب دوم (دسته وصل به PS5).".into(),
+        });
+    }
+    let p = Paired {
+        host: host.into(),
+        nickname: j["nickname"].as_str().unwrap_or("PS5").into(),
+        mac: j["mac"].as_str().unwrap_or("").into(),
+        online_id: online_id.into(),
+        regist_key_hex: j["regist_key_hex"].as_str().unwrap_or("").into(),
+        morning: j["morning"].as_str().unwrap_or("").into(),
+        account: account.into(),
+    };
+    if p.regist_key_hex.is_empty() || p.morning.is_empty() {
+        return Err("PS5 کلید وصل شدن را نداد؛ دوباره امتحان کنید.".into());
+    }
+    save(data, &p);
+    Ok(p)
+}
+
+/// «شروع»: the paired PS5 woken if it rests (and found again if its address changed), then the game in
+/// gamefa-chiaki's window.
+pub fn start(data: &Path, resolution: u32, fps: u32) -> Result<String, String> {
+    let mut p = load(data);
+    if p.regist_key_hex.is_empty() {
+        return Err("اول PS5 را وصل کنید.".into());
+    }
+    quiet_disconnect();
+    // (the old window first; the PS5 a moment to let its session go)
+    if close_running() {
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    let mut seen = discover(Some(&p.host), Duration::from_millis(1500));
+    if !seen.iter().any(|c| c.host == p.host) {
+        // (the router may have given the PS5 another address: the one PS5 on the network, if only one)
+        if let [only] = seen.as_slice() {
+            p.host = only.host.clone();
+            save(data, &p);
+        }
+    }
+    let rests = seen.iter().any(|c| c.host == p.host && c.status == "standby");
+    if rests {
+        let _ = chiaki(data)?.args(wakeup_args(&p.host, &p.regist_key_hex)).status();
+        let until = Instant::now() + Duration::from_secs(40);
+        while Instant::now() < until {
+            seen = discover(Some(&p.host), Duration::from_millis(1500));
+            if seen.iter().any(|c| c.host == p.host && c.status == "on") {
+                break;
+            }
+        }
+    }
+    let found = seen.iter().any(|c| c.host == p.host);
+    let since = std::time::SystemTime::now() - Duration::from_secs(2);
+    let mut child = chiaki(data)?
+        .args(stream_args(&p, resolution, fps, fill_option()))
+        .spawn()
+        .map_err(|e| format!("برنامهٔ ریموت باز نشد: {e}"))?;
+    brand_window();
+    // Gamefa PC 0.1.48 (owner 2026-11-24: "«شروع بازی»: a timeout and an error message with a list of what the player
+    // should check"): the start waits for gamefa-chiaki's own session log (a line written and flushed at a time) to say
+    // the picture comes, or why the PS5 said no; at most START_WAIT, then the window is closed and the player told why.
+    let until = Instant::now() + START_WAIT;
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        let log = newest_session_log(since).and_then(|f| std::fs::read_to_string(f).ok());
+        match log.as_deref().map(outcome) {
+            Some(Outcome::Streaming) => return Ok(p.host),
+            Some(Outcome::Failed(why)) => {
+                close_running();
+                return Err(start_failed(&why, found));
+            }
+            _ => {}
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            let why = log.as_deref().map(failure_reason).unwrap_or_default();
+            return Err(start_failed(&why, found));
+        }
+        if Instant::now() > until {
+            if log.is_none() {
+                // (no log to read on this computer: as before 0.1.48, the window left to the player)
+                return Ok(p.host);
+            }
+            close_running();
+            return Err(start_failed("PS5 در زمان مشخص (حدود ۴۰ ثانیه) جواب نداد.", found));
+        }
+    }
+}
+
+/// How long «شروع بازی» waits for the picture after gamefa-chiaki opens (the wake-up's own wait comes before).
+const START_WAIT: Duration = Duration::from_secs(40);
+
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    Waiting,
+    Streaming,
+    Failed(String),
+}
+
+/// What gamefa-chiaki's session log says so far (lib/src: session.c, streamconnection.c).
+fn outcome(log: &str) -> Outcome {
+    if log.contains("StreamConnection successfully received streaminfo") {
+        Outcome::Streaming
+    } else if log.contains("Session has quit") || log.contains("Session request connect failed eventually") {
+        Outcome::Failed(failure_reason(log))
+    } else {
+        Outcome::Waiting
+    }
+}
+
+/// The PS5's answer in Persian (the application reasons of lib/include/chiaki/session.h), or "" when none is known.
+fn failure_reason(log: &str) -> String {
+    let l = log.to_ascii_lowercase();
+    if l.contains("0x80108b10") || l.contains("already in use") {
+        "ریموت پلی همین الان جای دیگری روی این PS5 باز است (برنامهٔ گیمفا روی گوشی، PS Remote Play سونی یا دستگاهی دیگر). آن را ببندید و دوباره «شروع بازی» را بزنید.".into()
+    } else if l.contains("0x80108b09") || l.contains("0x80108b02") || l.contains("registration using psn has failed") {
+        "PS5 این کامپیوتر را دیگر نمی‌شناسد. «قطع اتصال و وصل کردن دوباره» را بزنید و با «حساب دوم» دوباره Pair Device کنید.".into()
+    } else if l.contains("0x80108b12") {
+        // (0.1.49, owner 2026-11-25: 9 phone reports with this code; Remote Play off for the paired account)
+        "Remote Play برای «حساب دوم» روشن نیست. در PS5: Settings › System › Remote Play › Enable Remote Play را روشن کنید و کلید کنار «حساب دوم» (همان حسابی که با آن Pair Device زدید) را هم روشن کنید؛ هر حساب کلید جدای خودش را دارد.".into()
+    } else if l.contains("0x80108b11") || l.contains("version mismatch") {
+        "نسخهٔ ریموت پلی PS5 با برنامه جور نیست. PS5 را به‌روز کنید (Settings › System › System Software).".into()
+    } else if l.contains("0x80108b15") || l.contains("has crashed") {
+        "ریموت پلی روی PS5 خطا داد. PS5 را یک بار کامل خاموش و روشن کنید (Power › Restart PS5).".into()
+    } else if l.contains("connect failed") || l.contains("connection refused") {
+        "به PS5 نرسیدیم.".into()
+    } else if l.contains("reported application reason") || l.contains("session request error") {
+        "PS5 شروع ریموت پلی را قبول نکرد.".into()
+    } else {
+        String::new()
+    }
+}
+
+/// The error for «شروع بازی»: the reason, then what the player checks.
+fn start_failed(why: &str, found: bool) -> String {
+    let mut m = String::from("بازی باز نشد.");
+    if !found {
+        m.push_str(" PS5 روی شبکه پیدا نشد.");
+    }
+    if !why.is_empty() {
+        m.push(' ');
+        m.push_str(why);
+    }
+    m.push_str(
+        "\nاین‌ها را بررسی کنید:\n\
+         ۱) PS5 روشن یا در حالت استراحت باشد (نه کاملاً خاموش).\n\
+         ۲) کامپیوتر و PS5 به یک مودم (یا یک هات‌اسپات) وصل باشند و VPN کامپیوتر خاموش باشد.\n\
+         ۳) در PS5: Settings › System › Remote Play › Enable Remote Play روشن باشد، و کلید کنار «حساب دوم» هم روشن باشد.\n\
+         ۴) ریموت پلی جای دیگری باز نباشد (برنامهٔ گیمفا روی گوشی یا PS Remote Play سونی).\n\
+         ۵) PS5 را یک بار کامل خاموش و روشن کنید و دوباره «شروع بازی» را بزنید.\n\
+         اگر باز هم نشد: «راهنما» › «پشتیبانی»، متن همین پیام را برای ما بفرستید.",
+    );
+    m
+}
+
+/// gamefa-chiaki's newest session log written since `since` (Qt AppDataLocation: %APPDATA%\Chiaki\Chiaki\log,
+/// chiaki_session_<time>.log, sessionlog.cpp), or None.
+fn newest_session_log(since: std::time::SystemTime) -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for var in ["APPDATA", "LOCALAPPDATA"] {
+        let Some(base) = std::env::var_os(var) else { continue };
+        let dir = PathBuf::from(base).join("Chiaki").join("Chiaki").join("log");
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("chiaki_session_") && name.ends_with(".log")) {
+                continue;
+            }
+            let Ok(t) = e.metadata().and_then(|m| m.modified()) else { continue };
+            if t >= since && best.as_ref().map_or(true, |(b, _)| t > *b) {
+                best = Some((t, e.path()));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gamefa PC 0.1.48: the session log read for «شروع بازی»
+    #[test]
+    fn reads_the_session_log() {
+        assert_eq!(outcome("[I] Starting session request for PS5\n[I] Connected to 1.2.3.4:9295\n"), Outcome::Waiting);
+        assert_eq!(outcome("[I] Session request successful\n[I] StreamConnection successfully received streaminfo\n"), Outcome::Streaming);
+        match outcome("[E] Reported Application Reason: 0x80108b10 (In Use)\n[I] Session has quit\n") {
+            Outcome::Failed(w) => assert!(w.contains("جای دیگری")),
+            o => panic!("{o:?}"),
+        }
+        match outcome("[E] Reported Application Reason: 0x80108b12 (unknown)\n[I] Session has quit\n") {
+            Outcome::Failed(w) => assert!(w.contains("حساب دوم")),
+            o => panic!("{o:?}"),
+        }
+        match outcome("[E] Reported Application Reason: 0x80108b13 (unknown)\n[I] Session has quit\n") {
+            Outcome::Failed(w) => assert!(w.contains("قبول نکرد")),
+            o => panic!("{o:?}"),
+        }
+        assert!(start_failed("", false).contains("پیدا نشد"));
+        assert!(start_failed("", true).contains("۵)"));
+    }
+
+    #[test]
+    fn reads_a_ps5_reply() {
+        let c = parse("HTTP/1.1 620 Server Standby\nhost-id:ABC\nhost-type:PS5\nhost-name:My PS5\n", Ipv4Addr::new(192, 168, 1, 5)).unwrap();
+        assert_eq!((c.host.as_str(), c.name.as_str(), c.status.as_str()), ("192.168.1.5", "My PS5", "standby"));
+        assert!(parse("HTTP/1.1 200 Ok\nhost-type:PS4\n", Ipv4Addr::LOCALHOST).is_none());
+    }
+
+    /// gamefa-chiaki reads options only before its command: the command is after every option
+    #[test]
+    fn options_before_the_command() {
+        let r: Vec<String> = regist_args("192.168.1.5", "AAAAAAAAAAA=", "12345678", Path::new("out.json")).iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert_eq!(r.last().map(String::as_str), Some("regist"));
+        assert!(r.windows(2).any(|w| w[0] == "--pin" && w[1] == "12345678"));
+        assert_eq!(wakeup_args("h", "k").last().map(String::as_str), Some("wakeup"));
+        let p = Paired { host: "192.168.1.5".into(), nickname: "My PS5".into(), regist_key_hex: "ab".into(), morning: "m".into(), ..Default::default() };
+        let s = stream_args(&p, 720, 30, "--zoom");
+        assert_eq!(s[s.len() - 4], "--zoom");
+        assert_eq!(&s[s.len() - 3..], ["stream", "My PS5", "192.168.1.5"]);
+        assert!(s.windows(2).any(|w| w[0] == "--resolution" && w[1] == "720"));
+    }
+}

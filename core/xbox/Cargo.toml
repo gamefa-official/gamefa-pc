@@ -1,0 +1,38 @@
+[package]
+name = "vi-translator-xbox"
+description = "Xbox Remote Play for VI Translator: Microsoft sign-in with a code, the account's consoles, a stream session's steps and the data channels' messages (every app); the stream over WebRTC (webrtc-rs) and, on the desktop, its picture, sound and controllers"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[features]
+default = []
+# the stream itself over WebRTC (webrtc-rs): H.264 access units and Opus packets handed to the app
+# (transport::Sink). The phone apps stream with the system's libwebrtc and leave it out (it builds
+# for Android; not for iOS: webrtc-rs 0.17's nix 0.26 lacks today's libc there)
+transport = ["dep:webrtc", "dep:bytes"]
+# the desktop's player: the picture decoded (OpenH264), the sound on the speakers and the computer's
+# controllers (SDL)
+desktop = ["transport", "dep:openh264", "dep:opus", "dep:sdl2"]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+# WebRTC in Rust (ICE, DTLS, SRTP, SCTP data channels, RTP): no browser and no native libwebrtc.
+# 0.17 is the API the open-source XStreaming player streams from Xbox consoles with (0.20+ is a rewrite).
+webrtc = { version = "0.17.3", optional = true }
+bytes = { version = "1", optional = true }
+# the picture: H.264 decoded on the CPU (Cisco's OpenH264), as the PS5's is
+openh264 = { version = "0.9", optional = true }
+# the sound (Opus)
+opus = { version = "0.4", optional = true }
+# controllers in and the sound out, as for the PS5
+sdl2 = { version = "0.39", features = ["bundled", "static-link"], optional = true }
+
+# Android: HTTPS checked against Mozilla's root certificates, as the core's own downloads (the
+# system's verifier needs a JNI setup a UniFFI library can't do)
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1.0.12"

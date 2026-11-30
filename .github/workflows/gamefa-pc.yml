@@ -1,0 +1,74 @@
+# Gamefa for Windows (owner 2026-11-22: "start the PC version too"): every push to main builds the
+# Windows x64 executable as an artifact. (The upstream release and phone-core workflows are gone:
+# they would run on macOS/Linux/ARM runners for nothing here.)
+name: gamefa PC
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: gamefa-pc-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  # (write: the build goes to the private "pc-builds" release too, 2026-11-27: GitHub's artifact storage was full)
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: win-x64-${{ hashFiles('Cargo.lock') }}
+          restore-keys: win-x64-
+      # (the installer shows Gamefa PC's own version)
+      - name: Version
+        run: |
+          V=$(tr -d '[:space:]' < GAMEFA_VERSION)
+          perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
+          grep '"version"' src-tauri/tauri.conf.json
+      # Tauri's own build: the program and its installer (NSIS, per user, Persian); the CLI is the tauri crate's version
+      - name: Build
+        working-directory: src-tauri
+        env:
+          GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
+        run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Name the files
+        run: |
+          V=$(tr -d '[:space:]' < GAMEFA_VERSION)
+          mkdir -p out
+          cp target/x86_64-pc-windows-msvc/release/vi-translator.exe "out/gamefa-pc-$V-windows-x64.exe"
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
+          ls -l out
+      - name: To the pc-builds release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view pc-builds -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create pc-builds -R "$GITHUB_REPOSITORY" --prerelease --title "Gamefa PC builds" --notes "The latest build, for send-pc.sh." --target "$GITHUB_SHA"
+          gh release upload pc-builds out/* -R "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@v4
+        # (the artifact storage can be full: the files are in the release then)
+        continue-on-error: true
+        with:
+          name: gamefa-pc-windows-x64
+          path: out/*
+          if-no-files-found: error

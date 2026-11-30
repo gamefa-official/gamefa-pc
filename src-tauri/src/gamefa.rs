@@ -1,0 +1,586 @@
+//! Gamefa (owner 2026-11-22, step 3 of the PC version): the member logs in with their gamefa.com account, as
+//! in the phone app. The app listens once on 127.0.0.1 (a free port) and opens the site's login in the
+//! browser with its state and that port; after «ورود و بازگشت به برنامه» the site (gft-app-login 1.9.0)
+//! sends the browser back to http://127.0.0.1:<port>/gfapp-login?token=&state=&name= (RFC 8252's loopback).
+//! The key becomes the translator's key (gamefa's server, LibreTranslate's API); the name is kept beside the
+//! settings. No password or number ever reaches the app.
+
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::config::Config;
+
+/// gamefa's site (the login page and the key's routes)
+pub const SITE: &str = "https://gamefa.com";
+/// how long the login waits for the browser to come back (0.1.24: 10 minutes, then «دوباره» with a message)
+const WAIT: Duration = Duration::from_secs(10 * 60);
+/// Gamefa PC 0.1.24: the login now running; a new login or «لغو» moves it on and the older one stops
+static LOGIN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The member signed in here (the key itself is in the settings, as the translator's key).
+#[derive(Serialize, Deserialize, Default, Clone)]
+#[serde(default)]
+pub struct Account {
+    pub name: String,
+}
+
+fn account_path(data: &Path) -> PathBuf {
+    data.join("gamefa-account.json")
+}
+
+pub fn load_account(data: &Path) -> Account {
+    std::fs::read_to_string(account_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn save_account(data: &Path, a: &Account) {
+    if let Ok(s) = serde_json::to_string(a) {
+        let _ = std::fs::write(account_path(data), s);
+    }
+}
+
+/// The app's own choices (gamefa-prefs.json): automatic updates (on unless turned off).
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Prefs {
+    pub auto_update: bool,
+    /// the PS5's picture: 1080 or 720 lines, 60 or 30 frames a second (owner 2026-11-22: 1080 and 60 first;
+    /// 2026-11-23: "GTA VI is 30 frames: 30 and 1080 by default")
+    pub ps5_resolution: u32,
+    pub ps5_fps: u32,
+    /// 0.1.16: the 30-frame default applied once to settings from before (60 then): the owner's "always 30 and 1080"
+    pub fps30_done: bool,
+    /// 0.1.17 (owner 2026-11-23: "Sony's own Remote Play as well as chiaki: the player chooses"): "gamefa" (gamefa-chiaki,
+    /// no Sony sign-in) or "sony" (Sony's PS Remote Play app, its window read)
+    pub ps5_app: String,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { auto_update: true, ps5_resolution: 1080, ps5_fps: 30, fps30_done: true, ps5_app: "gamefa".into() }
+    }
+}
+
+fn prefs_path(data: &Path) -> PathBuf {
+    data.join("gamefa-prefs.json")
+}
+
+pub fn load_prefs(data: &Path) -> Prefs {
+    let mut p: Prefs = std::fs::read_to_string(prefs_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    // (settings from before 0.1.16: 30 frames and 1080 once; a later 60 is the player's own choice)
+    if !p.fps30_done {
+        p.fps30_done = true;
+        p.ps5_fps = 30;
+        p.ps5_resolution = 1080;
+        save_prefs(data, &p);
+    }
+    p
+}
+
+pub fn save_prefs(data: &Path, p: &Prefs) {
+    if let Ok(s) = serde_json::to_string(p) {
+        let _ = std::fs::write(prefs_path(data), s);
+    }
+}
+
+/// automatic updates on (downloaded as soon as they are published)
+pub fn auto_update(data: &Path) -> bool {
+    load_prefs(data).auto_update
+}
+
+/// Gamefa PC 0.1.17 (owner 2026-11-23: "sending a message to support and getting its answer, in the Windows app too;
+/// support apart in the guide, its answer there; a number or a message at the top when it is answered"): gtr's own
+/// support, as the phone's: /report (kind support, platform pc), /replies (the answers not seen yet), /reply-seen.
+#[allow(dead_code)]
+pub const GTR: &str = "https://app.gamefa.com";
+
+pub fn support_send(token: &str, message: &str, version: &str, diag: serde_json::Value) -> Result<(), String> {
+    let device = format!("Windows {}", std::env::consts::ARCH);
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{}/report", vi_translator_core::gamefa_net::base()))
+        .timeout(Duration::from_secs(30))
+        .json(&serde_json::json!({ "key": token, "kind": "support", "message": message, "v": version, "device": device, "platform": "pc", "text": "Gamefa PC support message", "diag": diag }))
+        .send()
+        .map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    if r.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("پیام فرستاده نشد (کد {})؛ دوباره امتحان کنید.", r.status().as_u16()))
+    }
+}
+
+/// Gamefa PC 0.1.22 (owner 2026-11-23: "the support history is not in the PC app"): every answer this member had, seen or
+/// not, the newest first, as the phone's «تاریخچهٔ جواب‌های پشتیبانی» (gtr /replies?all=1, 0.29.4): {"replies": [{id, at,
+/// text, question, asked}]}.
+pub fn support_history(token: &str) -> Result<serde_json::Value, String> {
+    let r = reqwest::blocking::Client::new()
+        .get(format!("{}/replies?key={}&all=1", vi_translator_core::gamefa_net::base(), token.trim()))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("تاریخچه نیامد (کد {})؛ دوباره امتحان کنید.", r.status().as_u16()));
+    }
+    r.json::<serde_json::Value>().map_err(|e| e.to_string())
+}
+
+pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
+    let r = reqwest::blocking::Client::new()
+        .get(format!("{}/replies?key={}", vi_translator_core::gamefa_net::base(), token.trim()))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .map_err(|e| e.to_string())?;
+    r.json::<serde_json::Value>().map_err(|e| e.to_string())
+}
+
+/// Gamefa PC 0.1.18 (owner 2026-11-23: "in the plugin's report the total users of Windows, Android and TV"): the app
+/// says it was opened (gtr /me with p=pc: the member, the version, "Windows"), so its users are counted as Windows'.
+/// (0.1.40: its answer's code, 0 when gtr did not answer; 403 = the site no longer knows this key)
+pub fn seen(token: &str, version: &str) -> u16 {
+    let d = format!("Windows {}", std::env::consts::ARCH);
+    reqwest::blocking::Client::new()
+        .get(format!("{}/me?key={}&v={}&d={}&p=pc", vi_translator_core::gamefa_net::base(), token.trim(), version.trim(), d.replace(' ', "%20")))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .map(|r| r.status().as_u16())
+        .unwrap_or(0)
+}
+
+/// Gamefa PC 0.1.40 (owner 2026-11-24: "when it happens, the app logs out by itself and the login page comes"): the key
+/// the site no longer knows (a login on a sixth device drops the oldest; «خروج» elsewhere) is forgotten here, as
+/// «خروج» does (the site has already forgotten it), and the page shows the login screen with why.
+pub fn key_rejected(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path) {
+    {
+        let mut c = cfg.lock().unwrap();
+        if c.libre_key.is_empty() {
+            return;
+        }
+        c.libre_key.clear();
+        let _ = c.save(config_path);
+        let _ = app.emit("config", &c.redacted());
+    }
+    let _ = std::fs::remove_file(account_path(data));
+    let _ = app.emit("gamefa-logged-out", "ورود شما دیگر معتبر نیست (مثلاً با دستگاه دیگری وارد شده‌اید یا از حساب خارج شده‌اید)؛ دوباره «ورود با حساب گیمفا» را بزنید.");
+}
+
+pub fn reply_seen(token: &str, id: i64) {
+    let _ = reqwest::blocking::Client::new()
+        .post(format!("{}/reply-seen", vi_translator_core::gamefa_net::base()))
+        .timeout(Duration::from_secs(30))
+        .json(&serde_json::json!({ "key": token, "id": id }))
+        .send();
+}
+
+/// A PSN account number as chiaki-ng wants it: its 8 bytes, little-endian, in base64 (as the phone app does)
+pub fn account_b64(n: u64) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(n.to_le_bytes())
+}
+
+/// Gamefa (owner 2026-11-22: "no capture card; I want Remote Play with my second account" - without Sony's
+/// sign-in): a PSN Online ID -> its account ID, by gamefa.com (gft-app-login's msg/psn, the member's key), as
+/// chiaki-ng's «PSN Account-ID (base64)». Ok((online id, account id in base64)), or the site's message.
+pub fn psn_lookup(token: &str, online_id: &str) -> Result<(String, String), String> {
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{SITE}/wp-json/gfapp/v1/msg/psn"))
+        .timeout(Duration::from_secs(30))
+        .header("X-Gfapp-Token", token)
+        .json(&serde_json::json!({ "online_id": online_id }))
+        .send()
+        .map_err(|_| "به سایت گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    let code = r.status().as_u16();
+    let j: serde_json::Value = r.json().unwrap_or_default();
+    if code == 401 || code == 403 {
+        return Err("ورود شما معتبر نیست؛ از «خروج» بیرون بیایید و دوباره وارد شوید.".into());
+    }
+    let id = j["account_id"].as_str().unwrap_or("").trim().to_string();
+    if code != 200 || id.is_empty() {
+        return Err(j["message"].as_str().map(String::from).unwrap_or_else(|| format!("پیدا نشد (کد {code}).")));
+    }
+    let n: u64 = id.parse().map_err(|_| "شمارهٔ حساب درست نبود.".to_string())?;
+    Ok((j["online_id"].as_str().unwrap_or(online_id).to_string(), account_b64(n)))
+}
+
+/// "a%20b+c" -> "a b c" (the site's query is RFC 3986; a + is taken as a space too)
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                let h = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|x| u8::from_str_radix(x, 16).ok());
+                match h {
+                    Some(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query(q: &str) -> HashMap<String, String> {
+    q.split('&')
+        .filter_map(|kv| {
+            let mut it = kv.splitn(2, '=');
+            let k = it.next()?;
+            Some((decode(k), decode(it.next().unwrap_or(""))))
+        })
+        .collect()
+}
+
+/// A small page in the browser after the login (Persian, like the site's).
+fn page(ok: bool, text: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><title>ورود به برنامهٔ گیمفا</title>\
+         <style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1115;color:#e9ecf1;font-family:Tahoma,system-ui,sans-serif}}\
+         .c{{width:min(420px,92vw);background:#181b22;border:1px solid #262b35;border-radius:18px;padding:28px 24px;text-align:center}}\
+         h1{{font-size:20px;margin:6px 0 10px;color:{}}}p{{color:#a7afbd;line-height:1.9;font-size:14px;margin:0}}</style></head>\
+         <body><div class=\"c\"><h1>{}</h1><p>{}</p></div></body></html>",
+        if ok { "#7ce38b" } else { "#ff6b6b" },
+        if ok { "ورود انجام شد" } else { "ورود انجام نشد" },
+        text
+    )
+}
+
+fn answer(mut s: &TcpStream, code: &str, body: &str) {
+    let _ = write!(
+        s,
+        "HTTP/1.1 {code}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = s.flush();
+}
+
+/// The browser's request line: "GET /gfapp-login?token=…&state=…&name=… HTTP/1.1" -> the path and its query.
+fn read_request(mut s: &TcpStream) -> Option<(String, HashMap<String, String>)> {
+    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = [0u8; 8192];
+    let mut got = Vec::new();
+    while !got.windows(4).any(|w| w == b"\r\n\r\n") && got.len() < 16384 {
+        let n = s.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&got);
+    let line = head.lines().next()?;
+    let target = line.split(' ').nth(1)?;
+    let (path, q) = target.split_once('?').unwrap_or((target, ""));
+    Some((path.to_string(), query(q)))
+}
+
+/// The key arrived (by the browser on 127.0.0.1 or by asking the site): kept, and the app told. Only once a login.
+fn finish(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path, done: &std::sync::atomic::AtomicBool, token: String, name: String) {
+    if done.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    keep(app, cfg, config_path, data, token, name);
+}
+
+/// The key kept and the app told (the window's login, or the app's own screens, 0.1.57).
+pub fn keep(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path, token: String, name: String) {
+    {
+        let mut c = cfg.lock().unwrap();
+        c.libre_key = token;
+        let _ = c.save(config_path);
+        let _ = app.emit("config", &c.redacted());
+    }
+    save_account(data, &Account { name: name.clone() });
+    let _ = app.emit("gamefa-login", &name);
+    if let Some(w) = app.get_webview_window(LOGIN_WINDOW) {
+        let _ = w.close();
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// Gamefa PC 0.1.57 (owner 2026-11-29: "the phone login a part of the app itself, not a site page loading"): one step of
+/// the site's own login (gft-sms-login: phone, code, verify, password, register, setpass) through gft-app-login 1.9.8's
+/// POST /wp-json/gfapp/v1/native, drawn by the app's own screens (ui/gamefa.js). The status and the site's answer; with
+/// step "done" it carries the key.
+pub fn native(step: &str, fields: &serde_json::Value) -> Result<(u16, serde_json::Value), String> {
+    let mut body = serde_json::Map::new();
+    if let Some(o) = fields.as_object() {
+        for (k, v) in o {
+            if let Some(t) = v.as_str() {
+                body.insert(k.clone(), serde_json::Value::String(t.to_string()));
+            }
+        }
+    }
+    body.insert("step".into(), serde_json::Value::String(step.to_string()));
+    let r = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?
+        .post(format!("{SITE}/wp-json/gfapp/v1/native"))
+        .timeout(Duration::from_secs(30))
+        .header("User-Agent", format!("gamefa-pc/{}", env!("CARGO_PKG_VERSION")))
+        .json(&serde_json::Value::Object(body))
+        .send()
+        .map_err(|_| "به سایت گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
+    let code = r.status().as_u16();
+    let j = r.json::<serde_json::Value>().unwrap_or(serde_json::Value::Null);
+    Ok((code, j))
+}
+
+const LOGIN_WINDOW: &str = "gamefa-login";
+
+/// Gamefa PC 0.1.57: the site's login (gft-sms-login: number, SMS code, sign-up with a username, like the site) in a
+/// window of the app. Once logged in, the site's «ورود و بازگشت به برنامه» page is pressed by this window itself (only
+/// here, never by a link) and its answer comes back to the app's own 127.0.0.1 (and /claim) as before.
+fn login_window(app: &AppHandle, url: &str) -> Result<(), String> {
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    if let Some(w) = app.get_webview_window(LOGIN_WINDOW) {
+        let _ = w.close();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let u = tauri::Url::parse(url).map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(u))
+        .title("ورود به گیمفا")
+        .inner_size(480.0, 780.0)
+        .center()
+        .initialization_script(
+            "(function(){if(!/[?&]gfapp_login=1/.test(location.search))return;document.addEventListener('DOMContentLoaded',function(){\
+             var f=document.querySelector('form[action*=\"gfapp_login\"]');if(f)f.submit();});})();",
+        )
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Gamefa PC 0.1.24: «لغو» - the login now running stops (its browser page no longer counts).
+pub fn cancel() {
+    LOGIN_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Starts a login: the listener, then the browser at the site. `open` opens an address in the default browser.
+///
+/// Gamefa PC 0.1.24 (owner 2026-11-23: "the Windows login does not work: the site opens but does not come back to the
+/// app, and it is very slow; when it fails the app seems hung: a timeout, or a way to close it and try again"): besides
+/// the browser coming back to 127.0.0.1 (which a browser may refuse), the app asks the site every 2 seconds whether this
+/// login was confirmed (gft-app-login 1.9.4 /wp-json/gfapp/v1/claim), so it comes back even when the browser does not;
+/// a new login or «لغو» ends the one before; after 10 minutes "gamefa-login-failed" with what to do.
+pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, config_path: PathBuf, data: PathBuf, open: fn(&str) -> Result<(), String>) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let login_gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let l = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let state = uuid::Uuid::new_v4().simple().to_string();
+    l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let done = Arc::new(AtomicBool::new(false));
+    let until = Instant::now() + WAIT;
+    // ---- asking the site (the way that does not need the browser to come back)
+    {
+        let (app, cfg, config_path, data, done, state) = (app.clone(), cfg.clone(), config_path.clone(), data.clone(), done.clone(), state.clone());
+        std::thread::spawn(move || {
+            let http = reqwest::blocking::Client::new();
+            std::thread::sleep(Duration::from_secs(3));
+            while Instant::now() < until && LOGIN_GEN.load(Ordering::SeqCst) == login_gen && !done.load(Ordering::SeqCst) {
+                if let Ok(r) = http
+                    .post(format!("{SITE}/wp-json/gfapp/v1/claim"))
+                    .timeout(Duration::from_secs(15))
+                    .json(&serde_json::json!({ "state": state }))
+                    .send()
+                {
+                    if let Ok(j) = r.json::<serde_json::Value>() {
+                        let token = j["token"].as_str().unwrap_or("").to_string();
+                        if token.starts_with("gfa_") && token.len() <= 80 {
+                            let name = j["name"].as_str().unwrap_or("").to_string();
+                            finish(&app, &cfg, &config_path, &data, &done, token, name);
+                            break;
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            if !done.load(Ordering::SeqCst) && LOGIN_GEN.load(Ordering::SeqCst) == login_gen {
+                let _ = app.emit(
+                    "gamefa-login-failed",
+                    "ورود در ۱۰ دقیقه کامل نشد. دوباره «ورود با حساب گیمفا» را بزنید و در سایت «ورود و بازگشت به برنامه» را بزنید.",
+                );
+            }
+        });
+    }
+    // Gamefa PC 0.1.57 (owner 2026-11-29: "log in or sign up with the phone number and SMS code inside the app, exactly
+    // like the site; the app never logs out by itself"): the site's own login page in a window of the app, not the
+    // browser; only if that window cannot open, the browser as before
+    let url = format!("{SITE}/?gfapp_login=1&state={state}&port={port}");
+    if login_window(&app, &url).is_err() {
+        open(&url)?;
+    }
+    std::thread::spawn(move || {
+        while Instant::now() < until && LOGIN_GEN.load(Ordering::SeqCst) == login_gen {
+            let s = match l.accept() {
+                Ok((s, _)) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(200));
+                    continue;
+                }
+            };
+            let _ = s.set_nonblocking(false);
+            let Some((path, q)) = read_request(&s) else { continue };
+            if path != "/gfapp-login" {
+                answer(&s, "404 Not Found", &page(false, "نشانی نادرست است."));
+                continue;
+            }
+            let token = q.get("token").cloned().unwrap_or_default();
+            if q.get("state").map(String::as_str) != Some(state.as_str()) || !token.starts_with("gfa_") || token.len() > 80 {
+                answer(&s, "400 Bad Request", &page(false, "این ورود از همین برنامه شروع نشده بود؛ در برنامهٔ گیمفا دوباره «ورود با حساب گیمفا» را بزنید."));
+                continue;
+            }
+            let name = q.get("name").cloned().unwrap_or_default();
+            answer(&s, "200 OK", &page(true, "به برنامهٔ گیمفا روی کامپیوتر برگردید؛ این صفحه را می‌توانید ببندید."));
+            finish(&app, &cfg, &config_path, &data, &done, token, name);
+            break;
+        }
+    });
+    Ok(())
+}
+
+/// Logs out: the key is forgotten on the site (best effort) and here.
+pub fn logout(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path) {
+    let token = std::mem::take(&mut cfg.lock().unwrap().libre_key);
+    if !token.is_empty() {
+        let t = token.clone();
+        std::thread::spawn(move || {
+            let _ = reqwest::blocking::Client::new()
+                .post(format!("{SITE}/wp-json/gfapp/v1/logout"))
+                .timeout(Duration::from_secs(10))
+                .json(&serde_json::json!({ "token": t }))
+                .send();
+        });
+    }
+    {
+        let c = cfg.lock().unwrap();
+        let _ = c.save(config_path);
+        let _ = app.emit("config", &c.redacted());
+    }
+    let _ = std::fs::remove_file(account_path(data));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_the_sites_query() {
+        let q = query("token=gfa_ab12&state=xyz&name=%D8%B9%D9%84%DB%8C%20Ali");
+        assert_eq!(q["token"], "gfa_ab12");
+        assert_eq!(q["state"], "xyz");
+        assert_eq!(q["name"], "علی Ali");
+        assert_eq!(decode("100%"), "100%");
+        assert_eq!(decode("a+b"), "a b");
+    }
+}
+
+/// Gamefa PC 0.1.29 (owner 2026-11-24: "the subscription part in the Windows app too; when it becomes required, those
+/// who have not bought it cannot use the app"): the member's subscription as gamefa.com's msg/me says it (gft-app-login
+/// 1.3.0: {active, free, until}), kept in gamefa-sub.json so a PC without the internet keeps the last answer.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Sub {
+    pub active: bool,
+    pub free: bool,
+    pub until: i64,
+    /// when the site last answered (unix seconds; 0 = never)
+    pub checked: i64,
+}
+
+impl Default for Sub {
+    fn default() -> Self {
+        Sub { active: true, free: true, until: 0, checked: 0 }
+    }
+}
+
+fn sub_path(data: &Path) -> PathBuf {
+    data.join("gamefa-sub.json")
+}
+
+pub fn load_sub(data: &Path) -> Sub {
+    let s: Sub = std::fs::read_to_string(sub_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    crate::config::GAMEFA_NO_SUB.store(!s.active, std::sync::atomic::Ordering::Relaxed);
+    s
+}
+
+/// Asks the site (msg/me, the member's key); the last answer kept when the site does not answer.
+pub fn sub_check(data: &Path, token: &str) -> Sub {
+    let old = load_sub(data);
+    if token.trim().is_empty() {
+        return old;
+    }
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{SITE}/wp-json/gfapp/v1/msg/me"))
+        .timeout(Duration::from_secs(30))
+        .header("X-Gfapp-Token", token.trim())
+        .json(&serde_json::json!({}))
+        .send();
+    let Ok(r) = r else { return old };
+    if r.status().as_u16() != 200 {
+        return old;
+    }
+    let j: serde_json::Value = r.json().unwrap_or_default();
+    let Some(s) = j.get("sub") else { return old };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let sub = Sub {
+        active: s["active"].as_bool().unwrap_or(true),
+        free: s["free"].as_bool().unwrap_or(false),
+        until: s["until"].as_i64().unwrap_or(0),
+        checked: now,
+    };
+    if let Ok(t) = serde_json::to_string(&sub) {
+        let _ = std::fs::write(sub_path(data), t);
+    }
+    crate::config::GAMEFA_NO_SUB.store(!sub.active, std::sync::atomic::Ordering::Relaxed);
+    sub
+}
+
+/// Gamefa PC 0.1.35 (owner 2026-11-24: "a forced update in the apps: one day we may want it; until updated, the app
+/// does not open"): the lowest version that may be used, from gtr's /dl/min.json ("pc"), and its message; the last
+/// answer kept in gamefa-min.json, so turning the internet off does not get round it. "0.0.0": nothing forced.
+pub fn min_version(data: &Path) -> (String, String) {
+    let path = data.join("gamefa-min.json");
+    let got = reqwest::blocking::Client::new()
+        .get(format!("{}/dl/min.json", vi_translator_core::gamefa_net::base()))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .ok()
+        .filter(|r| r.status().is_success())
+        .and_then(|r| r.json::<serde_json::Value>().ok());
+    let j = match got {
+        Some(j) => {
+            let _ = std::fs::write(&path, j.to_string());
+            j
+        }
+        None => std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+    };
+    (j["pc"].as_str().unwrap_or("0.0.0").to_string(), j["msg"].as_str().unwrap_or("").to_string())
+}
