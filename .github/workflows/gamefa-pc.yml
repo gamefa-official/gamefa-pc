@@ -55,7 +55,7 @@ jobs:
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           mkdir -p out
           cp target/x86_64-pc-windows-msvc/release/vi-translator.exe "out/gamefa-pc-$V-windows-x64.exe"
-          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
           ls -l out
       - name: To the pc-builds release
         shell: bash
