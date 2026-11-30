@@ -1,34 +1,15 @@
-<p align="center">
-  <img src=".github/logo.png" alt="VI Translator logo" width="160" />
-</p>
+# vi-translator-core
 
-<h1 align="center">VI Translator - Client Core</h1>
+VI Translator's reading and translating, taken out of the desktop app so the phone apps (Android,
+iOS) and, later, the Android TV app's own streaming mode run the same code. The desktop app
+(`src-tauri`) is built on it too: what it reads, translates and shows is exactly what the core does.
 
-<p align="center">The code the desktop, Android and iOS apps share: reading, translating, game pages and the TV link.</p>
-
-
-VI Translator's shared client code: the reading and translating, the game pages, the TV protocol and
-the pages it serves, used by every client app: the desktop app
-([vi-translator-desktop](https://github.com/vi-translator/vi-translator-desktop), as the `core`
-submodule), Android ([vi-translator-android](https://github.com/vi-translator/vi-translator-android))
-and iOS ([vi-translator-ios](https://github.com/vi-translator/vi-translator-ios)), which pin a commit
-of it in `core.ref`. What each app reads, translates and shows is exactly what this code does.
-
-It was the desktop repository's `core/` folder up to desktop a54e8a9 (its history came with it); the
-shared web pages (`web/`) were the desktop's `ui/` files of the same names.
-
-The crates, and the shared files:
+Two crates:
 
 | crate | what | used by |
 |---|---|---|
-| `.` — `vi-translator-core` | the logic, a plain Rust library: no Tauri, no OCR engine, no capture | the desktop app, `ffi` |
-| `xbox/` — `vi-translator-xbox` | Xbox Remote Play: Microsoft's sign-in with a code, the consoles, a stream session's steps, the data channels' messages; feature `transport`: the stream over WebRTC (webrtc-rs) as H.264 access units and Opus packets; feature `desktop`: the desktop's player (OpenH264, SDL) | the desktop app (`desktop`), `ffi` (no features) |
-| `psn/` — `vi-translator-psn` | PS5 Remote Play around chiaki-ng: the PSN sign-in for the account ID, the linked PS5's keys, the Link Device PIN, why linking failed. chiaki-ng itself is each app's own build | the desktop app, `ffi` |
-| `ffi/` — `vi-translator-ffi` | the phone API through [UniFFI](https://mozilla.github.io/uniffi-rs) 0.32 (Kotlin, Swift); builds `libvi_translator_ffi.so` / `.a` | the phone apps |
-| `web/` | the TV page, the "Live translations" page, their scripts, fonts and interface translations (`i18n/`) | served by the core (`tv_server`); the desktop copies them into its window's files when it builds |
-| `web/legacy/` | the TV page made for old TV browsers (LG webOS 3 and 4), by `tools/legacy-tv-page` (`npm ci && npm run build` there after changing `web/tv.html` or `web/common.js`; a test fails until it's done) | served by the core to a browser older than Chromium 68 |
-| `pages/`, `game-icons/` | the game pages script and the button icons | the core |
-| `phrases/` | the phone apps' interface phrases (`phone/`, and each app's own: `android/`, `ios/`), keyed by the English phrase as `web/i18n/` | the core (`ui_phrases`) |
+| `core/` — `vi-translator-core` | the logic, a plain Rust library: no Tauri, no OCR engine, no capture | the desktop app, `core/ffi` |
+| `core/ffi/` — `vi-translator-ffi` | the phone API through [UniFFI](https://mozilla.github.io/uniffi-rs) 0.32 (Kotlin, Swift); builds `libvi_translator_ffi.so` / `.a` | the phone apps |
 
 The host supplies the picture and a text recognizer (ML Kit, Apple Vision; on the desktop the
 system's OCR). The core does the rest: reading each area a few ways and keeping the best reading,
@@ -41,11 +22,11 @@ A phone running this is a "PC" to the existing TV apps (Android TV, LG webOS, Sa
 finds and pairs TVs, and serves them `/tv`, `/tv.json` and `/tv/forget` as the desktop does. The TV
 apps need no change.
 
-## The phone API (`ffi`)
+## The phone API (`core/ffi`)
 
-Generated bindings are checked in: `bindings/kotlin/app/vitranslator/core/vi_translator_ffi.kt`
+Generated bindings are checked in: `core/bindings/kotlin/app/vitranslator/core/vi_translator_ffi.kt`
 (package `app.vitranslator.core`; needs JNA 5.x on Android: `net.java.dev.jna:jna:<version>@aar`) and
-`bindings/swift/` (module `ViTranslatorCore`). Names below are Kotlin's; Swift's are the same.
+`core/bindings/swift/` (module `ViTranslatorCore`). Names below are Kotlin's; Swift's are the same.
 Every call can block (files, network, the reading): call them off the main thread.
 
 ### Starting
@@ -157,7 +138,7 @@ per run, never saved, and isn't among the connected TVs. None while the server i
 
 ### The live page (other devices on the home network)
 
-The desktop's "Live translations on other devices" page (`web/live.html`, with its interface
+The desktop's "Live translations on other devices" page (`ui/live.html`, with its interface
 languages), served by the same server while the settings' `lan_page` is on (`updateConfig`):
 `/` and `/live.json` (the recent lines), and — when the settings allow it — `POST /control`
 (`lan_control`: "Allow changes from that page": overlays, live translations, the language, the
@@ -176,54 +157,6 @@ frame given to `processFrame`). A change from the page is saved and told as the 
 | `memoryClear()` | forget what the translation memory learned (the downloaded reviewed translations stay) |
 | `fontList(): List<String>` | the font families bundled with the pages (Lalezar, Changa, Cairo, Tajawal, Noto Sans Arabic …): what an area's `font_family` can be |
 
-### The interface: phrases, fonts, the settings menus
-
-One source for every app's words and settings screens (no `Engine` needed: they can be read before
-it starts):
-
-| call | what |
-|---|---|
-| `uiLanguages(): List<UiLanguage>` | the interface languages (`code`, own `name`, `rtl`), English first: `web/i18n.js`'s list |
-| `uiPhrases(lang, platform): String` | the interface phrases as a JSON object keyed by the English phrase: the desktop's dictionary (`web/i18n/<lang>.js`), then the phone apps' (`phrases/phone/`) and the app's own (`phrases/android/`, `phrases/ios/`); `platform` is `"android"` or `"ios"`. A phrase it doesn't have stays English. |
-| `uiFontFiles(): List<String>`, `uiFont(file): ByteArray?` | the fonts bundled with the pages (`web/fonts`, already in the library for the TV page): the apps draw with these instead of copies of their own |
-| `settingsSchema(platform): String` | the settings menus described (`src/settings_schema.rs`): sections of items (`key`, `kind`, English `label` and `help`, range, choices, default, when it shows), the translation services, a read area's choices, the bundled fonts, the snapshot services, What's translated's words. Resolved for the app: what it doesn't show is left out, its own wording and ranges applied. |
-
-`updateConfig` keeps a patch within the schema's ranges and choices (`settings_schema::clean_patch`).
-The desktop's window gets the same schema from its `settings_schema` command.
-
-### Xbox Remote Play (`xbox/`)
-
-The desktop's steps, for the phones' own WebRTC peer (libwebrtc: its hardware decoding and sound
-device stay the app's). Errors are `XboxException` (`XboxError` in Swift): `SignedOut` (forget the
-saved sign-in), `SignInRefused`, `NotListed`, `NotReady`, `Refused(kind: XboxRefusal, detail)`,
-`Cancelled`, `Failed(reason)`; the app words each in the player's language.
-
-| call | what |
-|---|---|
-| `xboxRequestCode(): XboxDeviceCode` | a code to type at `verificationUri` (microsoft.com/link); `intervalS`, `expiresInS` |
-| `xboxPollCode(deviceCode): XboxPoll` | one ask: `Pending`, `SlowDown` (+5 s), `Done(refreshToken)` (keep it), `Failed(reason)` |
-| `XboxAccount(refreshToken, XboxTokenListener)` | the saved sign-in; `onRefreshToken` gets each new refresh token to keep. `gamertag()`, `consoles(): List<XboxConsoleInfo>` (`id`, `name`, `kind`, `power`, `asleep`), `wake(consoleId)` |
-| `XboxSession(account, consoleId, resolution, tzMinutes)` | `prepare(): UInt` (login, wake, start, the console's sign-in; returns the keep-alive seconds), `exchangeSdp(offer): String` (the answer), `exchangeIce(mine): List<XboxCandidate>` (the console's, Teredo's IPv4 ones added, ready to add), `keepAlive()`, `stop()` (also ends a `prepare` still waiting) |
-| `xboxStereo(sdp)` | the offer as sent and set as the local description |
-| `xboxHandshake(cv)`, `xboxIsHandshakeAck(text)`, `xboxGreetings(installId, firstCv)` | the message channel |
-| `xboxAuthorizationRequest()`, `xboxGamepadChanged(index, added)`, `xboxKeyframeRequest()` | the control channel |
-| `xboxClientMetadata(seq, ms)`, `xboxMetadata(seq, ms, epochMs)`, `xboxGamepadPacket(seq, ms, index, pad)` | the input channel's packets |
-| `xboxRefusal(detail): XboxRefusal` | what a console's error text comes down to |
-| `XboxHomeWatch(account, consoleId)` | the stream paused while the Xbox shows Home, so games keep HDR and Dolby Atmos on the TV: while translating (streaming or paused) call `check(): XboxHomeCheck` (blocking) again after each `nextMs`; end the stream on `action` `Pause`, start it again on `Resume`; `focus` is the console's app in front, for the log; `resumed()` when the app restarts the stream itself |
-
-### PS5 Remote Play (`psn/`)
-
-What goes around each app's chiaki-ng (finding, linking, waking and streaming stay its calls):
-
-| call | what |
-|---|---|
-| `psnLoginUrl()`, `psnIsRedirect(address)`, `psnCodeIn(address)`, `psnRefusalIn(address)` | Sony's sign-in page and the address it sends back to |
-| `psnAccount(code): PsnAccount` | `accountId` (8 bytes, base64: what linking needs) and `onlineId`; the token is dropped |
-| `psnAccountIdOf(userId)`, `psValidAccountId(id)` | an account number typed as the account ID; a typed account ID |
-| `psPinOf(typed): UInt?` | Link Device's 8-digit PIN ("1234 5678", any script's digits) |
-| `psLinkFailure(log): PsLinkFailureKind` | why linking failed, from chiaki's log: `WrongPin`, `Account`, `ScreenClosed`, `NotFound`, `Other` |
-| `psCredential(registKey)`, `psConsoleJson(console)`, `psConsoleFromJson(json)` | the wake-up number; the linked PS5 (`PsLinkedConsole`) as the apps keep it |
-
 ## The Rust API (`core`)
 
 For the desktop and any Rust host:
@@ -241,7 +174,6 @@ For the desktop and any Rust host:
   its own home-network page server with `route`), `lan_page::LivePage` (the live page's routes;
   `info`), `net` (HTTP helpers, `lan_ip`).
 - `snapshot::{now, make}`: snapshots (`Tools` takes the host's OCR as a function).
-- `phrases` (the interface phrases and fonts), `settings_schema` (the settings menus, `clean_patch`).
 - `config`, `langs`, `memory`, `translate`, `pagescript`, `screens`, `speaker`, `phrasebook`,
   `game_icons`: as they were in the desktop app.
 
@@ -249,11 +181,9 @@ The version is the workspace's (the app's): pages scripts' `// requires-app:` co
 
 ## Building
 
-The workspace (top `Cargo.toml`) has the core, `xbox`, `psn` and `ffi`; `cargo test --workspace` tests them
-(`-p vi-translator-ffi` runs the phone API's end-to-end test with a stand-in recognizer;
-`--all-features` builds the desktop's Xbox player too, which needs CMake for SDL). The desktop app
-builds them as path dependencies from its `core` submodule (`core`, `core/xbox` with `desktop`,
-`core/psn`).
+The workspace (top `Cargo.toml`) has `src-tauri`, `core` and `core/ffi`; `cargo build` / `cargo
+test` at the top build and test the desktop app and the core. `cargo test -p vi-translator-ffi`
+runs the phone API's end-to-end test (a stand-in recognizer).
 
 ### Android (`.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`)
 
@@ -282,7 +212,7 @@ certificates against Mozilla's roots (bundled), not the system's store.
 
 On a Mac: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, set
 `IPHONEOS_DEPLOYMENT_TARGET=15.0` (so Rust and the C parts are built for the same iOS), then as
-`.github/workflows/ci.yml` does (job `ios`): build both targets with the SDK as bindgen's
+`.github/workflows/core-mobile.yml` does (job `ios`): build both targets with the SDK as bindgen's
 sysroot, generate the Swift bindings, `xcodebuild -create-xcframework` with the header and
 `module.modulemap`. The workflow uploads `ViTranslatorCore.xcframework` + `ViTranslatorCore.swift`
 (and, job `android`, the `.so` files with the Kotlin bindings) as build artifacts.
@@ -292,13 +222,13 @@ sysroot, generate the Swift bindings, `xcodebuild -create-xcframework` with the 
 ```sh
 cargo build -p vi-translator-ffi
 cargo run -p vi-translator-ffi --features bindgen --bin uniffi-bindgen -- generate \
-  --library target/debug/vi_translator_ffi.dll --language kotlin --out-dir bindings/kotlin --no-format
-# --language swift --out-dir bindings/swift; the library is libvi_translator_ffi.so / .dylib elsewhere
+  --library target/debug/vi_translator_ffi.dll --language kotlin --out-dir core/bindings/kotlin --no-format
+# --language swift --out-dir core/bindings/swift; the library is libvi_translator_ffi.so / .dylib elsewhere
 ```
 
-Package and module names: `ffi/uniffi.toml`.
+Package and module names: `core/ffi/uniffi.toml`.
 
 ## Licence
 
-AGPL-3.0, like the desktop app and the phone apps (all of them embed chiaki-ng). Up to 1.3.9 it was MIT.
+MIT, like the desktop app. The phone apps (AGPL-3.0, as they embed chiaki-ng) can use it as it is.
 UniFFI is MPL-2.0.

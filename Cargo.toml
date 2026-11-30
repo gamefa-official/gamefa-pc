@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "core", "core/ffi", "core/xbox", "core/psn"]
+members = ["src-tauri", "core", "core/ffi"]
 # `cargo build` / `cargo test` at the top build the desktop app (and its core); the phone library
 # (core/ffi) is built on its own: see core/README.md
-default-members = ["src-tauri", "core", "core/ffi", "core/xbox", "core/psn"]
+default-members = ["src-tauri", "core", "core/ffi"]
 
 [workspace.package]
 # the app's version (the release workflow sets it from the tag)

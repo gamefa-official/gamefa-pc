@@ -24,16 +24,6 @@
 //! pages.option({ id: "heists", name: { en: "Heist board", ar: "لوحة السرقات" }, about: "…", on: true });
 //! ```
 //!
-//! A page made of parts the player switches one by one (the pause menu's tabs) lists their switches in
-//! `anyOf`: it is looked for while any of them is on (an app without `anyOf` goes by `option`), and its
-//! functions ask `vi.on("pause_map")` which parts to read. A switch that took the place of an older one (one
-//! switch split in several) says so with `inherits`: until the player sets it, it is as the older one is set.
-//!
-//! ```js
-//! pages.option({ id: "pause_map", name: "Map", on: true, inherits: "pause_menu" });
-//! pages.add({ id: "pause", option: "pause_menu", anyOf: ["pause_map", "pause_brief"], … });
-//! ```
-//!
 //! Pictures the script carries (inside the script, so they're signed with it) can be looked for:
 //!
 //! ```js
@@ -204,9 +194,6 @@ pub struct PageInfo {
     pub id: String,
     /// the profile's switch for it (one the script declares with `pages.option`), or "" (always on)
     pub option: String,
-    /// `anyOf`: the switches of its parts, the page looked for while any of them is on (then `option` is
-    /// only for apps without `anyOf`)
-    pub any_of: Vec<String>,
     /// While it's up (`hold` in the script): keep showing it this long after `same` stops seeing it
     /// (a title that blinks out while the scene fades); 0 = gone at once.
     pub hold_ms: u64,
@@ -233,9 +220,6 @@ pub struct OptionInfo {
     pub about: serde_json::Value,
     /// on unless the profile says otherwise
     pub on: bool,
-    /// an older switch this one comes from (one switch split in several): while the profile hasn't set
-    /// this one, it is as the older one is set (else `on`)
-    pub inherits: String,
 }
 
 pub struct Pages {
@@ -264,8 +248,6 @@ thread_local! {
     static NATIVE_US: Cell<u64> = const { Cell::new(0) };
     /// When the call in progress must end in all, helpers included (see CALL_TOTAL_MS).
     static CALL_END: Cell<Option<Instant>> = const { Cell::new(None) };
-    /// The script's switches as the profile in use has them (`vi.on`; see `Pages::set_switches`).
-    static SWITCHES: RefCell<std::collections::HashMap<String, bool>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// Run one of the app's helpers: its time doesn't count against the script.
@@ -374,7 +356,6 @@ impl Pages {
             g.set("__blobs", Function::new(ctx.clone(), |rect: String, opts: String| helper_blobs(&rect, &opts))?)?;
             g.set("__icon", Function::new(ctx.clone(), |rect: String, thr: f64| helper_icon(&rect, thr))?)?;
             g.set("__game_icon_at", Function::new(ctx.clone(), |rect: String| helper_game_icon_at(&rect))?)?;
-            g.set("__game_icon_scores", Function::new(ctx.clone(), |rect: String| helper_game_icon_scores(&rect))?)?;
             // (text helpers: bounded input, and "nothing" once the call is out of time, like the frame helpers)
             g.set("__letters", Function::new(ctx.clone(), |s: String| text_helper(&s, 4096, String::new(), || crate::screens::letters(&s)))?)?;
             g.set("__lang", Function::new(ctx.clone(), || crate::screens::words_lang())?)?;
@@ -404,7 +385,6 @@ impl Pages {
                     crate::screens::menu_item_word(&read).map(|(e, a)| serde_json::json!([e, a]).to_string()).unwrap_or_else(|| "null".into())
                 })
             })?)?;
-            g.set("__switch_on", Function::new(ctx.clone(), |id: String| SWITCHES.with(|s| s.borrow().get(&id).copied().unwrap_or(true)))?)?;
             g.set("__fix_contractions", Function::new(ctx.clone(), |s: String| text_helper(&s, 4096, s.clone(), || ocr::fix_contractions(&s)))?)?;
             ctx.eval::<(), _>(PRELUDE).map_err(|e| js_error(&ctx, e))?;
             ctx.eval::<(), _>(script).map_err(|e| js_error(&ctx, e))?;
@@ -448,9 +428,12 @@ impl Pages {
                 let call: Function = ctx.globals().get("__call")?;
                 let out = call.call((id, func, arg.to_string())).map_err(|e| js_error(&ctx, e));
                 // promise jobs an async helper left behind (the answer itself can't be one): run them
-                // now, within the time limit (a chain of them that goes on is stopped by it), rather than
-                // let them pile up; a job that fails is dropped with its error
-                let _ = ctx.drain_jobs();
+                // now, within the time limit, rather than let them pile up
+                for _ in 0..16 {
+                    if !ctx.execute_pending_job() {
+                        break;
+                    }
+                }
                 out
             })
         });
@@ -582,51 +565,8 @@ impl Pages {
     /// Is a switch on in the profile? The app's own switches as the profile has them; one the script
     /// declares as the profile set it, else the script's default.
     pub fn switch_on(&self, opts: &crate::config::ProfileOpts, option: &str) -> bool {
-        option.is_empty() || option_on(&self.options, &opts.more, option)
+        option.is_empty() || opts.more.get(option).copied().unwrap_or_else(|| self.options.iter().find(|o| o.id == option).is_none_or(|o| o.on))
     }
-
-    /// Is the page looked for? With `anyOf`: while any of its parts' switches is on; else its `option`.
-    pub fn page_on(&self, opts: &crate::config::ProfileOpts, page: &PageInfo) -> bool {
-        if page.any_of.is_empty() {
-            self.switch_on(opts, &page.option)
-        } else {
-            page.any_of.iter().any(|id| self.switch_on(opts, id))
-        }
-    }
-
-    /// The profile's switches, for the script's `vi.on` in the calls that follow (on this thread).
-    pub fn set_switches(&self, opts: &crate::config::ProfileOpts) {
-        SWITCHES.with(|s| {
-            let mut s = s.borrow_mut();
-            s.clear();
-            for o in &self.options {
-                s.insert(o.id.clone(), option_on(&self.options, &opts.more, &o.id));
-            }
-        });
-    }
-}
-
-/// A switch as the profile has it (`more`): as the player set it; else, for one that `inherits` an older
-/// switch, as that one is set; else the script's default (on for one the script doesn't declare).
-pub fn option_on(options: &[OptionInfo], more: &std::collections::BTreeMap<String, bool>, id: &str) -> bool {
-    // (down the chain of older switches, a few at most: the map's index from the map, the map from the pause menu)
-    let mut id = id;
-    for _ in 0..4 {
-        if let Some(&on) = more.get(id) {
-            return on;
-        }
-        match options.iter().find(|o| o.id == id) {
-            Some(o) if !o.inherits.is_empty() && o.inherits != o.id => match options.iter().find(|x| x.id == o.inherits) {
-                // (an older switch the script declares: as it is set, or as its own older one is)
-                Some(_) => id = &o.inherits,
-                // (one it no longer declares: as set, else this one's default)
-                None => return more.get(&o.inherits).copied().unwrap_or(o.on),
-            },
-            Some(o) => return o.on,
-            None => return true,
-        }
-    }
-    options.iter().find(|o| o.id == id).map_or(true, |o| o.on)
 }
 
 /// The JavaScript side of the helpers and the page registry.
@@ -658,8 +598,7 @@ globalThis.pages = Object.freeze({
   option(o) {
     if (!o || typeof o.id !== "string" || !/^[a-z0-9_]{1,32}$/.test(o.id)) throw new Error("a switch needs an id (a-z, 0-9, _)");
     const text = (v) => (typeof v === "string" ? v : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, t]) => typeof t === "string")) : "");
-    const inherits = typeof o.inherits === "string" && /^[a-z0-9_]{1,32}$/.test(o.inherits) ? o.inherits : "";
-    __options.set(o.id, { id: o.id, name: text(o.name) || o.id, about: text(o.about), on: o.on !== false, inherits });
+    __options.set(o.id, { id: o.id, name: text(o.name) || o.id, about: text(o.about), on: o.on !== false });
   },
 });
 function __frame() {
@@ -675,8 +614,6 @@ function __frame() {
     icon: (r, threshold) => __icon(JSON.stringify(r), threshold ?? 140) || null,
     // which of the game's icons the app carries is there ("X", "L2" …), or "" (then f.icon cuts it)
     gameIconAt: (r) => __game_icon_at(JSON.stringify(r)),
-    // the carried icons most like the picture there, best first: [[name, score], …]
-    gameIconScores: (r) => JSON.parse(__game_icon_scores(JSON.stringify(r))),
     runs: (r, o) => JSON.parse(__runs(JSON.stringify(r), JSON.stringify(o || {}))),
     median: (r, o) => JSON.parse(__median(JSON.stringify(r), JSON.stringify(o || {}))),
     contrast: (r, against, share) => JSON.parse(__contrast(JSON.stringify(r), JSON.stringify(against), share ?? 0.125)),
@@ -699,11 +636,9 @@ globalThis.vi = Object.freeze({
   tabWord: (read) => JSON.parse(__tab_word(String(read))),
   menuItemWord: (read) => JSON.parse(__menu_item_word(String(read))),
   fixContractions: (s) => __fix_contractions(String(s)),
-  // is the player's switch on ("pause_map")? (one the script doesn't declare: on)
-  on: (id) => __switch_on(String(id)),
 });
 globalThis.__list = () => JSON.stringify([...__pages.values()].map((p) => ({
-  id: p.id, option: p.option || "", any_of: Array.isArray(p.anyOf) ? p.anyOf.filter((x) => typeof x === "string") : [],
+  id: p.id, option: p.option || "",
   hold_ms: (p.hold && p.hold.ms) || 0, end_when_dark: !!(p.hold && p.hold.endWhenDark), reread_ms: (p.hold && p.hold.rereadMs) || 0,
   follow: (p.hold && p.hold.follow) || "", content: (p.hold && p.hold.content) || null, buttons: (p.hold && p.hold.buttons) || null,
 })));
@@ -1010,18 +945,6 @@ fn helper_icon(rect: &str, thr: f64) -> Option<String> {
 }
 
 /// `f.gameIconAt(rect)`: the name of the game's icon the app carries that is there ("X", "L2" …), or "".
-/// `f.gameIconScores(rect)`: the carried icons most like the picture there, best first: `[[name, score], …]` (3).
-fn helper_game_icon_scores(rect: &str) -> String {
-    let Ok(r) = serde_json::from_str::<PxRect>(rect) else { return "[]".into() };
-    with_frame(|f, _| {
-        let (x, y) = (r.x.max(0.0) as u32, r.y.max(0.0) as u32);
-        let pic = crate::game_icons::Picture { w: f.w, h: f.h, rgba: &f.rgba };
-        let s = crate::game_icons::ranked(&pic, (x, y, r.w.max(0.0) as u32, r.h.max(0.0) as u32)).unwrap_or_default();
-        serde_json::to_string(&s.iter().take(3).map(|(n, v)| (n, (*v * 1000.0).round() / 1000.0)).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
-    })
-    .unwrap_or_else(|| "[]".into())
-}
-
 fn helper_game_icon_at(rect: &str) -> String {
     let Ok(r) = serde_json::from_str::<PxRect>(rect) else { return String::new() };
     with_frame(|f, _| {
@@ -1412,99 +1335,7 @@ mod built_in_tests {
         assert!(p.list.iter().any(|i| i.id == "gta6_wasted"));
         assert!(p.options.iter().any(|o| o.id == "wasted" && o.on));
         assert!(p.list.iter().any(|i| i.id == "gta6_pause"));
-        // (the pause menu: a switch for each of its parts, each from the old "pause_menu")
-        assert!(p.options.iter().filter(|o| o.id.starts_with("pause_")).all(|o| o.on && (o.inherits == "pause_menu" || (o.id.starts_with("pause_map_") && o.inherits == "pause_map"))));
-        assert_eq!(p.options.iter().filter(|o| o.inherits == "pause_menu").count(), 8);
-        // (the map's parts, each from the map's switch)
-        assert_eq!(p.options.iter().filter(|o| o.inherits == "pause_map").count(), 3);
-        // down the chain: the map's index as the map is set, the map as the old pause menu switch was, until each is set
-        let mut o = crate::config::ProfileOpts::default();
-        assert!(p.switch_on(&o, "pause_map_index"));
-        o.more.insert("pause_menu".into(), false);
-        assert!(!p.switch_on(&o, "pause_map") && !p.switch_on(&o, "pause_map_index"), "from the pause menu, through the map");
-        o.more.insert("pause_map".into(), true);
-        assert!(p.switch_on(&o, "pause_map_index") && p.switch_on(&o, "pause_map_buttons"), "from the map");
-        o.more.insert("pause_map_index".into(), false);
-        assert!(!p.switch_on(&o, "pause_map_index") && p.switch_on(&o, "pause_map_box"), "each its own once set");
-    }
-
-    /// A frame the game saved (`tests/frames`, cut down to 720p: the size of the phones' PS5 stream).
-    fn game_frame(name: &str) -> FrameData {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/frames").join(name);
-        let img = image::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).to_rgba8();
-        let (w, h) = img.dimensions();
-        FrameData { w, h, rgba: img.into_raw(), seq: 1 }
-    }
-
-    /// What the pause menu's `present` says of a frame (pixels only: no OCR needed).
-    fn pause_kind(name: &str) -> serde_json::Value {
-        let p = Pages::load(built_in("gta6").expect("carried")).expect("loads");
-        p.call("gta6_pause", "present", &game_frame(name), None, &serde_json::Value::Null)
-    }
-
-    /// The info box's place in 1080p pixels (the frames are 720p).
-    fn box_1080(k: &serde_json::Value) -> [f64; 4] {
-        let b = &k["box"];
-        let s = 1080.0 / 720.0;
-        [b["x0"].as_f64().unwrap() * s, b["y0"].as_f64().unwrap() * s, b["x1"].as_f64().unwrap() * s, b["y1"].as_f64().unwrap() * s]
-    }
-
-    #[test]
-    fn the_map_and_the_box_of_the_place_under_the_cursor() {
-        // the map (its bar on top, MAP in pink) with a mission's box: its edges, its lavender line on top
-        let k = pause_kind("map_box.png");
-        assert_eq!(k["kind"], "hub", "{k}");
-        let [x0, y0, x1, y1] = box_1080(&k);
-        // (the game's box: x 1031 … 1565, y 437 … 641 at 1080p)
-        assert!((x0 - 1031.0).abs() <= 6.0 && (x1 - 1565.0).abs() <= 6.0, "{k}");
-        assert!((y0 - 437.0).abs() <= 6.0 && (y1 - 641.0).abs() <= 6.0, "{k}");
-        let colour = k["box"]["line"]["colour"].as_str().expect("its line");
-        let rgb: Vec<i64> = (0..3).map(|i| i64::from_str_radix(&colour[1 + 2 * i..3 + 2 * i], 16).unwrap()).collect();
-        assert!(rgb[2] > 200 && rgb[0] > 150 && rgb[1] < rgb[0], "lavender, {colour}");
-        // the map with no box up: the map, no box
-        let k = pause_kind("map_plain.png");
-        assert_eq!(k["kind"], "hub", "{k}");
-        assert!(k["box"].is_null(), "{k}");
-    }
-
-    #[test]
-    fn the_maps_index_open_on_the_left() {
-        // the index over the map's left side (its bar on top hidden): its own kind of page, the box still told
-        let k = pause_kind("map_index_box.png");
-        assert_eq!(k["kind"], "mapindex", "{k}");
-        let [x0, y0, x1, _] = box_1080(&k);
-        assert!((x0 - 1031.0).abs() <= 6.0 && (x1 - 1565.0).abs() <= 6.0 && (y0 - 414.0).abs() <= 8.0, "{k}");
-        assert!(k["box"]["line"]["colour"].is_string(), "a mission's pink line: {k}");
-    }
-
-    #[test]
-    fn the_story_lists_rows_are_all_missions() {
-        // the map index's STORY list (i7asin's report): "Watch the Real Dimez" (the selected row), "Speak with
-        // Evelyn" and "Mentor Yago" were dropped as places' names (their first word no task verb), left in English
-        let p = Pages::load(built_in("gta6").expect("carried")).expect("loads");
-        for en in ["Watch the Real Dimez", "Speak with Evelyn", "Mentor Yago", "Steal the Zorrusso for Randy", "Meet Brett"] {
-            assert!(p.probe(&format!("!indexPlaceRow('STORY', {en:?})")), "STORY: {en}");
-            assert!(p.probe(&format!("!indexPlaceRow(null, {en:?})")), "a task by its verb: {en}");
-        }
-        // other sections' places stay the game's own ("Dunk's Trailer", "Moses"); headings in capitals are no rows
-        for en in ["Dunk's Trailer", "Moses", "Pawn & Gun - Port Gellhorn"] {
-            assert!(p.probe(&format!("indexPlaceRow('ROBBERIES', {en:?})")), "{en}");
-        }
-        assert!(p.probe("!indexPlaceRow('ROBBERIES', 'DROP-OFFS - GOODS')"));
-        // the section told from the title as read, with a slip
-        assert!(p.probe("indexTitle('ST0RY') === 'STORY'"));
-    }
-
-    #[test]
-    fn a_box_over_the_fog_keeps_its_own_edges() {
-        // the map's dark fog right of the box, out to the screen's side: the box's own right edge, not the fog's
-        // (it was taken for the box's, a twin twice as wide), and its whole height with fog on both sides
-        let k = pause_kind("map_index_fog.png");
-        assert_eq!(k["kind"], "mapindex", "{k}");
-        let [x0, y0, x1, y1] = box_1080(&k);
-        // (the game's box: x 1031 … 1565, y 392 … 688 at 1080p)
-        assert!((x0 - 1031.0).abs() <= 6.0 && (x1 - 1565.0).abs() <= 6.0, "{k}");
-        assert!((y0 - 392.0).abs() <= 8.0 && (y1 - 688.0).abs() <= 8.0, "{k}");
+        assert!(p.options.iter().any(|o| o.id == "pause_menu" && o.on));
     }
 }
 
@@ -1534,37 +1365,6 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_split_in_parts() {
-        let p = Pages::load(r#"
-            pages.option({ id: "tab_a", name: "A", inherits: "menu" });
-            pages.option({ id: "tab_b", name: "B", inherits: "menu" });
-            pages.option({ id: "tab_c", name: "C", on: false, inherits: "menu" });
-            pages.add({ id: "m", option: "menu", anyOf: ["tab_a", "tab_b"], present() { return vi.on("tab_a") ? 1 : null; } });"#)
-        .expect("loads");
-        let page = p.info("m").unwrap().clone();
-        assert_eq!(page.any_of, ["tab_a", "tab_b"]);
-        assert_eq!(p.options[0].inherits, "menu");
-        let mut o = crate::config::ProfileOpts::default();
-        // the older switch never set: each part its own default
-        assert!(p.switch_on(&o, "tab_a") && !p.switch_on(&o, "tab_c") && p.page_on(&o, &page));
-        // the older switch set: each part as it, until set itself
-        o.more.insert("menu".into(), false);
-        assert!(!p.switch_on(&o, "tab_a") && !p.switch_on(&o, "tab_b") && !p.page_on(&o, &page));
-        o.more.insert("menu".into(), true);
-        assert!(p.switch_on(&o, "tab_c"));
-        o.more.insert("menu".into(), false);
-        o.more.insert("tab_b".into(), true);
-        assert!(!p.switch_on(&o, "tab_a") && p.switch_on(&o, "tab_b") && p.page_on(&o, &page), "any part on: looked for");
-        // the script asks with vi.on
-        let f = caption_frame();
-        p.set_switches(&o);
-        assert!(p.call("m", "present", &f, None, &serde_json::Value::Null).is_null(), "tab_a off");
-        o.more.insert("tab_a".into(), true);
-        p.set_switches(&o);
-        assert_eq!(p.call("m", "present", &f, None, &serde_json::Value::Null), serde_json::json!(1), "tab_a on");
-    }
-
-    #[test]
     fn a_script_that_never_ends_is_stopped() {
         let p = Pages::load(r#"pages.add({ id: "loop", present(f) { for (;;) {} } });"#).expect("loads");
         let f = caption_frame();
@@ -1573,55 +1373,6 @@ mod tests {
         assert!(t.elapsed().as_millis() < 2000, "stopped after {} ms", t.elapsed().as_millis());
         // and the engine still works afterwards
         assert!(p.call("loop", "nothing", &f, None, &serde_json::Value::Null).is_null());
-    }
-
-    /// A script stopped by its time limit at any point leaves the engine sound. QuickJS-ng before
-    /// rquickjs 0.15 freed `Array.prototype.find`'s last element a second time when the limit struck
-    /// between two elements: a later call then crashed on the freed object (TestFlight: an iPhone X,
-    /// slow enough to hit the limit in the pause menu's `rows.find`). Here the stop comes at every
-    /// check in turn, not by the clock.
-    #[test]
-    fn a_script_stopped_at_any_point_leaves_the_engine_sound() {
-        use std::sync::atomic::AtomicI64;
-        let rt = Runtime::new().unwrap();
-        let checks = Arc::new(AtomicI64::new(i64::MAX));
-        let c = checks.clone();
-        // (stops at the n-th time QuickJS asks)
-        rt.set_interrupt_handler(Some(Box::new(move || c.fetch_sub(1, Ordering::Relaxed) == 1)));
-        let ctx = Context::full(&rt).unwrap();
-        ctx.with(|ctx| {
-            ctx.eval::<(), _>(
-                r#"
-                var kept = [];
-                function step() {
-                  const rows = [];
-                  for (let i = 0; i < 24; i++) rows.push({ y0: i, y1: i + 3, ws: [{ h: i }] });
-                  rows.find((r) => r.y1 - r.y0 > 100);
-                  rows.findLast((r) => r.y1 - r.y0 > 100);
-                  rows.findIndex((r) => r.y1 - r.y0 > 100);
-                  rows.map((r) => r.ws).filter((w) => w.length).some((w) => w[0].h > 100);
-                  rows.reduce((a, r) => a + r.y0, 0);
-                  kept.push(rows);
-                  if (kept.length > 30) kept.shift();
-                }
-                "#,
-            )
-            .unwrap()
-        });
-        for n in (1..300).cycle().take(30_000) {
-            checks.store(n, Ordering::Relaxed);
-            ctx.with(|ctx| {
-                let step: Function = ctx.globals().get("step").unwrap();
-                let _ = step.call::<_, ()>(());
-                let _ = ctx.catch();
-            });
-        }
-        // the arrays kept are freed now (a freed element would crash here)
-        checks.store(i64::MAX, Ordering::Relaxed);
-        ctx.with(|ctx| {
-            let _: () = ctx.eval("kept = []; step(); kept.length").map(|_: i32| ()).unwrap();
-        });
-        rt.run_gc();
     }
 
     #[test]
@@ -1892,81 +1643,11 @@ pub fn options_for(game: &str, data_dir: &Path) -> Vec<OptionInfo> {
     list
 }
 
-/// The game pages a game's script has, the switches it declares, and the game's What's-translated
-/// switches (`config::content_switches`, with only the page switches this script declares) for Game pages:
-/// {"pages": [{"id", "option", "any_of"}], "options": [{"id", "name", "about", "on", "inherits"}],
-///  "groups": [{"id", "group", "areas", "pages", "setting"}]} (`groups`: each switch, one thing each).
+/// The game pages a game's script has, and the switches it declares (for Game pages):
+/// {"pages": [{"id", "option"}], "options": [{"id", "name", "about", "on"}]}.
 pub fn page_options(game: &str, data_dir: &Path) -> serde_json::Value {
     match Pages::for_game(game, data_dir) {
-        Some(p) => {
-            let groups: Vec<crate::config::ContentSwitch> = crate::config::content_switches(game)
-                .into_iter()
-                .map(|mut g| {
-                    g.pages.retain(|id| p.options.iter().any(|o| o.id == *id));
-                    g
-                })
-                .filter(|g| !g.setting.is_empty() || !g.areas.is_empty() || !g.pages.is_empty())
-                .collect();
-            serde_json::json!({ "pages": p.list.iter().map(|i| serde_json::json!({ "id": i.id, "option": i.option, "any_of": i.any_of })).collect::<Vec<_>>(), "options": p.options, "groups": groups })
-        }
-        None => serde_json::json!({ "pages": [], "options": [], "groups": [] }),
-    }
-}
-
-#[cfg(test)]
-mod content_tests {
-    #[test]
-    fn gta6_whats_translated_switches_cover_what_the_game_has() {
-        let dir = std::env::temp_dir().join(format!("vit-content-{}", std::process::id()));
-        let v = super::page_options("gta6", &dir);
-        let groups = v["groups"].as_array().unwrap();
-        // every switch kept: each page one the built-in script declares
-        // (Gamefa: the weapon wheel is not translated, owner 2026-11-24 F021: its switch has no page)
-        assert_eq!(groups.len(), crate::config::content_switches("gta6").len() - 1);
-        let ids: Vec<&str> = groups.iter().map(|g| g["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, [
-            "phone_text", "phone_bubble",
-            "pause_home", "pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs",
-            "help", "instructions", "game_notices",
-            "wasted", "mission_failed",
-        ]);
-        // each page switch on by default (today's behaviour), and every switch the script declares is one of them
-        // (none left over as a card of its own, none covering another)
-        let options = v["options"].as_array().unwrap();
-        let page_ids: Vec<&serde_json::Value> = groups.iter().flat_map(|g| g["pages"].as_array().unwrap()).collect();
-        for opt in options {
-            assert!(page_ids.contains(&&opt["id"]), "{} has a checkbox", opt["id"]);
-            assert_eq!(opt["on"], true, "{}", opt["id"]);
-        }
-        // the pause menu looked for while any of its parts is on
-        let pause = v["pages"].as_array().unwrap().iter().find(|p| p["id"] == "gta6_pause").unwrap();
-        assert_eq!(pause["any_of"].as_array().unwrap().len(), 11, "its 8 parts and the map's 3");
-        // another game has none
-        assert!(super::page_options("rdr2", &dir)["groups"].as_array().unwrap().is_empty());
-    }
-
-    /// A profile from before the switches were split keeps what it had: the pause menu's parts as "pause_menu"
-    /// was set, "mission_failed" as "wasted" (one switch for Wasted, Busted and Failed then).
-    #[test]
-    fn gta6_split_switches_start_as_the_old_ones_were() {
-        let dir = std::env::temp_dir().join(format!("vit-split-{}", std::process::id()));
-        let p = super::Pages::for_game("gta6", &dir).expect("built-in script");
-        let parts = ["pause_home", "pause_map", "pause_brief", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs"];
-        let pause = p.info("gta6_pause").unwrap().clone();
-        let failed = p.info("gta6_failed").unwrap().clone();
-        // a new profile: everything on
-        let mut o = crate::config::ProfileOpts::default();
-        assert!(parts.iter().all(|id| p.switch_on(&o, id)) && p.page_on(&o, &pause) && p.page_on(&o, &failed));
-        // the old switches off: their parts off, the pages not looked for
-        o.more.insert("pause_menu".into(), false);
-        o.more.insert("wasted".into(), false);
-        assert!(parts.iter().all(|id| !p.switch_on(&o, id)) && !p.page_on(&o, &pause));
-        assert!(!p.switch_on(&o, "mission_failed") && !p.page_on(&o, &failed));
-        // one part turned on again: the menu looked for, the others still off
-        o.more.insert("pause_map".into(), true);
-        assert!(p.page_on(&o, &pause) && !p.switch_on(&o, "pause_brief"));
-        // Mission failed on its own, Wasted and Busted still off
-        o.more.insert("mission_failed".into(), true);
-        assert!(p.page_on(&o, &failed) && !p.switch_on(&o, "wasted"));
+        Some(p) => serde_json::json!({ "pages": p.list.iter().map(|i| serde_json::json!({ "id": i.id, "option": i.option })).collect::<Vec<_>>(), "options": p.options }),
+        None => serde_json::json!({ "pages": [], "options": [] }),
     }
 }

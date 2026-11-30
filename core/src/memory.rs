@@ -58,20 +58,7 @@ pub struct Memory {
     /// translations downloaded in the background, by language (the one in use is applied; the others
     /// wait for a switch back): kept through reload, clear and language switches
     packs: HashMap<String, Vec<Entry>>,
-    /// the downloaded translations are used (VI Translator's ready translations, `Config::shared_translations`):
-    /// off, they're kept in `packs` but not in the map, and only the player's own lines are found
-    use_packs: bool,
-    /// the near match found for recent texts (None: none close enough), until the memory changes
-    near_cache: std::cell::RefCell<HashMap<String, Option<String>>>,
 }
-
-/// How many texts' near matches are kept (then all are forgotten and found again).
-const NEAR_CACHE: usize = 2048;
-/// How many of a text's rarest words find the lines it's compared with.
-const RARE_WORDS: usize = 3;
-/// How many of those lines (most words in common first) are compared letter by letter (many: a line
-/// misread twice, "Get ih your vehiéle", shares only its common words with its own, among hundreds alike).
-const NEAR_TRIES: usize = 600;
 
 /// How much we trust each source: a better translation is never replaced by a worse one.
 fn rank(source: &str) -> u8 {
@@ -85,119 +72,8 @@ fn rank(source: &str) -> u8 {
     }
 }
 
-/// The numbers in a text, in order: "16:24", "4", "1,500", "3.5" (Arabic-Indic digits too), each with
-/// where it is (byte range).
-fn numbers(t: &str) -> Vec<(usize, usize)> {
-    let digit = |c: char| c.is_ascii_digit() || ('\u{660}'..='\u{669}').contains(&c) || ('\u{6f0}'..='\u{6f9}').contains(&c);
-    let cs: Vec<(usize, char)> = t.char_indices().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < cs.len() {
-        if !digit(cs[i].1) {
-            i += 1;
-            continue;
-        }
-        let start = cs[i].0;
-        let mut j = i;
-        // (digits, and a ":" "." "," between two digits: one number)
-        while j < cs.len() && (digit(cs[j].1) || (matches!(cs[j].1, ':' | '.' | ',') && j + 1 < cs.len() && digit(cs[j + 1].1) && j > i)) {
-            j += 1;
-        }
-        let end = cs.get(j).map_or(t.len(), |c| c.0);
-        out.push((start, end));
-        i = j;
-    }
-    out
-}
-
-/// The game's own variable tokens left in a translation ("~1T~", a time; "~1~"), with where they are.
-fn game_tokens(t: &str) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(a) = t[from..].find('~').map(|i| from + i) {
-        let Some(b) = t[a + 1..].find('~').map(|i| a + 1 + i) else { break };
-        let inner = &t[a + 1..b];
-        if !inner.is_empty() && inner.len() <= 4 && inner.chars().next().is_some_and(|c| c.is_ascii_digit()) && inner.chars().all(|c| c.is_ascii_alphanumeric()) {
-            out.push((a, b + 1));
-            from = b + 1;
-        } else {
-            from = a + 1;
-        }
-    }
-    out
-}
-
-/// A near match's Arabic for this line: the line's own number in it. A near match is another line
-/// ("…arrive at 4:07 pm.", or the game's "…arrive at ~1T~." with its time token), and its number isn't
-/// this one's ("…arrive at 16:24."): the line's one number takes the place of the translation's one
-/// number or token. With no numbers on either side, as it is. Otherwise (the same numbers in both, as
-/// they are; different ones that can't be matched one to one): None — no translation with a wrong number.
-fn renumbered(ar: &str, line: &str) -> Option<String> {
-    // (a token's own digit, "1" of "~1T~", isn't a number of its own)
-    let tokens = game_tokens(ar);
-    let mut slots: Vec<(usize, usize)> = numbers(ar).into_iter().filter(|&(a, b)| !tokens.iter().any(|&(ta, tb)| a >= ta && b <= tb)).collect();
-    slots.extend(tokens);
-    slots.sort_unstable();
-    let nums = numbers(line);
-    if slots.is_empty() && nums.is_empty() {
-        return Some(ar.to_string());
-    }
-    let ascii = |t: &str| -> String {
-        t.chars()
-            .map(|c| match c {
-                '\u{660}'..='\u{669}' => char::from(b'0' + (c as u32 - 0x660) as u8),
-                '\u{6f0}'..='\u{6f9}' => char::from(b'0' + (c as u32 - 0x6f0) as u8),
-                _ => c,
-            })
-            .collect()
-    };
-    let theirs: Vec<String> = slots.iter().map(|&(a, b)| ascii(&ar[a..b])).collect();
-    let ours: Vec<String> = nums.iter().map(|&(a, b)| ascii(&line[a..b])).collect();
-    if theirs == ours {
-        return Some(ar.to_string());
-    }
-    if slots.len() == 1 && nums.len() == 1 {
-        let (a, b) = slots[0];
-        return Some(format!("{}{}{}", &ar[..a], ours[0], &ar[b..]));
-    }
-    None
-}
-
-/// An icon "⟦n⟧" or "{n}" stuck to text ("⟦1⟧m", "(⟦1⟧/⟦2⟧)", "⟦1⟧⟦2⟧") as a word of its own: spaces
-/// round each one.
-fn icons_apart(line: &str) -> String {
-    let cs: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len() + 8);
-    let mut i = 0;
-    while i < cs.len() {
-        let close = match cs[i] {
-            '⟦' => Some('⟧'),
-            '{' => Some('}'),
-            _ => None,
-        };
-        if let Some(close) = close {
-            let mut j = i + 1;
-            while j < cs.len() && cs[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > i + 1 && j < cs.len() && cs[j] == close {
-                out.push(' ');
-                out.extend(&cs[i..=j]);
-                out.push(' ');
-                i = j + 1;
-                continue;
-            }
-        }
-        out.push(cs[i]);
-        i += 1;
-    }
-    out
-}
-
-/// Lower-case words; icons "⟦n⟧" -> "{n}" (renumbered in order, each a word of its own even stuck to
-/// text); punctuation dropped.
+/// Lower-case words; icons "⟦n⟧" -> "{n}" (renumbered in order); punctuation dropped.
 pub fn key_of(line: &str) -> String {
-    let line = &icons_apart(line);
     let mut out = Vec::new();
     let mut icon = 0;
     for tok in line.split_whitespace() {
@@ -251,23 +127,6 @@ fn to_template(segs: &Segments) -> String {
         }
     }
     out
-}
-
-/// The icons as their slots ("1", "2" …: see `slot_text`), for a translation shown with its own pictures.
-pub fn slots(n: usize) -> Vec<String> {
-    (1..=n.max(1)).map(|i| i.to_string()).collect()
-}
-
-/// Segments as text, each icon as its slot "{n}" (filled with `slots`): the drawing puts the pictures in.
-pub fn slot_text(segs: &Segments) -> String {
-    segs.iter()
-        .map(|(t, c)| match c.as_deref().and_then(|c| c.strip_prefix("icon:")) {
-            Some(n) => format!("{{{n}}}"),
-            None => t.clone(),
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
 }
 
 /// Template -> segments with this frame's icons and highlight colours.
@@ -353,7 +212,7 @@ impl Memory {
                 }
             }
         }
-        let mut m = Self { dir, lang: lang.to_string(), path, map: HashMap::new(), index: HashMap::new(), hits: 0, misses: 0, hit_ms: 0.0, miss_ms: 0.0, packs: HashMap::new(), use_packs: true, near_cache: Default::default() };
+        let mut m = Self { dir, lang: lang.to_string(), path, map: HashMap::new(), index: HashMap::new(), hits: 0, misses: 0, hit_ms: 0.0, miss_ms: 0.0, packs: HashMap::new() };
         for (k, e) in map {
             m.insert(k, e);
         }
@@ -361,7 +220,6 @@ impl Memory {
     }
 
     fn remove(&mut self, key: &str) {
-        self.near_cache.get_mut().clear();
         if self.map.remove(key).is_some() {
             for w in key.split(' ') {
                 if let Some(keys) = self.index.get_mut(w) {
@@ -372,7 +230,6 @@ impl Memory {
     }
 
     fn insert(&mut self, key: String, e: Entry) {
-        self.near_cache.get_mut().clear();
         if !self.map.contains_key(&key) {
             let mut words: Vec<&str> = key.split(' ').collect();
             words.sort_unstable();
@@ -384,72 +241,47 @@ impl Memory {
         self.map.insert(key, e);
     }
 
-    /// Best entry for this English: exact key, else a close one (≥ 86–92 %, same number of icons).
-    /// A near match is looked for once per text: the answer is kept (`near_cache`) until the
-    /// memory changes, as the same subtitle is read again on every pass while it's on screen.
+    /// Best entry for this English: exact key, else a close one (≥ 92 %, same number of icons).
+    /// Near matches are looked for only among lines sharing ≥ 70 % of the words (via the word
+    /// index), best 20 first — so a miss stays fast even with many thousands of lines.
     fn find(&self, key: &str) -> Option<&Entry> {
         if let Some(e) = self.map.get(key) {
             return Some(e);
         }
-        let known = self.near_cache.borrow().get(key).cloned();
-        let found = match known {
-            Some(found) => found,
-            None => {
-                let found = self.near(key);
-                let mut cache = self.near_cache.borrow_mut();
-                if cache.len() >= NEAR_CACHE {
-                    cache.clear();
-                }
-                cache.insert(key.to_string(), found.clone());
-                found
-            }
-        };
-        found.and_then(|k| self.map.get(&k))
-    }
-
-    /// The key of the line closest to `key`, if one is close enough. Only lines that share one of
-    /// `key`'s rarest words are compared (via the word index): a line that shares none of its few
-    /// rarest words isn't that line. Counting every line with "the" or "you" in it, as before, took
-    /// 24 ms for a near hit and 140 ms for a miss in a memory of 400,000 lines.
-    fn near(&self, key: &str) -> Option<String> {
         let mut words: Vec<&str> = key.split(' ').collect();
         words.sort_unstable();
         words.dedup();
-        // (words the memory doesn't have at all are left out: OCR noise, "Yepr", "cometo")
-        let mut known: Vec<&Vec<String>> = words.iter().filter_map(|w| self.index.get(*w)).collect();
-        known.sort_unstable_by_key(|keys| keys.len());
-        let icons = key.matches('{').count();
-        let len = key.chars().count() as f64;
-        // (lines of about the same length only: can't be that alike otherwise)
-        let fits = |k: &str| {
-            let kl = k.chars().count() as f64;
-            (kl - len).abs() <= len * 0.15 + 2.0 && k.matches('{').count() == icons
-        };
         let mut shared: HashMap<&str, usize> = HashMap::new();
-        for keys in known.iter().take(RARE_WORDS) {
-            for k in keys.iter() {
-                if let Some(n) = shared.get_mut(k.as_str()) {
-                    *n += 1;
-                } else if fits(k) {
-                    shared.insert(k.as_str(), 1);
+        for w in &words {
+            if let Some(keys) = self.index.get(*w) {
+                for k in keys {
+                    *shared.entry(k.as_str()).or_default() += 1;
                 }
             }
         }
-        let mut cands: Vec<(&str, usize)> = shared.into_iter().collect();
+        // (half the words in common: OCR noise breaks a word or two of a line — "Yepr", "cometo")
+        let need = words.len().div_ceil(2).max(1);
+        let mut cands: Vec<(&str, usize)> = shared.into_iter().filter(|(_, n)| *n >= need).collect();
         cands.sort_unstable_by(|a, b| b.1.cmp(&a.1));
-        let mut best: Option<(f64, &str)> = None;
+        let icons = key.matches('{').count();
+        let len = key.chars().count() as f64;
+        let mut best: Option<(f64, &Entry)> = None;
         // compared without spaces (a lost or extra space is no difference); long lines may differ a
         // little more than short ones, where one letter can change the meaning
         let bare = |t: &str| t.replace(' ', "");
         let key_bare = bare(key);
         let need_sim = if key_bare.chars().count() >= 12 { 0.86 } else { 0.92 };
-        for (k, _) in cands.into_iter().take(NEAR_TRIES) {
+        for (k, _) in cands.into_iter().take(20) {
+            let kl = k.chars().count() as f64;
+            if (kl - len).abs() > len * 0.15 + 2.0 || k.matches('{').count() != icons {
+                continue; // can't be that alike anyway
+            }
             let s = similarity(&bare(k), &key_bare);
             if s >= need_sim && best.is_none_or(|(b, _)| s > b) {
-                best = Some((s, k));
+                best = Some((s, &self.map[k]));
             }
         }
-        best.map(|(_, k)| k.to_string())
+        best.map(|(_, e)| e)
     }
 
     pub fn knows(&self, line: &str) -> bool {
@@ -458,65 +290,12 @@ impl Memory {
     }
 
     /// The remembered Arabic for this line (with this frame's icons and colours) and its source.
-    /// A near match (another line, a little different) gets this line's number: see `renumbered`.
     pub fn get(&self, line: &str, icons: &[String], phrases: &[(String, String)]) -> Option<(Segments, String)> {
         let key = key_of(line);
         if key.is_empty() {
             return None;
         }
-        let e = self.find(&key)?;
-        let ar = if e.en == key { e.ar.clone() } else { renumbered(&e.ar, line)? };
-        Some((fill(&ar, icons, phrases), e.source.clone()))
-    }
-
-    /// A remembered line that starts with `start`, a line the game cut off ("Me again. Can't wait
-    /// to ge..."): its whole English key, its Arabic (filled with no icons) and its source, the most trusted
-    /// first, then the shortest. The last word may be cut too ("ge" of "get"). Lines with at least
-    /// three whole words only: a shorter start fits too many lines.
-    pub fn starting_with(&self, start: &str) -> Option<(String, String, String)> {
-        let start = start.trim_end().trim_end_matches(['.', '…']).trim_end();
-        let key = key_of(start);
-        let mut words: Vec<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
-        // (a cut word: "ge"; a whole one would match too, as its own start)
-        let part = words.pop()?;
-        if words.len() < 3 {
-            return None;
-        }
-        let rarest = words.iter().filter_map(|w| self.index.get(*w)).min_by_key(|keys| keys.len())?;
-        let head = words.join(" ");
-        let mut best: Option<&Entry> = None;
-        for k in rarest {
-            // (its icons' slots aside: a chat row's start is read without its emoji, "thnx hon my rum is be...",
-            // the game's line has it between the words, "thnx hon {1} my rum is behind counter")
-            let bare: String;
-            let k_cmp: &str = if k.contains('{') {
-                bare = k.split(' ').filter(|w| !(w.starts_with('{') && w.ends_with('}'))).collect::<Vec<_>>().join(" ");
-                &bare
-            } else {
-                k
-            };
-            let Some(rest) = k_cmp.strip_prefix(head.as_str()) else { continue };
-            let Some(next) = rest.strip_prefix(' ').and_then(|r| r.split(' ').next()) else { continue };
-            if !next.starts_with(part) {
-                continue;
-            }
-            let Some(e) = self.map.get(k) else { continue };
-            let better = |b: &Entry| (rank(&e.source), std::cmp::Reverse(e.en.len())) > (rank(&b.source), std::cmp::Reverse(b.en.len()));
-            if best.is_none_or(better) {
-                best = Some(e);
-            }
-        }
-        best.map(|e| (e.en.clone(), slot_text(&fill(&e.ar, &slots(9), &[])), e.source.clone()))
-    }
-
-    /// The line the memory takes `line` for (its own text, as kept: a misreading finds the line it's
-    /// a misreading of), or None.
-    pub fn line_of(&self, line: &str) -> Option<String> {
-        let key = key_of(line);
-        if key.is_empty() {
-            return None;
-        }
-        self.find(&key).map(|e| e.en.clone())
+        self.find(&key).map(|e| (fill(&e.ar, icons, phrases), e.source.clone()))
     }
 
     pub fn put(&mut self, line: &str, segs: &Segments, source: &str) {
@@ -561,39 +340,20 @@ impl Memory {
     /// Forget the live translations (the lines log stays).
     pub fn clear(&mut self) {
         let _ = std::fs::remove_file(&self.path);
-        let (packs, use_packs) = (std::mem::take(&mut self.packs), self.use_packs);
+        let packs = std::mem::take(&mut self.packs);
         *self = Self::load(self.dir.clone(), &self.lang);
-        self.use_packs = use_packs;
         self.take_packs(packs);
     }
 
     /// Switch to another target language (its own memory, and what was downloaded for it).
     pub fn set_lang(&mut self, lang: &str) {
         if self.lang != lang {
-            self.reload(lang);
+            let (h, m, hm, mm) = (self.hits, self.misses, self.hit_ms, self.miss_ms);
+            let packs = std::mem::take(&mut self.packs);
+            *self = Self::load(self.dir.clone(), lang);
+            (self.hits, self.misses, self.hit_ms, self.miss_ms) = (h, m, hm, mm);
+            self.take_packs(packs);
         }
-    }
-
-    /// Use the downloaded translations (VI Translator's ready translations) or not. Off, only the
-    /// player's own lines (translated for them by the translator, and the maintainer's reviewed file)
-    /// are found, and every other line goes to the translator; the downloads are kept, and come back
-    /// when it's on again (taking the place of the lines translated meanwhile, as when they arrive).
-    pub fn use_shared(&mut self, on: bool) {
-        if self.use_packs != on {
-            self.use_packs = on;
-            let lang = self.lang.clone();
-            self.reload(&lang);
-        }
-    }
-
-    /// Read the memory file for `lang` again, with the downloads kept (and used, when they are).
-    fn reload(&mut self, lang: &str) {
-        let (h, m, hm, mm) = (self.hits, self.misses, self.hit_ms, self.miss_ms);
-        let (packs, use_packs) = (std::mem::take(&mut self.packs), self.use_packs);
-        *self = Self::load(self.dir.clone(), lang);
-        (self.hits, self.misses, self.hit_ms, self.miss_ms) = (h, m, hm, mm);
-        self.use_packs = use_packs;
-        self.take_packs(packs);
     }
 
     /// The target language this memory is for.
@@ -615,8 +375,7 @@ impl Memory {
     /// same English, here and in the memory file (which then keeps only what the pack doesn't have).
     pub fn set_shared(&mut self, lang: &str, entries: Vec<Entry>) {
         // (downloaded for another language: the player switched meanwhile; kept for a switch back)
-        // (or not used now: kept for when they are)
-        if lang != self.lang || !self.use_packs {
+        if lang != self.lang {
             self.packs.insert(lang.to_string(), entries);
             return;
         }
@@ -761,36 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn ready_translations_off_leaves_the_pack_out_and_keeps_the_players_own_lines() {
-        let path = std::env::temp_dir().join(format!("vi-translator-noshared-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        let reviewed = |en: &str, ar: &str| Entry { en: key_of(en), ar: ar.into(), source: "reviewed".into() };
-        let mut m = Memory::load(path.clone(), "ar");
-        m.put("Follow me.", &vec![("اتبعني.".into(), None)], "claude");
-        m.set_shared("ar", vec![reviewed("Take cover!", "احتمِ بساتر!")]);
-        assert_eq!(m.get("take cover", &[], &[]).unwrap().1, "reviewed");
-        // off: the pack's line isn't found (it goes to the translator), the player's own line still is
-        m.use_shared(false);
-        assert!(m.get("take cover", &[], &[]).is_none() && !m.knows("Take cover!"));
-        assert_eq!(m.get("follow me", &[], &[]).unwrap().1, "claude", "the player's own memory is kept");
-        // the translator's line is remembered, and stays through a language switch and back, and a clear's reload
-        m.put("Take cover!", &vec![("اختبئ!".into(), None)], "claude");
-        assert_eq!(m.get("take cover", &[], &[]).unwrap().1, "claude");
-        m.set_lang("hi");
-        m.set_lang("ar");
-        assert_eq!(m.get("take cover", &[], &[]).unwrap().1, "claude", "still off after a language switch");
-        // a pack downloaded while off is kept, not used
-        m.set_shared("ar", vec![reviewed("Take cover!", "احتمِ بساتر!"), reviewed("Get in.", "اركب.")]);
-        assert!(m.get("get in", &[], &[]).is_none());
-        // on again: the newest pack is back, and takes the place of the translator's line for the same English
-        m.use_shared(true);
-        assert_eq!(m.get("take cover", &[], &[]).unwrap().1, "reviewed");
-        assert_eq!(m.get("get in", &[], &[]).unwrap().1, "reviewed");
-        assert_eq!(m.get("follow me", &[], &[]).unwrap().1, "claude");
-        let _ = std::fs::remove_dir_all(&path);
-    }
-
-    #[test]
     fn remembers_with_new_icons_and_colours_and_survives_restart() {
         let path = tmp();
         let _ = std::fs::remove_dir_all(&path);
@@ -818,13 +547,6 @@ mod tests {
         assert_eq!(key_of("\u{2003}Lucia\u{2003}"), "lucia");
         assert_eq!(key_of("\u{130}stanbul"), "istanbul");
         assert_eq!(key_of(&key_of("\u{130}stanbul")), key_of("\u{130}stanbul"));
-        // icons stuck to text are words of their own
-        assert_eq!(key_of("Distance: \u{27e6}1\u{27e7}m"), "distance {1} m");
-        assert_eq!(key_of("Trackers (\u{27e6}1\u{27e7}/\u{27e6}2\u{27e7}) installed."), "trackers {1} {2} installed");
-        assert_eq!(key_of("Love ya. {1}{2}{3}"), "love ya {1} {2} {3}");
-        assert_eq!(key_of("{1}% done"), "{1} done");
-        assert_eq!(key_of(&key_of("Love ya. {1}{2}{3}")), key_of("Love ya. {1}{2}{3}"));
-        assert_eq!(key_of("a {b} {12x} c"), "a b 12x c");
         let _ = std::fs::remove_dir_all(&path);
     }
 
@@ -856,51 +578,11 @@ mod tests {
         assert!(m.knows("Take cover."));
         let _ = std::fs::remove_dir_all(&path);
     }
-
-    #[test]
-    fn a_cut_off_line_finds_the_whole_one() {
-        let path = tmp().with_extension("4");
-        let _ = std::fs::remove_dir_all(&path);
-        let mut m = Memory::load(path.clone(), "ar");
-        m.put("Me again. Can't wait to get out of here.", &vec![("أنا مجددًا. لا أطيق صبرًا للخروج من هنا.".into(), None)], "claude");
-        m.put("Me again. Can't wait to see you.", &vec![("أنا مجددًا. لا أطيق صبرًا لرؤيتك.".into(), None)], "local");
-        let (en, ar, _) = m.starting_with("Me again. Can't wait to ge...").unwrap();
-        assert_eq!((en.as_str(), ar.as_str()), ("me again can't wait to get out of here", "أنا مجددًا. لا أطيق صبرًا للخروج من هنا."));
-        // (too short a start to tell)
-        assert!(m.starting_with("Me ag...").is_none());
-        let _ = std::fs::remove_dir_all(&path);
-    }
 }
 
 #[cfg(test)]
 mod perf {
     use super::*;
-
-    #[test]
-    fn a_near_match_gets_the_lines_own_number() {
-        let fresh = |n: &str| {
-            let path = std::env::temp_dir().join(format!("vi-translator-mem-num-{n}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
-            Memory::load(path, "ar")
-        };
-        let add = |m: &mut Memory, en: &str, ar: &str| m.insert(key_of(en), Entry { en: key_of(en), ar: ar.into(), source: "reviewed".into() });
-        // the game's time token in a reviewed line, and another time: "16:24" read
-        let mut m = fresh("a");
-        add(&mut m, "The next bus is estimated to arrive at ~1T~.", "من المتوقع أن تصل الحافلة التالية في ~1T~.");
-        let (segs, _) = m.get("The next bus is estimated to arrive at 16:24.", &[], &[]).expect("near");
-        assert_eq!(slot_text(&segs), "من المتوقع أن تصل الحافلة التالية في 16:24.");
-        let mut m = fresh("b");
-        add(&mut m, "The next bus is estimated to arrive at 4:07 pm.", "من المتوقع أن تصل الحافلة التالية الساعة 4:07 مساءً.");
-        let (segs, _) = m.get("The next bus is estimated to arrive at 4:09 pm.", &[], &[]).expect("near");
-        assert_eq!(slot_text(&segs), "من المتوقع أن تصل الحافلة التالية الساعة 4:09 مساءً.");
-        // an exact line keeps its own; numbers that can't be matched one to one: none
-        let (segs, _) = m.get("The next bus is estimated to arrive at 4:07 pm.", &[], &[]).expect("exact");
-        assert_eq!(slot_text(&segs), "من المتوقع أن تصل الحافلة التالية الساعة 4:07 مساءً.");
-        assert_eq!(renumbered("بين 3 و 5 دقائق", "between 4 and 6 minutes"), None);
-        assert_eq!(renumbered("بين 3 و 5 دقائق", "between 3 and 5 minutes").as_deref(), Some("بين 3 و 5 دقائق"));
-        assert_eq!(renumbered("اذهب إلى المتجر", "Go to the store").as_deref(), Some("اذهب إلى المتجر"));
-        assert_eq!(renumbered("الحافلة في ١٦:٢٤", "bus at 16:24").as_deref(), Some("الحافلة في ١٦:٢٤"));
-    }
 
     #[test]
     fn lookup_stays_fast_with_thousands_of_lines() {

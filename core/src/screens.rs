@@ -34,11 +34,6 @@ pub struct Button {
     pub more_icons: Vec<String>,
     /// The word's colour in the game (a greyed-out button that can't be used now); unset = white.
     pub fg: String,
-    /// Its translation beside the English (left of it), not above: buttons stacked one under the other
-    /// (a failed mission's "RETRY CHECKPOINT ✕" …), with no room above each.
-    pub beside: bool,
-    /// its letters outlined in black, as the game's are (the map's buttons, over the bright map)
-    pub outline: bool,
 }
 
 /// A piece of the game's UI covered by a translated replica (e.g. a menu tab): same box, same
@@ -80,8 +75,6 @@ pub struct ScreenLayout {
     pub player: Option<PlayerInfo>,
     /// Text boxes: menu items and paragraphs, or any text a script places (see `MenuText`).
     pub menu: Vec<MenuText>,
-    /// Boxes drawn again under the game's, translated (see `Card`).
-    pub cards: Vec<Card>,
     /// Followed like a menu while it's up ("menu"): each text box and tab watched every frame, the
     /// page read again when they change, and a tab's earlier states brought back at once (see
     /// `menu_rects`).
@@ -95,73 +88,6 @@ pub struct ScreenLayout {
     /// a picture of the button row (bottom right) when it was read
     #[serde(skip)]
     pub buttons_sig: Vec<u8>,
-}
-
-/// A box of the game's (the map's objective: a picture and a name over a sentence, on a dark box under a
-/// coloured line; the map's info box of the place under the cursor, with a heading, short lines and a table)
-/// drawn again just under it, translated, in its look.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct Card {
-    /// the game's box (frame fractions); the translation goes under it
-    pub rect: Rect,
-    /// its background (a CSS colour, see-through as the game's), its top line's colour and height
-    pub bg: String,
-    pub border: String,
-    pub border_h: f64,
-    /// the picture beside the name (PNG data URL), when there is one
-    pub pic: String,
-    pub title_en: String,
-    pub title_ar: String,
-    /// the name shown as the script gives it, not translated (a place's name stays in English)
-    pub title_fixed: bool,
-    /// one line's height (frame fractions)
-    pub title_h: f64,
-    pub text_en: String,
-    pub text_ar: String,
-    pub text_h: f64,
-    /// a twin of the game's box: the same width, at least its height, right under it (above it when there's no
-    /// room under it), each part in its place (the map's info box)
-    pub twin: bool,
-    /// the band behind the heading (a CSS colour), darker than the rest of the box
-    pub head_bg: String,
-    /// a heading over the name (a mission's giver, "DUNK'S ROBBERY TIPS"), and its letter height
-    pub head_en: String,
-    pub head_ar: String,
-    pub head_h: f64,
-    /// short lines under the name, each after its icon ("Goods to sell", "Come back at night")
-    pub sub: Vec<CardLine>,
-    /// the table under the sentence: a label on the left, its value against the right edge ("SECURITY … LOW")
-    pub rows: Vec<CardRow>,
-    pub rows_h: f64,
-}
-
-/// A short line of a card, after its icon.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct CardLine {
-    pub en: String,
-    pub ar: String,
-    /// its icon (PNG data URL), or ""
-    pub icon: String,
-    /// letter height (frame fraction)
-    pub h: f64,
-    /// in capitals (the game's small capitals: "'84 BOBCAT XL")
-    pub caps: bool,
-}
-
-/// A row of a card's table.
-#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
-#[serde(default)]
-pub struct CardRow {
-    pub en: String,
-    pub ar: String,
-    /// its value's text ("LOW", "$1,800 - $2,200"), its translation, its colour
-    pub value_en: String,
-    pub value_ar: String,
-    pub value_fg: String,
-    /// a value that is only icons ("👕🔫"): the game's, each cut out to its shape (PNG data URLs)
-    pub value_icons: Vec<String>,
 }
 
 /// A text box: a menu's list item or paragraph covered by a translated replica, or any text a script
@@ -226,24 +152,6 @@ pub fn limit(l: &mut ScreenLayout) {
         m.icons.truncate(8);
     }
     l.labels.truncate(48);
-    l.cards.truncate(8);
-    let png = |p: &mut String| {
-        if p.len() > ICON || !p.starts_with("data:image/png;base64,") {
-            p.clear();
-        }
-    };
-    for c in l.cards.iter_mut() {
-        png(&mut c.pic);
-        c.sub.truncate(8);
-        c.rows.truncate(16);
-        for x in c.sub.iter_mut() {
-            png(&mut x.icon);
-        }
-        for r in c.rows.iter_mut() {
-            r.value_icons.retain(|i| i.len() <= ICON && i.starts_with("data:image/png;base64,"));
-            r.value_icons.truncate(8);
-        }
-    }
     l.buttons.truncate(16);
     for b in l.buttons.iter_mut() {
         if b.icon.as_ref().is_some_and(|i| i.len() > ICON) {
@@ -275,9 +183,6 @@ pub fn limit(l: &mut ScreenLayout) {
     for x in l.labels.iter_mut() {
         fix(&mut x.rect);
     }
-    for c in l.cards.iter_mut() {
-        fix(&mut c.rect);
-    }
     for m in l.menu.iter_mut() {
         fix(&mut m.rect);
         if !m.line_h.is_finite() {
@@ -306,7 +211,6 @@ pub fn is_blank(l: &ScreenLayout) -> bool {
         && l.buttons.is_empty()
         && l.labels.is_empty()
         && l.menu.iter().all(|m| m.private)
-        && l.cards.iter().all(|c| c.title_en.trim().is_empty() && c.text_en.trim().is_empty() && c.head_en.trim().is_empty() && c.rows.is_empty())
         && l.player.as_ref().is_none_or(|p| p.en.is_empty())
 }
 
@@ -474,12 +378,6 @@ pub fn menu_word(en: &str) -> Option<&'static str> {
         // a small OCR slip ("Rockstar Edito/") still counts, for longer phrases
         .or_else(|| words.iter().find(|(e, _)| k.len() >= 8 && ocr::similar(&letters(e), &k)))
         .map(|(_, a)| *a)
-}
-
-/// The layout's translation of a button's word ("Select", "Back").
-pub fn button_word(en: &str) -> Option<&'static str> {
-    let k = letters(en);
-    button_words().iter().find(|(e, _)| letters(e) == k).map(|(_, a)| *a)
 }
 
 /// A coarse picture of a region: 24 x 6 brightness samples. Cheap enough for every frame.

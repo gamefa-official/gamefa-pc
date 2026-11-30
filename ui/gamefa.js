@@ -157,7 +157,7 @@
       } else {
         link("رمز را فراموش کرده‌ام", () => {
           phoneScreen();
-          show("شمارهٔ موبایل حسابتان را بنویسید، بعد «ادامه» و «رمز را فراموش کرده‌ام» را بزنید.", false);
+          say("شمارهٔ موبایل حسابتان را بنویسید، بعد «ادامه» و «رمز را فراموش کرده‌ام» را بزنید.", false);
         });
       }
     });
@@ -210,7 +210,7 @@
       main("ذخیره و ورود", () => step("setpass", { ticket: L.ticket, password: p.value }));
     });
   }
-  function show(t, error = true) {
+  function say(t, error = true) {
     msg.textContent = t;
     if (error) msg.style.removeProperty("color");
     else msg.style.setProperty("color", "#a7afbd", "important");
@@ -218,13 +218,13 @@
   async function step(name, fields) {
     L.busy = true;
     for (const e of Object.values(L.err || {})) e.hidden = true;
-    show("…", false);
+    say("…", false);
     let j;
     try {
       j = await invoke("gamefa_native", { step: name, fields });
     } catch (e) {
       L.busy = false;
-      show(String(e));
+      say(String(e));
       return;
     }
     L.busy = false;
@@ -239,7 +239,7 @@
     if (code !== 200) {
       if (j.fields) for (const k of Object.keys(j.fields)) if (L.err[k]) { L.err[k].textContent = j.fields[k]; L.err[k].hidden = false; }
       if (j.wait > 0) L.wait = Date.now() + j.wait * 1000;
-      show(j.message || "ورود ممکن نشد (خطای " + code + ")؛ کمی بعد دوباره امتحان کنید.");
+      say(j.message || "ورود ممکن نشد (خطای " + code + ")؛ کمی بعد دوباره امتحان کنید.");
       return;
     }
     if (j.phone) L.phone = j.phone;
@@ -256,7 +256,7 @@
       case "emailsent":
         L.stack = []; L.cur = null;
         phoneScreen();
-        return show("ایمیل تأیید به " + (j.email || "") + " فرستاده شد. روی لینک آن بزنید، بعد همین‌جا وارد شوید.", false);
+        return say("ایمیل تأیید به " + (j.email || "") + " فرستاده شد. روی لینک آن بزنید، بعد همین‌جا وارد شوید.", false);
       case "done":
         // the key is kept by gamefa_native; "gamefa-login" comes as from the window's login
         nat.hidden = true;
@@ -264,7 +264,7 @@
         btn.hidden = false;
         L.cur = null;
         L.stack = [];
-        show("");
+        say("");
         return;
       default:
         // addphone, confirmphone, mainphone: the site's page does these

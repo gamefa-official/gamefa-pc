@@ -32,22 +32,6 @@ pub struct Live {
     pub last_read: Mutex<HashMap<String, serde_json::Value>>,
     /// Area id -> the full translation event now shown (segments, size, place), for the OBS and TV pages.
     pub shown: Mutex<HashMap<String, serde_json::Value>>,
-    /// Area id -> the game's text seen there and not translated on screen yet: {"seq", "text_box",
-    /// "game_box", "line_h"} (seq 0 = not sent to the translator yet). With the "over the game's
-    /// text" look its black box goes up at once (Read Areas: "black box as soon as the text appears").
-    pub covers: Mutex<HashMap<String, serde_json::Value>>,
-    /// GTA VI's phone held up: where its screen is and its pieces' translations ({"screen", "pieces"};
-    /// see engine::read_phone), for the overlay that draws them beside it.
-    pub phone: Mutex<Option<serde_json::Value>>,
-    /// When the phone was last seen (it goes a moment after it's put away).
-    pub phone_seen: Mutex<Option<std::time::Instant>>,
-    /// The phone's pieces as read before (see phone::steady).
-    pub phone_pieces: Mutex<Vec<crate::phone::Seen>>,
-    /// The phone's translations are up (its overlay window shows).
-    pub phone_active: AtomicBool,
-    /// GTA VI's message bubble at the bottom right as last read (see chat.rs): the picture of its box
-    /// then (read again only when it changes), the box, and what was read.
-    pub chat_read: Mutex<Option<(Vec<u8>, (u32, u32, u32, u32), Option<crate::chat::Bubble>)>>,
     /// Pause-menu text translated by the translator this session: English -> translation, in one language.
     pub menu_cache: Mutex<MenuCache>,
     /// …and the menu text it couldn't translate (asked again later).
@@ -105,8 +89,6 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
         let c = cfg.lock().unwrap();
         (c.areas.clone(), c.style.clone(), c.profile_opts.clone(), c.overlays_enabled, c.target_lang.clone())
     };
-    // (each area's effects as they apply: the player's own, else the game's default)
-    let area_fx = cfg.lock().unwrap().fx_all();
     serde_json::json!({
         "build": crate::net::build_id(),
         "areas": areas,
@@ -116,15 +98,8 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
         "overlays": overlays,
         "lang": lang,
         "shown": live.shown.lock().unwrap().clone(),
-        "covers": live.covers.lock().unwrap().clone(),
-        "phone": live.phone.lock().unwrap().clone(),
-        "area_fx": area_fx,
         "screen": live.screen.lock().unwrap().clone(),
         "reason": live.screen_reason.lock().unwrap().clone(),
-        // this app serves the TV page to old TV browsers too (web/legacy/): an LG webOS 3 or 4 TV
-        // app shows the translations only when it says so (an older app gives such a TV a page it
-        // can't run)
-        "legacy_page": true,
     })
 }
 
@@ -160,7 +135,7 @@ mod tests {
         let v = overlay_state(&c, &live);
         let text = v.to_string();
         assert!(!text.contains("secret-"), "{text}");
-        for key in ["areas", "style", "shown", "screen", "overlays", "lang", "legacy_page"] {
+        for key in ["areas", "style", "shown", "screen", "overlays", "lang"] {
             assert!(v.get(key).is_some(), "{key}");
         }
         assert!(v.get("status").is_none() && v.get("frame").is_none() && v.get("preview").is_none());
