@@ -44,10 +44,11 @@ fn id(http: &reqwest::blocking::Client, data: &Path, token: &str) -> Option<Stri
     if let Some(i) = std::fs::read_to_string(data.join("gamefa-dev.id")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return Some(i);
     }
-    // (refused or failed: tried again a day later)
+    // (refused or failed: tried again a day later; 0.1.64 (owner 2026-12-04: «این دستگاه برای نقشه ثبت نشد» long after
+    // gtr took his device cap off): 10 minutes, so a refusal fixed on the server is not kept for a day)
     let fail = data.join("gamefa-dev.fail");
     if let Ok(t) = std::fs::metadata(&fail).and_then(|m| m.modified()) {
-        if SystemTime::now().duration_since(t).unwrap_or_default() < Duration::from_secs(24 * 3600) {
+        if SystemTime::now().duration_since(t).unwrap_or_default() < Duration::from_secs(600) {
             return None;
         }
     }
