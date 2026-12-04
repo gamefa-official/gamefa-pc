@@ -109,6 +109,9 @@ fn http() -> reqwest::blocking::Client {
 /// The latest release, if newer than this build. Gamefa: gamefa's pc.json, against Gamefa PC's own version.
 pub fn check() -> Result<Option<Update>> {
     let _ = RELEASES; // (vi-translator's GitHub: not asked)
+    if crate::TEST {
+        return Ok(None); // Gamefa PC Test: a new test is installed with its own Setup, never Gamefa's update
+    }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     // (Gamefa PC 0.1.39: the game server, else gamefa's server as it is now - app.gamefa.com or app.diginoy.com)
     let r = match http().get(format!("{GAMEFA_PC_JSON}?t={t}")).timeout(Duration::from_secs(20)).send() {

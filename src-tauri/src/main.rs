@@ -44,11 +44,15 @@ use crate::ocr::{Crop, Ocr};
 use crate::ocr_engine::PlatformOcr;
 use crate::translate::Translator;
 
-pub const APP_TITLE: &str = "Gamefa";
+/// Gamefa PC Test (owner 2026-12-04: "the test version removed the real one; can I have both side by side?"): built with
+/// GAMEFA_PC_TEST set (the workflow's `test` input), the app has its own name, settings, folders and install, never
+/// touches Gamefa's, and never updates itself from Gamefa's pc.json.
+pub const TEST: bool = option_env!("GAMEFA_PC_TEST").is_some();
+pub const APP_TITLE: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
 // Gamefa (2026-11-22): its own settings and folders, apart from an installed VI Translator
-const IDENTIFIER: &str = "com.gamefa.pc";
-/// The folder name in Documents and Pictures.
-const FOLDER: &str = "Gamefa";
+const IDENTIFIER: &str = if TEST { "com.gamefa.pc.test" } else { "com.gamefa.pc" };
+/// The folder name in Documents and Pictures (the uninstaller's hooks.nsh deletes the same: ${PRODUCTNAME}).
+const FOLDER: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
 /// Gamefa PC's own version (GAMEFA_VERSION; the workspace's stays vi-translator's, for its server's layout updates)
 pub(crate) const GAMEFA_VERSION: &str = include_str!("../../GAMEFA_VERSION");
 /// gamefa's translation and dub server (gtr)
@@ -74,6 +78,9 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
 /// names ("GTA 6 Translator", "Arabic Subs") to the new folders, once. The newest old folder that
 /// exists wins; nothing is moved if the new folder exists.
 fn move_old_folders() {
+    if TEST {
+        return;
+    }
     let appdata = app_data_root();
     let mut pairs = Vec::new();
     for (id, folder) in OLD_NAMES {

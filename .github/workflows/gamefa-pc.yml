@@ -7,9 +7,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      test:
+        description: "Gamefa Test: its own app beside Gamefa (name, folders, settings, yellow icon; no updates)"
+        type: boolean
+        default: false
 
 concurrency:
-  group: gamefa-pc-${{ github.ref }}
+  group: gamefa-pc-${{ github.ref }}-${{ inputs.test && 'test' || 'main' }}
   cancel-in-progress: true
 
 permissions:
@@ -44,6 +49,16 @@ jobs:
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
           grep '"version"' src-tauri/tauri.conf.json
+      # Gamefa Test (owner 2026-12-04: "both side by side"): its own name, id, install folder and icon
+      - name: Test app
+        if: ${{ inputs.test }}
+        run: |
+          perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/; s#icons/icon.ico#icons/icon-test.ico#; s#icons/icon.png#icons/icon-test.png#' src-tauri/tauri.conf.json
+          cp src-tauri/icons/icon-test.ico src-tauri/icons/icon.ico
+          cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
+          echo GAMEFA_PC_TEST=1 >> "$GITHUB_ENV"
+          echo PFX=gamefa-pc-test >> "$GITHUB_ENV"
+          grep -E '"(productName|identifier|title)"' src-tauri/tauri.conf.json
       # Tauri's own build: the program and its installer (NSIS, per user, Persian); the CLI is the tauri crate's version
       - name: Build
         working-directory: src-tauri
@@ -53,9 +68,10 @@ jobs:
       - name: Name the files
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
+          P=${PFX:-gamefa-pc}
           mkdir -p out
-          cp target/x86_64-pc-windows-msvc/release/vi-translator.exe "out/gamefa-pc-$V-windows-x64.exe"
-          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
+          cp target/x86_64-pc-windows-msvc/release/vi-translator.exe "out/$P-$V-windows-x64.exe"
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/$P-setup-$V-windows-x64.exe"
           ls -l out
       - name: To the pc-builds release
         shell: bash
@@ -69,6 +85,6 @@ jobs:
         # (the artifact storage can be full: the files are in the release then)
         continue-on-error: true
         with:
-          name: gamefa-pc-windows-x64
+          name: ${{ inputs.test && 'gamefa-pc-test-windows-x64' || 'gamefa-pc-windows-x64' }}
           path: out/*
           if-no-files-found: error
