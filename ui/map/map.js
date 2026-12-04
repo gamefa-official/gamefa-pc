@@ -39,9 +39,16 @@ const WHY = {
   429: "امروز بیش از حد از نقشه استفاده شده است؛ فردا دوباره امتحان کنید.",
   503: "نقشه الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید.",
 };
+// (owner 2026-12-04: "the message stays on the page, no way to close it"): a «بستن» button, a tap on it closes it too
 function fail(code) {
   const e = $("error");
-  e.textContent = WHY[code] || "به سرور گیمفا وصل نشد. اینترنت گوشی را بررسی کنید و دوباره امتحان کنید.";
+  e.textContent = WHY[code] || "به سرور گیمفا وصل نشد. اینترنت را بررسی کنید و دوباره امتحان کنید.";
+  const b = document.createElement("button");
+  b.textContent = "بستن";
+  b.className = "err-close";
+  e.appendChild(document.createElement("br"));
+  e.appendChild(b);
+  e.onclick = () => { e.hidden = true; };
   e.hidden = false;
 }
 
@@ -427,6 +434,7 @@ $("q").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => search(e.targe
 // the app's back key: the categories, the card, then the games' boxes; false: the app closes the map
 $("viewer").onclick = () => { $("viewer").hidden = true; };
 window.gfBack = function () {
+  if (!$("error").hidden) { $("error").hidden = true; return true; }
   if (!$("viewer").hidden) { $("viewer").hidden = true; return true; }
   if (!$("cats").hidden) { $("cats").hidden = true; return true; }
   if (!$("results").hidden) { $("results").hidden = true; return true; }

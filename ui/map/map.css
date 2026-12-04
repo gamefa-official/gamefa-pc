@@ -57,3 +57,6 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 
 /* 0.4.94 (F074): a tile is not its own GPU layer (WebView memory) */
 .leaflet-tile { will-change: auto !important; }
+
+#error { cursor: pointer; }
+#error .err-close { margin-top: 10px; padding: 6px 22px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2, #262b35); color: inherit; font: inherit; cursor: pointer; }
