@@ -535,3 +535,7 @@ dialog.part .part-msg { font-size: 13px; color: var(--muted); min-height: 18px; 
 body[data-mode="setup"][data-tab="map"] :is(aside, .stage) { display: none; }
 .gf-map-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 #gf-map-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #0f0b17; }
+
+/* Gamefa PC 0.1.64: «شروع بازی» full screen, under it the small window's smaller button, under them «قطع اتصال» */
+.gf-start-col { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 6px 0; }
+.gf-start-col .gf-start-small { width: auto; font-size: 13px; font-weight: normal; padding: 6px 16px; border-radius: 10px; }

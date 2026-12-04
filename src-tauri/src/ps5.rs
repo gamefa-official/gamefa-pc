@@ -300,23 +300,37 @@ fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String>
 /// Gamefa PC 0.1.15 (owner 2026-11-23: "chiaki's icon isn't nice: Gamefa's icon in another colour"; a PlayStation logo
 /// would be Sony's trademark): gamefa-chiaki's window gets Gamefa's icon in blue (its title bar, the taskbar, Alt+Tab),
 /// set from here as soon as the window is there (no new gamefa-chiaki build), for a minute (a new window too).
+/// 0.1.64 (owner 2026-12-04: "I opened full screen, then «صفحهٔ کوچک», and it was full screen again"): the minute of the
+/// last start's window watch ended by a new start (its full screen no longer put on the new small window)
+#[cfg(windows)]
+static BRAND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[cfg(windows)]
 pub fn brand_window(full: bool) {
     const ICON: &[u8] = include_bytes!("../icons/chiaki-icon.png");
+    use std::sync::atomic::Ordering;
+    let gen = BRAND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, SendMessageW, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, WM_SETICON};
         let mut done: Vec<isize> = Vec::new();
+        let mut first: Option<Instant> = None;
         for _ in 0..120 {
             std::thread::sleep(Duration::from_millis(500));
+            if BRAND_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
             let Some(hwnd) = crate::capture::find_window(CHIAKI_WINDOW) else { continue };
             if hwnd == 0 {
                 continue;
             }
             // (0.1.19: full screen, kept so for the minute: chiaki puts its window back after its own full screen;
-            // 0.1.63: only for «تمام‌صفحه», the small window stays as chiaki made it)
+            // 0.1.63: only for «تمام‌صفحه»; 0.1.64 (owner: "the small one must open at 50% of the monitor"): the small
+            // window half the monitor, in its middle, with its frame, for its first 8 seconds (then as the player sizes it)
             if full {
                 cover_screen(HWND(hwnd as *mut _));
+            } else if first.get_or_insert_with(Instant::now).elapsed() < Duration::from_secs(8) {
+                half_screen(HWND(hwnd as *mut _));
             }
             if done.contains(&hwnd) {
                 continue;
@@ -343,6 +357,41 @@ pub fn brand_window(_full: bool) {}
 /// (its RunStream: main_window.show() after the full screen), so the title bar and the taskbar stayed. Its window is
 /// made borderless over its monitor's whole rectangle and brought to the front (Windows then hides the taskbar, as for a
 /// game), unless it already is.
+/// 0.1.64: chiaki's window framed (title bar, edges to resize) at half its monitor's work area, in the middle, unless it is.
+#[cfg(windows)]
+fn half_screen(h: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GetWindowRect, IsZoomed, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
+        SWP_SHOWWINDOW, SW_RESTORE, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+    unsafe {
+        if IsZoomed(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(m, &mut mi).as_bool() {
+            return;
+        }
+        let r = mi.rcWork;
+        let (w, hh) = ((r.right - r.left) / 2, (r.bottom - r.top) / 2);
+        let (x, y) = (r.left + (r.right - r.left - w) / 2, r.top + (r.bottom - r.top - hh) / 2);
+        let frame = (WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0) as isize;
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let mut now = RECT::default();
+        let _ = GetWindowRect(h, &mut now);
+        if style & frame == frame && now.left == x && now.top == y && now.right == x + w && now.bottom == y + hh {
+            return;
+        }
+        if style & frame != frame {
+            SetWindowLongPtrW(h, GWL_STYLE, style | frame);
+        }
+        let _ = SetWindowPos(h, Some(HWND_TOP), x, y, w, hh, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    }
+}
+
 #[cfg(windows)]
 fn cover_screen(h: windows::Win32::Foundation::HWND) {
     use windows::Win32::Foundation::RECT;
