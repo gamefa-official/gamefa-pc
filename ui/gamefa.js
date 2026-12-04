@@ -802,7 +802,7 @@
   // ---- the guide's two tabs (Gamefa PC 0.1.61, owner 2026-12-04: "the first tab the app's info, update and sending a
   // report to support; the second the guides; much tidier"): each part belongs to one tab; a part opened from elsewhere
   // (a support answer, the subscription) brings its tab along
-  const GF_APP_SECS = ["gf-sec-support", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
+  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
   const gfGroup = (el) => (GF_APP_SECS.includes(el.id) || el.classList.contains("gf-in-app") ? "app" : "help");
   function gfGtab(name) {
     document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.classList.toggle("on", b.dataset.gtab === name));
