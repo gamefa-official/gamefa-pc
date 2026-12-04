@@ -915,7 +915,36 @@ function bindPosGrid(card, a, keys, cls) {
   }
 }
 
+// Gamefa 0.1.61 (owner 2026-12-04: "by default only the subtitles and the mission under them; an option to translate
+// the phone and the menus"): one switch for the phone's messages (the phone area) and the game's menus (its pages)
+const GAMEFA_MORE_PAGES = ["pause_menu", "game_notices", "wasted"];
+function gamefaMoreDraw() {
+  const el = $("gf-more");
+  if (!el || !cfg) return;
+  const gta = activeProfile()?.game === "gta6" || cfg.profile === "gta6";
+  $("gf-more-box").hidden = !gta;
+  const phone = cfg.areas.find((a) => a.id === "phone");
+  el.checked = !!(phone && phone.enabled) && cfg.profile_opts?.more?.pause_menu === true;
+}
+$("gf-more")?.addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  if (on) {
+    e.target.checked = false;
+    if (!(await ask("با روشن کردن «ترجمهٔ گوشی و منوهای بازی» برنامه پیام‌های گوشی و منوهای بازی را هم می‌خواند و ممکن است زیرنویس کمی دیرتر برسد. روشن شود؟", "روشن کن"))) return;
+    e.target.checked = true;
+  }
+  const phone = cfg.areas.find((a) => a.id === "phone");
+  if (phone) { phone.enabled = on; setShown("area", "phone", on); }
+  cfg.profile_opts = cfg.profile_opts || {};
+  cfg.profile_opts.more = cfg.profile_opts.more || {};
+  for (const pg of GAMEFA_MORE_PAGES) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
+  save();
+  renderAreas();
+  renderPages();
+});
+
 function renderAreas() {
+  gamefaMoreDraw();
   const list = $("area-list");
   list.innerHTML = "";
   for (const a of cfg.areas) {

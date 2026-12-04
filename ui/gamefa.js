@@ -344,7 +344,7 @@
   const checkBtns = [document.getElementById("gamefa-check-top"), document.getElementById("gamefa-check")].filter(Boolean);
   const checkMsg = document.getElementById("gamefa-check-msg");
   let barTimer = 0;
-  function say(t, keep) {
+  function barSay(t, keep) {
     clearTimeout(barTimer);
     barText.textContent = t;
     barBtn.hidden = true;
@@ -356,18 +356,18 @@
   async function checkNow() {
     closed = false;
     checkBtns.forEach((b) => (b.disabled = true));
-    say("در حال بررسی نسخهٔ تازه…", true);
+    barSay("در حال بررسی نسخهٔ تازه…", true);
     try {
       const r = await invoke("gamefa_update_check");
       if (r && r.latest) {
-        say("گیمفا به‌روز است (نسخهٔ " + r.version + ") ✓");
+        barSay("گیمفا به‌روز است (نسخهٔ " + r.version + ") ✓");
       } else {
         clearTimeout(barTimer);
         showUpdate(r, true);
         if (checkMsg) checkMsg.textContent = "نسخهٔ " + r.version + " آماده است؛ «نصب» را در نوار قرمز بالا بزنید.";
       }
     } catch (e) {
-      say(String(e));
+      barSay(String(e));
     }
     checkBtns.forEach((b) => (b.disabled = false));
   }

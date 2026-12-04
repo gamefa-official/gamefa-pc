@@ -258,7 +258,10 @@ html.fullscreen .fs-btn .fs-off { display: block; }
 /* full screen: only the picture (with its translations), on black, filling the screen */
 /* Gamefa (owner 2026-11-23): full screen also from Setup; the picture centred, filling the screen */
 body[data-mode="setup"] #fullscreen { display: grid; }
-html.fullscreen .frame-wrap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+html.fullscreen .frame-wrap { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; }
+/* (F106, 2026-12-04: with left: 50% the wrap was only half the screen wide, and max-width: 100% squeezed the picture
+   to half its width; the size fitFrame gives is the size) */
+html.fullscreen :is(#frame, #frame-gl) { max-width: none; max-height: none; }
 html.fullscreen .viewport { position: fixed; inset: 0; z-index: 100; aspect-ratio: auto;
   border: 0; border-radius: 0; box-shadow: none; background: #000; }
 /* Gamefa: in full screen only the game (back with Esc), and a moment's tip */
