@@ -567,20 +567,28 @@
     }
     $g("gamefa-ps5-pair").disabled = false;
   };
-  $g("gamefa-ps5-start").onclick = async () => {
+  // 0.1.63 (owner 2026-12-04): «شروع بازی (تمام‌صفحه)» as before, «شروع بازی (صفحهٔ کوچک)» a window of the game only that
+  // can be made bigger or smaller
+  const startGame = async (full) => {
     $g("gamefa-ps5-start").disabled = true;
+    $g("gamefa-ps5-start-small").disabled = true;
     // Gamefa PC 0.1.48: the start waits until the picture comes or the PS5 says why not (at most about a minute);
     // its error has a reason and a list to check, one item a line
     $g("gamefa-ps5-start-msg").style.whiteSpace = "pre-line";
     $g("gamefa-ps5-start-msg").textContent = "در حال وصل شدن به PS5… (اگر در حالت استراحت باشد، اول بیدار می‌شود؛ تا حدود یک دقیقه صبر کنید)";
     try {
-      await invoke("gamefa_ps5_start");
-      $g("gamefa-ps5-start-msg").textContent = "بازی تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. تمام‌صفحه یا پنجره: F11. بستن بازی: Ctrl+Q.";
+      await invoke("gamefa_ps5_start", { full });
+      $g("gamefa-ps5-start-msg").textContent = full
+        ? "بازی تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
+        : "بازی در یک پنجرهٔ کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید؛ دکمهٔ بزرگ‌کردن بالای پنجره آن را تمام‌صفحه می‌کند. بستن بازی: Ctrl+Q.";
     } catch (e) {
       $g("gamefa-ps5-start-msg").textContent = String(e);
     }
     $g("gamefa-ps5-start").disabled = false;
+    $g("gamefa-ps5-start-small").disabled = false;
   };
+  $g("gamefa-ps5-start").onclick = () => startGame(true);
+  $g("gamefa-ps5-start-small").onclick = () => startGame(false);
   $g("gamefa-ps5-forget").onclick = async () => {
     await invoke("gamefa_ps5_forget");
     chosenHost = "";

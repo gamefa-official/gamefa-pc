@@ -263,12 +263,26 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
     ["--ps5", "--host", host, "--registkeyhex", regist_key_hex, "wakeup"].iter().map(|s| s.to_string()).collect()
 }
 
-/// Gamefa PC 0.1.13 (owner 2026-11-23): gamefa-chiaki opened full screen (`--zoom`, `--fullscreen` on 21:9).
-/// 0.1.61 (owner 2026-12-04: "chiaki is always full screen; better if it opens restored, then its maximise button"):
-/// no full-screen option any more: chiaki opens as a normal window with its title bar (minimise, maximise, close),
-/// and its window is no longer made borderless over the monitor (cover_screen).
-fn fill_option() -> &'static str {
-    ""
+/// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
+/// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
+/// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
+/// `--fullscreen`, so the subtitles at the bottom are never cut off.
+/// 0.1.63 (owner 2026-12-04: "full screen was good before; two buttons: «شروع بازی (تمام‌صفحه)» as before, and
+/// «شروع بازی (صفحهٔ کوچک)»: only a square of the game that can be made bigger or smaller"): [full] false = no option,
+/// a normal window with its title bar (0.1.62's, minimise, maximise, its edges to resize).
+fn fill_option(full: bool) -> &'static str {
+    if !full {
+        return "";
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+        if h > 0 && w as f64 / h as f64 > 1.95 {
+            return "--fullscreen";
+        }
+    }
+    "--zoom"
 }
 
 fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String> {
@@ -287,9 +301,9 @@ fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String>
 /// would be Sony's trademark): gamefa-chiaki's window gets Gamefa's icon in blue (its title bar, the taskbar, Alt+Tab),
 /// set from here as soon as the window is there (no new gamefa-chiaki build), for a minute (a new window too).
 #[cfg(windows)]
-pub fn brand_window() {
+pub fn brand_window(full: bool) {
     const ICON: &[u8] = include_bytes!("../icons/chiaki-icon.png");
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, SendMessageW, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, WM_SETICON};
         let mut done: Vec<isize> = Vec::new();
@@ -298,6 +312,11 @@ pub fn brand_window() {
             let Some(hwnd) = crate::capture::find_window(CHIAKI_WINDOW) else { continue };
             if hwnd == 0 {
                 continue;
+            }
+            // (0.1.19: full screen, kept so for the minute: chiaki puts its window back after its own full screen;
+            // 0.1.63: only for «تمام‌صفحه», the small window stays as chiaki made it)
+            if full {
+                cover_screen(HWND(hwnd as *mut _));
             }
             if done.contains(&hwnd) {
                 continue;
@@ -317,7 +336,7 @@ pub fn brand_window() {
 }
 
 #[cfg(not(windows))]
-pub fn brand_window() {}
+pub fn brand_window(_full: bool) {}
 
 /// Gamefa PC 0.1.19 (owner 2026-11-23, picture F010: "the taskbar shows; «شروع بازی» must be a whole full screen, no green
 /// line or margin at the top"): chiaki-ng goes full screen for --zoom, then shows its window again as a normal one
@@ -325,7 +344,6 @@ pub fn brand_window() {}
 /// made borderless over its monitor's whole rectangle and brought to the front (Windows then hides the taskbar, as for a
 /// game), unless it already is.
 #[cfg(windows)]
-#[allow(dead_code)]
 fn cover_screen(h: windows::Win32::Foundation::HWND) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -498,7 +516,7 @@ pub fn pair(data: &Path, host: &str, online_id: &str, account: &str, pin: &str) 
 
 /// «شروع»: the paired PS5 woken if it rests (and found again if its address changed), then the game in
 /// gamefa-chiaki's window.
-pub fn start(data: &Path, resolution: u32, fps: u32) -> Result<String, String> {
+pub fn start(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<String, String> {
     let mut p = load(data);
     if p.regist_key_hex.is_empty() {
         return Err("اول PS5 را وصل کنید.".into());
@@ -530,10 +548,10 @@ pub fn start(data: &Path, resolution: u32, fps: u32) -> Result<String, String> {
     let found = seen.iter().any(|c| c.host == p.host);
     let since = std::time::SystemTime::now() - Duration::from_secs(2);
     let mut child = chiaki(data)?
-        .args(stream_args(&p, resolution, fps, fill_option()))
+        .args(stream_args(&p, resolution, fps, fill_option(full)))
         .spawn()
         .map_err(|e| format!("برنامهٔ ریموت باز نشد: {e}"))?;
-    brand_window();
+    brand_window(full);
     // Gamefa PC 0.1.48 (owner 2026-11-24: "«شروع بازی»: a timeout and an error message with a list of what the player
     // should check"): the start waits for gamefa-chiaki's own session log (a line written and flushed at a time) to say
     // the picture comes, or why the PS5 said no; at most START_WAIT, then the window is closed and the player told why.
@@ -697,7 +715,7 @@ mod tests {
         assert_eq!(&s[s.len() - 3..], ["stream", "My PS5", "192.168.1.5"]);
         assert!(s.windows(2).any(|w| w[0] == "--resolution" && w[1] == "720"));
         // (0.1.61: a normal window, no empty argument)
-        let s = stream_args(&p, 720, 30, fill_option());
+        let s = stream_args(&p, 720, 30, fill_option(false));
         assert!(!s.iter().any(|a| a.is_empty() || a == "--zoom" || a == "--fullscreen"));
         assert_eq!(s[s.len() - 4], "--exit-app-on-stream-exit");
     }

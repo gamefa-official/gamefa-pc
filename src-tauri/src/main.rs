@@ -670,11 +670,11 @@ async fn gamefa_ps5_pair(webview: tauri::Webview, host: String, pin: String) -> 
 
 /// Gamefa: «شروع»: the game in gamefa-chiaki's window, and that window as this app's source.
 #[tauri::command]
-async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<String, String> {
+async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, full: Option<bool>) -> Result<String, String> {
     main_only(&webview)?;
     let d = data_dir();
     let prefs = gamefa::load_prefs(&d);
-    let host = tauri::async_runtime::spawn_blocking(move || ps5::start(&d, prefs.ps5_resolution, prefs.ps5_fps)).await.map_err(|e| e.to_string())??;
+    let host = tauri::async_runtime::spawn_blocking(move || ps5::start(&d, prefs.ps5_resolution, prefs.ps5_fps, full.unwrap_or(true))).await.map_err(|e| e.to_string())??;
     {
         let mut c = state.cfg.lock().unwrap();
         c.window_title = ps5::CHIAKI_WINDOW.into();
