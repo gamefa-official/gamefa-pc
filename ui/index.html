@@ -98,6 +98,11 @@
     .gf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
     .gf-two > div { border: 1px solid var(--line, #0003); border-radius: 10px; padding: 4px 12px; }
     @media (max-width: 760px) { .gf-two { grid-template-columns: 1fr; } }
+    .gamefa-ico-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; margin-inline-start: 6px; vertical-align: middle; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; cursor: pointer; }
+    .gamefa-ico-btn:hover { background: rgba(255,255,255,.08); }
+    .gamefa-ico-btn:disabled { opacity: .4; cursor: default; }
+    .gamefa-ico-btn.armed { border-color: #ec204b; color: #ec204b; }
+    .gamefa-ico-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
     .gamefa-btn-tiny { width: auto; padding: 3px 10px; font-size: 12px; font-weight: normal; border-radius: 8px; margin-inline-start: 6px; vertical-align: middle; }
     .gamefa-ps5-list button { margin: 4px 0 0 6px; }
     .gamefa-quality { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
@@ -385,7 +390,8 @@
                  why the last try failed, in Persian. 0.1.29 (owner 2026-11-24: "only under «آفلاین», a very small button") -->
             <div id="gamefa-pack-part" hidden>
               <p><span id="gamefa-pack-state" style="font-weight:bold"></span>
-                <button id="gamefa-pack-now" class="gamefa-btn gamefa-btn-tiny">بررسی به‌روزرسانی</button> <button id="gamefa-pack-again" class="gamefa-btn gamefa-btn-tiny">دریافت دوبارهٔ بسته</button></p>
+                <!-- 0.1.67 (owner 2026-12-04: "the two buttons as icons, they are too big") -->
+                <button id="gamefa-pack-now" class="gamefa-ico-btn" title="بررسی به‌روزرسانی بسته" aria-label="بررسی به‌روزرسانی بسته"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg></button><button id="gamefa-pack-again" class="gamefa-ico-btn" title="دریافت دوبارهٔ کل بسته" aria-label="دریافت دوبارهٔ کل بسته"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></button></p>
               <p class="small" id="gamefa-pack-err" style="color:#ec204b" hidden></p>
             </div>
           </div>
@@ -777,7 +783,7 @@
             <div class="gf-body">
               <p>شما می‌توانید بدون اینترنت هم از ترجمه استفاده کنید. برای این کار، نسخهٔ کامل آفلاین (حدود ۴۶۰ هزار جمله) فقط یک بار روی کامپیوتر شما دانلود می‌شود.</p>
               <ol>
-                <li>وقتی هنوز اینترنت دارید: وارد حساب گیمفا شوید و مسیر «راه‌اندازی» › «منبع» › «منبع ترجمه» › <b>«آفلاین»</b> را انتخاب کنید. باید پیام سبز «✓ ترجمهٔ آفلاین روی کامپیوتر است: نسخهٔ کامل» ظاهر شود؛ اگر این پیام نیامد، روی «بررسی به‌روزرسانی» کنار آن بزنید و منتظر بمانید.</li>
+                <li>وقتی هنوز اینترنت دارید: وارد حساب گیمفا شوید و مسیر «راه‌اندازی» › «منبع» › «منبع ترجمه» › <b>«آفلاین»</b> را انتخاب کنید. باید پیام سبز «✓ ترجمهٔ آفلاین روی کامپیوتر است: نسخهٔ کامل» ظاهر شود؛ اگر این پیام نیامد، روی دکمهٔ گرد کنار آن (⟳، بررسی به‌روزرسانی) بزنید و منتظر بمانید.</li>
                 <li>مراحل وصل شدن به PS5 (پیدا کردن حساب، Pair Device و دریافت برنامهٔ ریموت) را هم حتماً یک بار در زمان وصل بودن اینترنت کامل کنید.</li>
                 <li>از این مرحله به بعد، ترجمه از داخل خود کامپیوتر اجرا می‌شود و دیگر نیازی به اینترنت ندارید.</li>
               </ol>
@@ -795,7 +801,7 @@
               <ul>
                 <li><b>در بازی:</b> به تنظیمات GTA VI بروید و گزینه‌های <b>Subtitles</b> (زیرنویس) و <b>Speaker Names</b> (نام گوینده) را روشن کنید. اگر زیرنویس انگلیسی روشن نباشد، متن فارسی هم نشان داده نمی‌شود.</li>
                 <li><b>دوبلهٔ فارسی:</b> مسیر «راه‌اندازی» › «منبع» › «دوبلهٔ فارسی» را روشن کنید و دکمهٔ «آزمایش صدا» را بزنید. فقط جمله‌هایی که نام گوینده دارند دوبله می‌شوند (هر شخصیت یک صدای مخصوص دارد). صدای انگلیسی بازی (Dialogue) را هم کم کنید.</li>
-                <li><b>منبع ترجمه:</b> گزینهٔ «آنلاین» (پیشنهادی): جمله‌های آماده به‌صورت فوری از خود کامپیوتر و جمله‌های تازه از سرور گیمفا می‌آیند. گزینهٔ «آفلاین»: از بستهٔ ذخیره‌شده روی کامپیوتر استفاده می‌کند و به اینترنت نیازی ندارد؛ جمله‌ای که در بسته نیست، اگر اینترنت وصل باشد از سرور گیمفا ترجمه می‌شود و فقط بدون اینترنت انگلیسی می‌ماند. وضعیت بسته و دکمهٔ «بررسی به‌روزرسانی» هم زیر بخش «آفلاین» قرار دارند.</li>
+                <li><b>منبع ترجمه:</b> گزینهٔ «آنلاین» (پیشنهادی): جمله‌های آماده به‌صورت فوری از خود کامپیوتر و جمله‌های تازه از سرور گیمفا می‌آیند. گزینهٔ «آفلاین»: از بستهٔ ذخیره‌شده روی کامپیوتر استفاده می‌کند و به اینترنت نیازی ندارد؛ جمله‌ای که در بسته نیست، اگر اینترنت وصل باشد از سرور گیمفا ترجمه می‌شود و فقط بدون اینترنت انگلیسی می‌ماند. وضعیت بسته و دو دکمهٔ کوچک (⟳ بررسی به‌روزرسانی، ⤓ دریافت دوبارهٔ بسته) هم زیر بخش «آفلاین» قرار دارند.</li>
                 <li>رنگ اسم‌ها: هر شخصیت رنگ مخصوص خودش را دارد، درست مثل گوشی.</li>
               </ul>
             </div>
@@ -902,7 +908,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
-                <div class="gf-ch"><b dir="ltr">0.1.67</b><ul><li>راهنماها: «سؤال‌های متداول» در بالا: خاموش شدن دسته، «حساب دوم» یعنی چه، کد ۸ رقمی قبول نمی‌شود و ترجمه نمی‌آید، هر کدام با قدم‌های درست کردن.</li><li>«حساب گیمفا» (ورود، خروج و کسی که الان وارد است) حالا در زبانهٔ «برنامه» راهنماست.</li></ul></div>
+                <div class="gf-ch"><b dir="ltr">0.1.67</b><ul><li>راهنماها: «سؤال‌های متداول» در بالا: خاموش شدن دسته، «حساب دوم» یعنی چه، کد ۸ رقمی قبول نمی‌شود و ترجمه نمی‌آید، هر کدام با قدم‌های درست کردن.</li><li>«حساب گیمفا» (ورود، خروج و کسی که الان وارد است) حالا در زبانهٔ «برنامه» راهنماست.</li><li>«منبع ترجمه» › «آفلاین»: «بررسی به‌روزرسانی» و «دریافت دوبارهٔ بسته» حالا دو دکمهٔ کوچک (⟳ و ⤓) هستند؛ نشانگر موش را رویشان نگه دارید تا اسمشان بیاید.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.66</b><ul><li>«منبع ترجمه»: دکمهٔ «دریافت دوبارهٔ بسته» (با پرسش تأیید): کل بستهٔ ترجمهٔ آفلاین دوباره از سرور گرفته می‌شود، برای وقتی که بسته مشکل دارد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.65</b><ul><li>«شروع بازی (صفحهٔ کوچک)» حالا همیشه در پنجره‌ای به اندازهٔ نصف مانیتور، وسط صفحه، باز می‌شود (حتی بعد از یک بار تمام‌صفحه)؛ دکمه‌های شروع زیر هم هستند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.64</b><ul><li>پیام «این دستگاه برای نقشه ثبت نشد» دیگر تا یک روز نمی‌ماند: ثبت دستگاه هر ۱۰ دقیقه دوباره امتحان می‌شود.</li></ul></div>

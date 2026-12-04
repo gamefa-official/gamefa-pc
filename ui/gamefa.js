@@ -648,7 +648,9 @@
   let packWas = false;
   let packHide = 0;
   let lastErr = "";
+  let packAskUntil = 0;   // (0.1.67) the «re-download?» question stays in the pack's line until then
   function packState(st) {
+    if (Date.now() < packAskUntil) return;
     const errEl = $g("gamefa-pack-err");
     errEl.hidden = !st.err;
     errEl.textContent = st.err ? "⚠ " + st.err : "";
@@ -660,9 +662,9 @@
     el.textContent = st.busy
       ? "در حال دانلود ترجمهٔ آفلاین…"
       : st.bytes
-        ? (st.version >= 2 ? "✓ ترجمهٔ آفلاین روی کامپیوتر است: نسخهٔ کامل (نسخهٔ " + st.version + ")، " : "✓ بستهٔ آفلاین روی کامپیوتر است (نسخهٔ قدیمی؛ «بررسی به‌روزرسانی» را بزنید)، ") + mb + " مگابایت" +
+        ? (st.version >= 2 ? "✓ ترجمهٔ آفلاین روی کامپیوتر است: نسخهٔ کامل (نسخهٔ " + st.version + ")، " : "✓ بستهٔ آفلاین روی کامپیوتر است (نسخهٔ قدیمی؛ دکمهٔ ⟳ را بزنید)، ") + mb + " مگابایت" +
           (st.checked ? (st.err ? "" : "؛ به‌روز است") + " (آخرین بررسی " + new Date(st.checked * 1000).toLocaleTimeString("fa-IR") + ")" : "")
-        : "✗ ترجمهٔ آفلاین هنوز روی این کامپیوتر نیست؛ «بررسی به‌روزرسانی» را بزنید.";
+        : "✗ ترجمهٔ آفلاین هنوز روی این کامپیوتر نیست؛ دکمهٔ ⟳ (بررسی به‌روزرسانی) را بزنید.";
   }
   $g("gamefa-pack-now").onclick = async () => {
     $g("gamefa-pack-now").disabled = true;
@@ -677,13 +679,17 @@
     again.onclick = async () => {
       if (Date.now() - armed > 6000) {
         armed = Date.now();
-        again.textContent = "مطمئنید؟ کل بسته (حدود ۱۵ مگابایت) دوباره دانلود می‌شود — برای تأیید دوباره بزنید";
-        setTimeout(() => { if (Date.now() - armed >= 6000) again.textContent = "دریافت دوبارهٔ بسته"; }, 6100);
+        // (0.1.67: an icon now; the question goes in the pack's line, the icon turns red until it is pressed again)
+        again.classList.add("armed");
+        packAskUntil = Date.now() + 6000;
+        $g("gamefa-pack-state").textContent = "مطمئنید؟ کل بسته (حدود ۱۵ مگابایت) دوباره دانلود می‌شود؛ برای تأیید دکمهٔ قرمز ⤓ را دوباره بزنید.";
+        setTimeout(() => { if (Date.now() - armed >= 6000) again.classList.remove("armed"); }, 6100);
         return;
       }
       armed = 0;
       again.disabled = true;
-      again.textContent = "دریافت دوبارهٔ بسته";
+      again.classList.remove("armed");
+      packAskUntil = 0;
       $g("gamefa-pack-state").textContent = "در حال دریافت دوبارهٔ بسته… (چند ثانیه تا شروع)";
       await invoke("gamefa_pack_again").catch(() => {});
       setTimeout(() => (again.disabled = false), 15000);
