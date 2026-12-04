@@ -1,0 +1,59 @@
+@font-face { font-family: "BYekan"; src: url("fonts/BYekan.ttf"); }
+:root { --bg: #0e1116; --panel: #171b22; --line: #2a303a; --text: #eef1f5; --muted: #98a2b3; --red: #e5484d; --ok: #3fb37f; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: "BYekan", sans-serif; font-size: 15px; }
+button, input { font: inherit; color: inherit; }
+button { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+#games { padding: 22px 16px; max-width: 620px; margin: 0 auto; }
+#games h1 { font-size: 22px; margin: 0 0 6px; }
+#game-list { display: grid; gap: 12px; margin-top: 18px; }
+.game { display: flex; align-items: center; gap: 14px; padding: 18px 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); text-align: right; width: 100%; }
+.game b { font-size: 18px; display: block; }
+.game small { color: var(--muted); }
+.game .ic { width: 48px; height: 48px; border-radius: 12px; background: var(--red); display: grid; place-items: center; font-size: 22px; flex: none; }
+.game.off { opacity: .55; }
+#mapview, #map { position: fixed; inset: 0; }
+#map { background: #2890b0; }
+#top { position: fixed; top: 8px; left: 8px; right: 8px; display: flex; gap: 6px; z-index: 1000; }
+#top input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+#top button, #top input { box-shadow: 0 2px 8px #0008; }
+#results { position: fixed; top: 54px; left: 8px; right: 8px; max-height: 45vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; z-index: 1001; }
+#results div { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+#results small { color: var(--muted); display: block; }
+#cats { position: fixed; top: 0; bottom: 0; right: 0; width: min(360px, 88vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }
+.cats-head { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
+.cats-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+#cat-list { overflow: auto; padding: 6px 12px 30px; }
+#cat-list h3 { font-size: 14px; color: var(--muted); margin: 14px 0 6px; }
+.cat { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.cat i { width: 26px; height: 26px; flex: none; background-repeat: no-repeat; }
+.cat span { flex: 1; }
+.cat small { color: var(--muted); }
+#card { position: fixed; bottom: 10px; left: 10px; right: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; z-index: 1001; box-shadow: 0 4px 16px #000a; }
+#card h4 { margin: 0 0 2px; font-size: 16px; direction: ltr; text-align: right; }
+#card .row { display: flex; gap: 8px; margin-top: 10px; }
+#card { max-height: 62vh; overflow: auto; }
+#card .more { margin-top: 8px; }
+#card .pics { display: flex; gap: 6px; overflow-x: auto; }
+#card .pics img { height: 120px; border-radius: 10px; flex: none; background: #0003; }
+#card .pics img.spoiler { filter: blur(14px); }
+#card .desc { margin-top: 8px; line-height: 1.9; font-size: 14px; }
+#card .src { display: block; color: var(--muted); font-size: 11px; margin-top: 6px; }
+#viewer { position: fixed; inset: 0; background: #000e; z-index: 1005; display: grid; place-items: center; }
+#viewer img { max-width: 100%; max-height: 100%; }
+#card .done { background: var(--ok); border-color: var(--ok); color: #fff; }
+#msg, #error { position: fixed; left: 12px; right: 12px; top: 40%; text-align: center; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; z-index: 1003; line-height: 1.9; }
+.pin { background-repeat: no-repeat; }
+.pin.done { opacity: .35; }
+.leaflet-container { font-family: inherit; background: #2890b0; }
+.leaflet-control-attribution { display: none; }
+
+/* 0.4.94: the markers' canvas (over the tiles, under the boxes); a section's or group's switch */
+.pins { position: absolute; left: 0; top: 0; z-index: 450; pointer-events: none; }
+.cat-head { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 14px; color: var(--muted); font-weight: bold; }
+.cat-head.top { color: var(--text); font-size: 15px; }
+
+/* 0.4.94 (F074): a tile is not its own GPU layer (WebView memory) */
+.leaflet-tile { will-change: auto !important; }

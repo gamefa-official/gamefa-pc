@@ -49,7 +49,7 @@ function editingChanged() {
   drawLayer();
   requestAnimationFrame(fitFrame); // (the bar above the preview came or went)
 }
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
+document.querySelectorAll(".tabs button[data-tab]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
 
 // ------------------------------------------------------------------------------------- Play / Setup
 

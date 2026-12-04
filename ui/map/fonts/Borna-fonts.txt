@@ -1,0 +1,4 @@
+B Yekan (BYekan.ttf, "B Yekan" inside) and B Nazanin (BNazanin.ttf): Borna Rayaneh's Persian fonts, free of
+charge ("TTF created by: Borna Rayane B Nazanin (Free of charges)"). B Yekan from fontyab.com (B_Yekan.zip),
+B Nazanin from font.ir (filepool 48, hints corrected by Arash Laylazi), 2026-11-22. Used for the Gamefa app's
+Persian subtitle screen.

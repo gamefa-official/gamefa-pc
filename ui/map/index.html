@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>نقشه</title>
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="map.css">
+</head>
+<body>
+<!-- the games: a box each; the last one chosen opens by itself next time -->
+<section id="games">
+  <h1>نقشهٔ بازی‌ها</h1>
+  <p class="muted">بازی را انتخاب کنید. دفعهٔ بعد همین نقشه خودش باز می‌شود.</p>
+  <div id="game-list"></div>
+</section>
+<section id="mapview" hidden>
+  <div id="map"></div>
+  <div id="top">
+    <button id="back" title="بازی‌ها">‹ بازی‌ها</button>
+    <input id="q" type="search" placeholder="جستجو در نقشه…" autocomplete="off">
+    <button id="open-cats">دسته‌ها</button>
+  </div>
+  <div id="results" hidden></div>
+  <aside id="cats" hidden>
+    <div class="cats-head">
+      <b>دسته‌ها</b>
+      <button id="close-cats">بستن</button>
+    </div>
+    <div class="cats-tools">
+      <button id="all-on">همه</button>
+      <button id="all-off">هیچ‌کدام</button>
+      <label><input type="checkbox" id="hide-done"> پیداشده‌ها را نشان نده</label>
+    </div>
+    <div id="cat-list"></div>
+  </aside>
+  <div id="card" hidden></div>
+  <div id="viewer" hidden><img alt=""></div>
+  <div id="msg" hidden></div>
+</section>
+<div id="error" hidden></div>
+<script src="leaflet.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

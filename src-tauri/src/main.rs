@@ -20,6 +20,7 @@ mod preview_shot;
 mod lan;
 // Gamefa: the member's login (step 3)
 mod gamefa;
+mod gamefa_map;
 mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
 mod ps5;
@@ -792,10 +793,20 @@ fn gamefa_account(webview: tauri::Webview, state: tauri::State<AppState>) -> Res
 /// Gamefa: the login in the browser; "gamefa-login" (the member's name) comes when it is done.
 /// (Gamefa PC 0.1.24: off the main thread - opening the browser could hold the whole window still.)
 #[tauri::command]
-async fn gamefa_login(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<(), String> {
+async fn gamefa_login(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, site: Option<bool>) -> Result<(), String> {
     main_only(&webview)?;
     let cfg = state.cfg.clone();
-    tauri::async_runtime::spawn_blocking(move || gamefa::start(app, cfg, config_path(), data_dir(), open_url)).await.map_err(|e| e.to_string())?
+    // (0.1.61, owner 2026-12-04: «ورود از طریق سایت»: the site in the computer's own browser, where the member is
+    // already logged in, so no number or password is asked)
+    let site = site.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || gamefa::start(app, cfg, config_path(), data_dir(), open_url, site)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» - the games' map in its own window.
+#[tauri::command]
+fn gamefa_map_open(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    gamefa_map::open_window(&app)
 }
 
 /// Gamefa PC 0.1.57: one step of the app's own login screens (gamefa::native). {"status", ...the site's answer}; a
@@ -1918,12 +1929,28 @@ fn main() {
     let update: Arc<Mutex<Option<updater::Update>>> = Arc::new(Mutex::new(None));
 
     tauri::Builder::default()
+        // Gamefa PC 0.1.61: the map's window (gamefa_map): its page, and gtr's /map/ opened for this computer
+        .register_asynchronous_uri_scheme_protocol("gfmap", |ctx, req, responder| {
+            let app = ctx.app_handle().clone();
+            let path = req.uri().path().to_string();
+            std::thread::spawn(move || {
+                let token = app.state::<AppState>().cfg.lock().unwrap().libre_key.clone();
+                let (code, ct, body) = gamefa_map::answer(&data_dir(), token.trim(), &path);
+                let r = tauri::http::Response::builder()
+                    .status(code)
+                    .header("Content-Type", ct)
+                    .header("Cache-Control", "no-store")
+                    .body(body)
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
+                responder.respond(r);
+            });
+        })
         .plugin(hotkey::plugin())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto, app_version, dev_build, has_offline, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear])
+        .invoke_handler(tauri::generate_handler![gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto, app_version, dev_build, has_offline, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear])
         .setup(move |app| {
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("Gamefa {}", GAMEFA_VERSION.trim()));
+                let _ = w.set_title(&format!("{APP_TITLE} {}", GAMEFA_VERSION.trim()));
             }
             {
                 // the snapshot's keyboard shortcut, if one is set

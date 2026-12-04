@@ -385,7 +385,7 @@ pub fn cancel() {
 /// the browser coming back to 127.0.0.1 (which a browser may refuse), the app asks the site every 2 seconds whether this
 /// login was confirmed (gft-app-login 1.9.4 /wp-json/gfapp/v1/claim), so it comes back even when the browser does not;
 /// a new login or «لغو» ends the one before; after 10 minutes "gamefa-login-failed" with what to do.
-pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, config_path: PathBuf, data: PathBuf, open: fn(&str) -> Result<(), String>) -> Result<(), String> {
+pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, config_path: PathBuf, data: PathBuf, open: fn(&str) -> Result<(), String>, site: bool) -> Result<(), String> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let login_gen = LOGIN_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let l = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
@@ -430,7 +430,8 @@ pub fn start(app: AppHandle, cfg: Arc<Mutex<Config>>, config_path: PathBuf, data
     // like the site; the app never logs out by itself"): the site's own login page in a window of the app, not the
     // browser; only if that window cannot open, the browser as before
     let url = format!("{SITE}/?gfapp_login=1&state={state}&port={port}");
-    if login_window(&app, &url).is_err() {
+    // (0.1.61, «ورود از طریق سایت»: the browser itself, where the member may be logged in already)
+    if site || login_window(&app, &url).is_err() {
         open(&url)?;
     }
     std::thread::spawn(move || {

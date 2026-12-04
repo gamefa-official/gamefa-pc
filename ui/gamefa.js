@@ -40,12 +40,16 @@
     btn.disabled = false;
     if (text !== undefined) msg.textContent = text;
   }
-  async function webLogin() {
+  // (0.1.61, owner 2026-12-04: «ورود از طریق سایت»: [site] opens the site in the computer's browser, where the member
+  // is logged in already: no number or password)
+  async function webLogin(site = false) {
     btn.disabled = true;
     cancelBtn.hidden = false;
     msg.textContent = "در حال باز کردن صفحهٔ ورود…";
+    const words = "سایت گیمفا در مرورگر باز شد. اگر در سایت وارد هستید «ورود و بازگشت به برنامه» را بزنید؛ اگر نه، اول در سایت وارد شوید. بعدش برنامه خودش وارد می‌شود.";
+    if (site) say(words, false);
     try {
-      await invoke("gamefa_login");
+      await invoke("gamefa_login", { site });
     } catch (e) {
       stopWaiting("صفحهٔ ورود باز نشد: " + e + " دوباره امتحان کنید.");
       return;
@@ -53,7 +57,7 @@
     const until = Date.now() + 10 * 60 * 1000;
     const tick = () => {
       const s = Math.max(0, Math.round((until - Date.now()) / 1000));
-      msg.textContent = "در پنجرهٔ «ورود به گیمفا» با شمارهٔ موبایل وارد شوید یا ثبت‌نام کنید؛ بعدش برنامه خودش وارد می‌شود. منتظر… " +
+      msg.textContent = (site ? words + " " : "در پنجرهٔ «ورود به گیمفا» با شمارهٔ موبایل وارد شوید یا ثبت‌نام کنید؛ بعدش برنامه خودش وارد می‌شود. ") + "منتظر… " +
         Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
     };
     tick();
@@ -144,6 +148,7 @@
       if (L.phone) n.value = L.local || L.phone;
       main("ادامه", () => step("phone", { phone: n.value }));
       link("ورود با نام کاربری یا ایمیل", () => passScreen(true));
+      link("ورود از طریق سایت (اگر در مرورگر در سایت گیمفا وارد شده‌اید)", () => webLogin(true));
     });
   }
   function passScreen(byName = false) {
@@ -953,4 +958,11 @@
   });
   document.querySelector('.tabs button[data-tab="show"]')?.addEventListener("click", fill);
   const wait = setInterval(() => fill() && clearInterval(wait), 500);
+})();
+
+// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» on the rail opens the games' map
+// (GTA VI, RDR2, Elden Ring, The Witcher 3, Cyberpunk 2077, KCD2, Crimson Desert) in its own window
+(() => {
+  const b = document.getElementById("gamefa-map-btn");
+  if (b) b.addEventListener("click", () => window.__TAURI__.core.invoke("gamefa_map_open").catch(() => {}));
 })();
