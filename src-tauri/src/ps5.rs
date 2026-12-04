@@ -309,7 +309,7 @@ static BRAND_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::n
 pub fn brand_window(full: bool) {
     const ICON: &[u8] = include_bytes!("../icons/chiaki-icon.png");
     use std::sync::atomic::Ordering;
-    let gen = BRAND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let mine = BRAND_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{CreateIconFromResourceEx, SendMessageW, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, WM_SETICON};
@@ -317,7 +317,7 @@ pub fn brand_window(full: bool) {
         let mut first: Option<Instant> = None;
         for _ in 0..120 {
             std::thread::sleep(Duration::from_millis(500));
-            if BRAND_GEN.load(Ordering::SeqCst) != gen {
+            if BRAND_GEN.load(Ordering::SeqCst) != mine {
                 return;
             }
             let Some(hwnd) = crate::capture::find_window(CHIAKI_WINDOW) else { continue };
