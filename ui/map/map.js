@@ -143,6 +143,9 @@ function setup() {
   // the rest from «دسته‌ها» (a whole section or group at once). "on2." so the old all-on choice is not kept.
   on = new Set(store.get("on2." + game, defaultOn()));
   done = new Set(store.get("done." + game, []));
+  got = new Set(store.get("troph." + trophKey(), []));
+  $("open-troph").hidden = !(data.trophies && data.trophies.length);
+  $("troph").hidden = true;
   hideDone = store.get("hidedone." + game, false);
   $("hide-done").checked = hideDone;
   const v = data.view, last = store.get("view." + game, null);
@@ -389,6 +392,66 @@ function cats() {
   }
 }
 
+// (owner 2026-12-04: "the trophies with the map"): data.trophies [{n name, g p/g/s/b, h hidden, d Persian how, t the
+// categories on the map}]; «روی نقشه» shows only those categories; «گرفتم» is kept on the device like «پیدا کردم»
+const GRADE = { p: "پلاتینیوم", g: "طلا", s: "نقره", b: "برنز" };
+let got = new Set();
+// a game of several maps keeps one trophy list (Witcher 3, Elden Ring, KCD2)
+function trophKey() { return ((MAPS.get(game) || {}).g || {}).id || game; }
+function trophies() {
+  const list = $("troph-list"), all = data.trophies || [];
+  const left = $("troph-left").checked, spoil = $("troph-spoil").checked;
+  $("troph-n").textContent = `${all.filter((t) => got.has(t.n)).length}/${all.length}`;
+  list.innerHTML = "";
+  for (const t of all) {
+    if (left && got.has(t.n)) continue;
+    const r = document.createElement("div");
+    r.className = "tr" + (got.has(t.n) ? " got" : "");
+    r.innerHTML = `<div class="tr-top"><i class="tr-g"></i><b></b><small class="muted"></small></div><div class="tr-d"></div><div class="tr-row"></div>`;
+    r.querySelector(".tr-g").classList.add(t.g);
+    r.querySelector("b").textContent = (t.h && !spoil && !got.has(t.n)) ? "تروفی مخفی" : t.n;
+    r.querySelector("small").textContent = GRADE[t.g] || "";
+    const d = r.querySelector(".tr-d");
+    d.textContent = t.d;
+    if (t.h && !spoil && !got.has(t.n)) {
+      d.classList.add("spoiler");
+      d.title = "برای دیدن بزنید";
+      d.onclick = () => { d.classList.remove("spoiler"); r.querySelector("b").textContent = t.n; };
+    }
+    const row = r.querySelector(".tr-row"), ts = (t.t || []).filter((id) => types.has(id));
+    if (ts.length) {
+      // (a trophy of one boss or person: only its own markers)
+      const only = t.m ? new Set(t.m) : null;
+      const ms = data.markers.filter((m) => only ? only.has(m[0]) : ts.includes(m[3]));
+      const f = ms.filter((m) => done.has(m[0])).length;
+      const b = document.createElement("button");
+      b.textContent = "روی نقشه";
+      b.onclick = () => showOn(ts, ms);
+      row.appendChild(b);
+      const c = document.createElement("span");
+      c.className = "muted";
+      c.textContent = `${f}/${ms.length} پیدا شده`;
+      row.appendChild(c);
+    }
+    const g = document.createElement("label");
+    g.className = "tr-got";
+    g.innerHTML = `<input type="checkbox"> گرفتم`;
+    const box = g.querySelector("input");
+    box.checked = got.has(t.n);
+    box.onchange = () => { box.checked ? got.add(t.n) : got.delete(t.n); store.set("troph." + trophKey(), [...got]); trophies(); };
+    row.appendChild(g);
+    list.appendChild(r);
+  }
+}
+function showOn(ts, ms) {
+  on = new Set(ts);
+  store.set("on2." + game, [...on]);
+  $("troph").hidden = true;
+  cats();
+  redraw();
+  if (ms.length) map.fitBounds(L.latLngBounds(ms.map((m) => [m[1], m[2]])), { padding: [40, 40], maxZoom: 15 });
+}
+
 function search(q) {
   const r = $("results");
   q = q.trim().toLowerCase();
@@ -424,6 +487,10 @@ function search(q) {
 
 $("back").onclick = () => boxes((MAPS.get(game) || {}).g?.maps ? MAPS.get(game).g : null);
 $("open-cats").onclick = () => { $("cats").hidden = false; };
+$("open-troph").onclick = () => { $("cats").hidden = true; trophies(); $("troph").hidden = false; };
+$("close-troph").onclick = () => { $("troph").hidden = true; };
+$("troph-left").onchange = () => trophies();
+$("troph-spoil").onchange = () => trophies();
 $("close-cats").onclick = () => { $("cats").hidden = true; };
 $("all-on").onclick = () => { on = new Set(data.types.filter((t) => t.n).map((t) => t.id)); store.set("on2." + game, [...on]); cats(); draw(); };
 $("all-off").onclick = () => { on = new Set(); store.set("on2." + game, []); cats(); redraw(); };
@@ -436,6 +503,7 @@ $("viewer").onclick = () => { $("viewer").hidden = true; };
 window.gfBack = function () {
   if (!$("error").hidden) { $("error").hidden = true; return true; }
   if (!$("viewer").hidden) { $("viewer").hidden = true; return true; }
+  if (!$("troph").hidden) { $("troph").hidden = true; return true; }
   if (!$("cats").hidden) { $("cats").hidden = true; return true; }
   if (!$("results").hidden) { $("results").hidden = true; return true; }
   if (!$("card").hidden) { $("card").hidden = true; return true; }

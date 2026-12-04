@@ -60,3 +60,18 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 
 #error { cursor: pointer; }
 #error .err-close { margin-top: 10px; padding: 6px 22px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2, #262b35); color: inherit; font: inherit; cursor: pointer; }
+
+/* (owner 2026-12-04) the trophies */
+#troph { position: fixed; top: 0; bottom: 0; right: 0; width: min(400px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }
+#troph-list { overflow: auto; padding: 6px 12px 30px; }
+.tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
+.tr .tr-top { display: flex; align-items: center; gap: 8px; }
+.tr .tr-g { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.tr .tr-g.p { background: #9fd8ff; } .tr .tr-g.g { background: #e8b923; } .tr .tr-g.s { background: #c0c6cf; } .tr .tr-g.b { background: #c47a3a; }
+.tr b { flex: 1; direction: ltr; text-align: right; }
+.tr .tr-d { color: var(--muted); font-size: 13px; line-height: 1.8; margin: 4px 22px 0 0; }
+.tr .tr-d.spoiler { filter: blur(6px); cursor: pointer; }
+.tr .tr-row { display: flex; gap: 8px; align-items: center; margin: 6px 22px 0 0; font-size: 13px; }
+.tr .tr-row button { padding: 5px 10px; font-size: 13px; }
+.tr.got b { color: var(--ok); }
+.tr.got { opacity: .75; }
