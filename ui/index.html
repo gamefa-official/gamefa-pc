@@ -73,6 +73,13 @@
     .gamefa-btn-mid { width: auto; padding: 10px 28px; }
     /* Gamefa PC 0.1.32 (owner 2026-11-24): the guide as buttons that open their part */
     .gf-guide-lead { margin: 0 0 10px; }
+    .gf-gtabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 12px; }
+    .gf-gtab { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 8px; border-radius: 12px; border: 1px solid var(--line, #0003); background: rgba(127,127,127,.06); color: inherit; font: inherit; font-weight: bold; cursor: pointer; position: relative; }
+    .gf-gtab small { font-weight: normal; opacity: .7; font-size: 12px; }
+    .gf-gtab.on { background: rgba(236,32,75,.16); border-color: rgba(236,32,75,.6); }
+    .gf-gtab .gf-badge { position: absolute; top: 6px; left: 10px; }
+    .gf-about { border: 1px solid var(--line, #0003); border-radius: 12px; padding: 12px 14px; margin: 0 0 8px; background: rgba(127,127,127,.06); }
+    .gf-about p { margin: 4px 0; }
     .gf-sec { border: 1px solid var(--line, #0003); border-radius: 12px; margin: 0 0 8px; background: rgba(127,127,127,.06); }
     .gf-sec > summary { list-style: none; cursor: pointer; padding: 12px 14px; display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; border-radius: 12px; }
     .gf-sec > summary::-webkit-details-marker { display: none; }
@@ -440,6 +447,7 @@
             <div class="field"><label>رنگ</label><select id="gf-look-color"><option value="#ffffff">سفید</option><option value="#fff3c4">کرم</option><option value="#ffd25a">زرد</option><option value="#8fd3ff">آبی</option></select></div>
             <div class="field"><label>جا</label><select id="gf-look-place"><option value="game">جای زیرنویس بازی (بالای انگلیسی)</option><option value="top">بالای صفحه</option><option value="middle">وسط صفحه</option></select></div>
             <div class="field"><label>پس‌زمینه</label><select id="gf-look-bg"><option value="">مثل حالت اول</option><option value="none">بدون پس‌زمینه</option><option value="soft">کم‌رنگ</option><option value="dark">تیره</option><option value="solid">خیلی تیره</option></select></div>
+            <div class="field"><label>بالا / پایین</label><select id="gf-look-shift"><option value="-6">کمی پایین‌تر (۶٪)</option><option value="-3">کمی پایین‌تر (۳٪)</option><option value="0">همان جا</option><option value="3">کمی بالاتر (۳٪)</option><option value="6">بالاتر (۶٪)</option><option value="10">بالاتر (۱۰٪)</option><option value="15">خیلی بالاتر (۱۵٪)</option></select></div>
             <button id="gf-look-reset" class="link">برگشت به حالت اول</button>
           </div>
 
@@ -537,7 +545,16 @@
                scroll a lot; each part a button that opens its curtain; the controller with the main account by Type-C is
                vague, many of our users know little; organised and complete, so every kind of user understands; each part
                apart with its own button: PS5, Xbox, remote, TV"): the guide as closed sections, one open at a time -->
-          <p class="gf-guide-lead">روی هر بخش بزنید تا باز شود. بار اول از <b>«شروع سریع»</b> شروع کنید.</p>
+          <!-- Gamefa PC 0.1.61 (owner 2026-12-04: "two tabs in the guide: the app (info, update, support), and the guides") -->
+          <div class="gf-gtabs" role="tablist">
+            <button type="button" class="gf-gtab" data-gtab="app">برنامه<span id="gamefa-gtab-badge" class="gf-badge" hidden>1</span><small>اطلاعات، به‌روزرسانی و پشتیبانی</small></button>
+            <button type="button" class="gf-gtab" data-gtab="help">راهنماها<small>شروع، PS5، دسته و رفع مشکل</small></button>
+          </div>
+          <div class="gf-about gf-in-app">
+            <p><b>گیمفا برای ویندوز</b> · نسخهٔ <b dir="ltr" id="gamefa-about-ver"></b></p>
+            <p class="muted small">زیرنویس و دوبلهٔ فارسی GTA VI. برای به‌روزرسانی، پیام به پشتیبانی، اشتراک و تغییرات هر نسخه، بخش‌های زیر را باز کنید.</p>
+          </div>
+          <p class="gf-guide-lead gf-in-help">روی هر بخش بزنید تا باز شود. بار اول از <b>«شروع سریع»</b> شروع کنید.</p>
 
           <details class="gf-sec" id="gf-sec-start">
             <summary><span class="gf-ico">🚀</span><b>شروع سریع (۵ قدم)</b><small>از صفر تا زیرنویس فارسی روی بازی</small></summary>
@@ -852,6 +869,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.1.61</b><ul><li>راهنما دو زبانه دارد: «برنامه» (نسخه، به‌روزرسانی، پیام به پشتیبانی، اشتراک و تغییرات) و «راهنماها».</li><li>«ظاهر زیرنویس» › «بالا / پایین»: زیرنویس فارسی را کمی بالاتر یا پایین‌تر ببرید؛ جا و پس‌زمینه کاملاً دست خودتان است (پیش‌فرض: بالای زیرنویس انگلیسی، بدون پس‌زمینه).</li><li>هدف مأموریت (کاری که باید انجام دهید، پایین صفحه) و کارت مأموریت دوباره ترجمه می‌شوند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.60</b><ul><li>زیرنویس فارسی در یک جای ثابت، بالای زیرنویس انگلیسی و بدون پس‌زمینه نشان داده می‌شود و هر جمله دست‌کم کمی می‌ماند تا نپرد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.59</b><ul><li>صفحهٔ «ورود با حساب گیمفا» و دکمهٔ «خروج از حساب» که در نسخهٔ قبل دیده نمی‌شد، درست شد.</li><li>زیرنویس فارسی دیگر روی متن انگلیسی نمی‌افتد و نمی‌پرد.</li><li>پشت زیرنویس فارسی یک پس‌زمینهٔ تیره آمد (در «ظاهر زیرنویس» › «پس‌زمینه» می‌توانید عوض کنید).</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.58</b><ul><li>از این به بعد فقط زیرنویس بازی ترجمه می‌شود (برای همه، یک بار دوباره تنظیم شد): منوها، نقشه، پیام‌ها و تابلوها دیگر اشتباهی ترجمه نمی‌شوند و زیرنویس زودتر می‌رسد. هر بخشی را خواستید در تنظیمات بازی روشن کنید.</li><li>زیرنویس کمتر می‌پرد: قطع کوتاه زیرنویس دیگر جمله را تمام نمی‌کند، و جمله‌ای که یک کلمه‌اش درست خوانده نشده هم ترجمهٔ خودش را پیدا می‌کند.</li><li>آیکونی که اول بعضی زیرنویس‌هاست دیگر به‌صورت حرف («Ey»، «0000») خوانده نمی‌شود.</li><li>اسم شخصیت‌هایی مثل «Dre'Quan» و «Bae-Luxe»، و اسمی که دونقطه‌اش خوانده نشده، درست شناخته می‌شوند (رنگ اسم و دوبلهٔ درست).</li><li>زیرنویس‌های چندخطی بلند کامل خوانده می‌شوند.</li></ul></div>

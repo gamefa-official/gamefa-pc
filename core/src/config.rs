@@ -286,6 +286,10 @@ pub struct Config {
     pub gamefa_lite_areas: bool,
     /// (Gamefa 2026-11-30, owner: "from now on only the game's subtitles") done once: see normalize
     pub gamefa_lite_areas2: bool,
+    /// (Gamefa PC 0.1.61, owner 2026-12-04: "the mission and what you must do translated too") done once: GTA VI's
+    /// bottom instructions and the mission card on again (see normalize)
+    #[serde(default)]
+    pub gamefa_objectives_on: bool,
     pub claude_key: String,
     pub claude_model: String,
     /// ChatGPT (OpenAI API)
@@ -746,6 +750,7 @@ impl Default for Config {
             gamefa_look: None,
             gamefa_lite_areas: false,
             gamefa_lite_areas2: false,
+            gamefa_objectives_on: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
             openai_key: String::new(),
@@ -1049,6 +1054,22 @@ impl Config {
                 }
             }
         }
+        // Gamefa PC 0.1.61 (owner 2026-12-04: "the mission and what you must do translated too"): once, GTA VI's
+        // objective line (bottom instructions) and the mission card on in every GTA VI profile; off again stays the player's
+        if !self.gamefa_objectives_on && !cfg!(target_os = "android") {
+            self.gamefa_objectives_on = true;
+            const ON: [&str; 2] = ["instructions", "mission_card"];
+            let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
+            for id in ids {
+                let e = self.shown.entry(id).or_default();
+                for x in ON {
+                    e.areas.insert(x.to_string(), true);
+                }
+            }
+            for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
+                p.areas.iter_mut().filter(|a| ON.contains(&a.id.as_str())).for_each(|a| a.enabled = true);
+            }
+        }
         // the profile each game was last played with (where switching to that game goes)
         let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).map(|p| p.id.clone()).collect();
         self.game_profiles.retain(|_, p| ids.contains(p));
@@ -1219,6 +1240,27 @@ mod profile_tests {
         assert_eq!(c.capture_fps, 20);
         // a new install already has the new defaults
         assert_eq!((Config::default().capture_fps, Config::default().defaults_version), (12, DEFAULTS_VERSION));
+    }
+
+    #[test]
+    fn objectives_on_once_and_the_subtitles_shift() {
+        let mut c = Config::default();
+        c.normalize();
+        let on = |c: &Config, id: &str| c.areas.iter().find(|a| a.id == id).map(|a| a.enabled);
+        assert_eq!(on(&c, "subtitles"), Some(true));
+        assert_eq!(on(&c, "instructions"), Some(true));
+        assert_eq!(on(&c, "help"), Some(false));
+        // turned off by the player: stays off
+        assert!(c.set_shown("area", "instructions", false));
+        c.normalize();
+        assert_eq!(on(&c, "instructions"), Some(false));
+        let y0 = c.areas.iter().find(|a| a.id == "subtitles").unwrap().out_y;
+        c.gamefa_look = Some(GamefaLook { place: "game".into(), shift: 5, ..Default::default() });
+        c.normalize();
+        let a = c.areas.iter().find(|a| a.id == "subtitles").unwrap();
+        // (the game place, 0.57, five hundredths up)
+        assert!((a.out_y - 0.52).abs() < 1e-9 && y0 > 0.5, "{} {}", a.out_y, y0);
+        assert_eq!(a.background, "none");
     }
 
     #[test]
@@ -1487,6 +1529,9 @@ pub struct GamefaLook {
     pub place: String,
     /// Gamefa (owner 2026-11-27): a box behind the Persian: none, soft, dark, solid; empty: as the profile has it
     pub bg: String,
+    /// Gamefa PC 0.1.61 (owner 2026-12-04: "the subtitle's place in the player's hands"): moves the Persian up
+    /// (positive) or down (negative), in hundredths of the picture's height, from the place chosen
+    pub shift: i32,
 }
 
 impl GamefaLook {
@@ -1546,6 +1591,11 @@ impl GamefaLook {
             "game" => gamefa_above_subtitles(a),
             _ => {}
         }
+        let k = self.shift.clamp(-20, 40);
+        if k != 0 {
+            a.placement = "custom".into();
+            a.out_y = (a.out_y - k as f64 / 100.0).clamp(0.0, (1.0 - a.out_h).max(0.0));
+        }
     }
 }
 
@@ -1559,13 +1609,14 @@ mod gamefa_look_tests {
         c.normalize();
         let a = c.areas.iter().find(|a| a.id == "subtitles").expect("subtitles");
         assert_eq!((a.background.as_str(), a.placement.as_str(), a.out_valign.as_str()), ("none", "custom", "bottom"));
-        assert!(c.areas.iter().all(|a| a.enabled == (a.id == "subtitles")));
+        // (0.1.61: the objective line and the mission card on too)
+        assert!(c.areas.iter().all(|a| a.enabled == ["subtitles", "instructions", "mission_card"].contains(&a.id.as_str())));
     }
 
     #[test]
     fn a_look_goes_on_the_subtitles_of_a_built_in_profile() {
         let mut c = Config::default();
-        c.gamefa_look = Some(GamefaLook { size: "l".into(), font: "lalezar".into(), color: "#FFD25A".into(), place: "top".into(), bg: "solid".into() });
+        c.gamefa_look = Some(GamefaLook { size: "l".into(), font: "lalezar".into(), color: "#FFD25A".into(), place: "top".into(), bg: "solid".into(), shift: 0 });
         c.normalize();
         let a = c.areas.iter().find(|a| a.id == "subtitles").expect("subtitles");
         assert_eq!(a.font_scale, 1.2);

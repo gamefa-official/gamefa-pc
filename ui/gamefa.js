@@ -767,6 +767,26 @@
     setTimeout(() => $g("gamefa-sub-box")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
   };
 
+  // ---- the guide's two tabs (Gamefa PC 0.1.61, owner 2026-12-04: "the first tab the app's info, update and sending a
+  // report to support; the second the guides; much tidier"): each part belongs to one tab; a part opened from elsewhere
+  // (a support answer, the subscription) brings its tab along
+  const GF_APP_SECS = ["gf-sec-support", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
+  const gfGroup = (el) => (GF_APP_SECS.includes(el.id) || el.classList.contains("gf-in-app") ? "app" : "help");
+  function gfGtab(name) {
+    document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.classList.toggle("on", b.dataset.gtab === name));
+    document.querySelectorAll("#tab-guide details.gf-sec, #tab-guide .gf-in-app, #tab-guide .gf-in-help").forEach((el) => {
+      el.hidden = (el.classList.contains("gf-in-help") ? "help" : gfGroup(el)) !== name;
+    });
+    const v = $g("app-version")?.textContent || "";
+    if ($g("gamefa-about-ver")) $g("gamefa-about-ver").textContent = v.replace(/^v/i, "");
+  }
+  document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.addEventListener("click", () => gfGtab(b.dataset.gtab)));
+  document.querySelectorAll("#tab-guide details.gf-sec").forEach((d) => d.addEventListener("toggle", () => {
+    if (d.open && d.hidden) gfGtab(gfGroup(d));
+  }));
+  gfGtab("app");
+  setTimeout(() => gfGtab(document.querySelector("#tab-guide .gf-gtab.on")?.dataset.gtab || "app"), 1500);
+
   // ---- the guide (Gamefa PC 0.1.32, owner 2026-11-24: "each part a button that opens its curtain"): one part open at a
   // time, brought to the top when it opens
   document.querySelectorAll("#tab-guide details.gf-sec").forEach((d) => d.addEventListener("toggle", () => {
@@ -803,6 +823,7 @@
     const n = fresh.length;
     $g("gamefa-guide-badge").hidden = !n;
     $g("gamefa-guide-badge").textContent = String(n);
+    if ($g("gamefa-gtab-badge")) { $g("gamefa-gtab-badge").hidden = !n; $g("gamefa-gtab-badge").textContent = String(n); }
     $g("gamefa-support-badge").hidden = !n;
     $g("gamefa-support-badge").textContent = String(n);
     $g("gamefa-reply-bar").hidden = !n || barClosed;
@@ -906,20 +927,20 @@
 // «ظاهر زیرنویس» on the «نمایش» tab: a size, a font, a colour and a place for the dialogue's Persian, kept in the
 // settings (gamefa_look) and put by the core on GTA VI's subtitles in whatever profile is in use.
 (() => {
-  const ids = ["size", "font", "color", "place", "bg"];
+  const ids = ["size", "font", "color", "place", "bg", "shift"];
   const el = (k) => document.getElementById("gf-look-" + k);
-  const defaults = { size: "m", font: "noto", color: "#ffffff", place: "game", bg: "" };
+  const defaults = { size: "m", font: "noto", color: "#ffffff", place: "game", bg: "", shift: "0" };
   function fill() {
     if (typeof cfg === "undefined" || !cfg) return false;
     const l = cfg.gamefa_look || {};
-    for (const k of ids) el(k).value = l[k] || defaults[k];
+    for (const k of ids) el(k).value = l[k] == null || l[k] === "" ? defaults[k] : String(l[k]);
     return true;
   }
   for (const k of ids) {
     el(k).addEventListener("change", () => {
       if (!cfg) return;
       const l = {};
-      for (const j of ids) l[j] = el(j).value;
+      for (const j of ids) l[j] = j === "shift" ? parseInt(el(j).value, 10) || 0 : el(j).value;
       cfg.gamefa_look = l;
       save();
     });
