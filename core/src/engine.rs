@@ -356,7 +356,8 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
         for act in acts {
             match act {
                 Act::Show { area, seq } => {
-                    if let Some(ev) = events.remove(&(area.clone(), seq)) {
+                    if let Some(mut ev) = events.remove(&(area.clone(), seq)) {
+                        gamefa_tidy(&mut ev.segments);
                         let ar: String = ev
                             .segments
                             .iter()
@@ -1201,14 +1202,20 @@ impl Reader {
                     let toks: Vec<&str> = text.split_whitespace().collect();
                     if toks.iter().any(|w| is_timer(w)) {
                         let name: String = toks.iter().filter(|w| !is_timer(w)).copied().collect::<Vec<_>>().join(" ").to_lowercase();
-                        call = Some((name, now + Duration::from_secs(4)));
+                        call = Some((name, now + Duration::from_secs(8)));
                         text.clear();
                     } else if let Some((name, until)) = call.as_ref() {
                         if now < *until {
-                            let t = text.to_lowercase();
-                            let first = name.split_whitespace().next().unwrap_or("");
-                            // (the name alone, or with a letter or two of the picture beside it: "Dunk k")
-                            if toks.len() <= 3 && first.chars().count() >= 2 && t.split_whitespace().any(|w| w == first) {
+                            // (owner 2026-12-04, F109/F111: "the call better as it is, not a name everywhere": «دریکوان!»,
+                            // «JJ$.واا!», "Wyman / SJ Cb oubfIJJ PL.) 0 0" in boxes while Dre'Quan / Wyman called. While a
+                            // call's card is up, the caller's name anywhere in these areas (letters only: "Dre'Quan!"),
+                            // and any short reading (the card's picture and timer misread), is left alone)
+                            let norm = |w: &str| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+                            let first = norm(name.split_whitespace().next().unwrap_or(""));
+                            let named = first.chars().count() >= 3 && toks.iter().any(|w| norm(w) == first);
+                            if named || toks.len() <= 3 {
+                                let until = if named { now + Duration::from_secs(8) } else { *until };
+                                call = Some((name.clone(), until));
                                 text.clear();
                             }
                         } else {
@@ -1927,5 +1934,69 @@ mod english_color_tests {
         let icons = vec!["data:x".to_string()];
         let segs = with_phrase_colors(english_segments("Press ⟦1⟧ to follow Nate", &icons), &[("Nate".into(), "#ff86bf".into()), ("Lucia".into(), "#ff86bf".into())]);
         assert_eq!(segs, vec![("Press ".to_string(), None), (String::new(), Some("icon:data:x".to_string())), (" to follow ".to_string(), None), ("Nate".to_string(), Some("#ff86bf".to_string()))]);
+    }
+}
+
+
+/// Gamefa (owner 2026-12-04, F108 «er» beside a Persian subtitle; F110 «@ جدا بشید و @ یواش‌تر برید»): a Persian line's
+/// leftovers of the reading: a lone lowercase Latin piece of 1-3 letters at a line's start or end ("er" of "later"), and
+/// the "@" / "©" / "®" OCR makes of a button icon. Only in Persian text: English lines are as read.
+fn gamefa_tidy(segs: &mut [(String, Option<String>)]) {
+    let persian = |t: &str| t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+    if !segs.iter().any(|(t, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:")) && persian(t)) {
+        return;
+    }
+    let stray = |w: &str| {
+        let core = w.trim_matches(|c: char| c.is_ascii_punctuation());
+        matches!(core, "@" | "©" | "®") || (w.chars().count() <= 4 && !core.is_empty() && core.chars().count() <= 3 && core.chars().all(|c| c.is_ascii_lowercase()))
+    };
+    let icon_only = |w: &str| matches!(w.trim_matches(|c: char| c.is_ascii_punctuation() && c != '@'), "@" | "©" | "®");
+    let n = segs.len();
+    for (i, (t, c)) in segs.iter_mut().enumerate() {
+        if c.as_deref().is_some_and(|c| c.starts_with("icon:")) {
+            continue;
+        }
+        let lines: Vec<String> = t
+            .split('\n')
+            .map(|l| {
+                let mut w: Vec<&str> = l.split(' ').collect();
+                // (the icon marks anywhere; a Latin piece only at the line's very start or end, of a Persian line)
+                w.retain(|x| !icon_only(x));
+                if persian(l) {
+                    if i + 1 == n || l.len() < t.len() {
+                        while w.len() > 1 && w.last().is_some_and(|x| stray(x)) {
+                            w.pop();
+                        }
+                    }
+                    if i == 0 || l.len() < t.len() {
+                        while w.len() > 1 && w.first().is_some_and(|x| stray(x)) {
+                            w.remove(0);
+                        }
+                    }
+                }
+                w.join(" ")
+            })
+            .collect();
+        let j = lines.join("\n");
+        if j != *t {
+            *t = j;
+        }
+    }
+}
+
+#[cfg(test)]
+mod gamefa_tidy_tests {
+    use super::gamefa_tidy;
+    fn run(v: &[&str]) -> Vec<String> {
+        let mut s: Vec<(String, Option<String>)> = v.iter().map(|t| (t.to_string(), None)).collect();
+        gamefa_tidy(&mut s);
+        s.into_iter().map(|x| x.0).collect()
+    }
+    #[test]
+    fn tidy() {
+        assert_eq!(run(&["غریبه: ", "آره، بقیه تازه رسیدن اونجا. er"]), vec!["غریبه: ", "آره، بقیه تازه رسیدن اونجا."]);
+        assert_eq!(run(&["@ جدا بشید و @ یواش‌تر برید"]), vec!["جدا بشید و یواش‌تر برید"]);
+        assert_eq!(run(&["Hold on er"]), vec!["Hold on er"]);
+        assert_eq!(run(&["با PS5 بازی کن"]), vec!["با PS5 بازی کن"]);
     }
 }

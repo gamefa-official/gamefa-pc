@@ -670,6 +670,25 @@
     await invoke("gamefa_pack_now").catch(() => {});
     setTimeout(() => ($g("gamefa-pack-now").disabled = false), 8000);
   };
+  // Gamefa PC 0.1.66 (owner 2026-12-04): the whole pack again, after a yes (no browser dialog: a second press)
+  {
+    const again = $g("gamefa-pack-again");
+    let armed = 0;
+    again.onclick = async () => {
+      if (Date.now() - armed > 6000) {
+        armed = Date.now();
+        again.textContent = "مطمئنید؟ کل بسته (حدود ۱۵ مگابایت) دوباره دانلود می‌شود — برای تأیید دوباره بزنید";
+        setTimeout(() => { if (Date.now() - armed >= 6000) again.textContent = "دریافت دوبارهٔ بسته"; }, 6100);
+        return;
+      }
+      armed = 0;
+      again.disabled = true;
+      again.textContent = "دریافت دوبارهٔ بسته";
+      $g("gamefa-pack-state").textContent = "در حال دریافت دوبارهٔ بسته… (چند ثانیه تا شروع)";
+      await invoke("gamefa_pack_again").catch(() => {});
+      setTimeout(() => (again.disabled = false), 15000);
+    };
+  }
   // Gamefa PC 0.1.28 (owner 2026-11-23): gtr's notice when a cap stops the online translation (once a day for the same
   // text, not when this PC is already offline), with the way to «منبع ترجمه»
   const capBar = $g("gamefa-cap-bar");
