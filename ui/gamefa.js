@@ -960,9 +960,26 @@
   const wait = setInterval(() => fill() && clearInterval(wait), 500);
 })();
 
-// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» on the rail opens the games' map
-// (GTA VI, RDR2, Elden Ring, The Witcher 3, Cyberpunk 2077, KCD2, Crimson Desert) in its own window
+// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» on the rail - the games' map
+// (GTA VI, RDR2, Elden Ring, The Witcher 3, Cyberpunk 2077, KCD2, Crimson Desert). Owner 2026-12-04: "inside the app,
+// not a new window; a button to open it apart": the map page (ui/map) in the app itself, its data from the gfmap
+// protocol; «باز کردن در پنجرهٔ جدا» opens the same map in a window of its own.
 (() => {
   const b = document.getElementById("gamefa-map-btn");
-  if (b) b.addEventListener("click", () => window.__TAURI__.core.invoke("gamefa_map_open").catch(() => {}));
+  const pane = document.getElementById("gf-map-pane");
+  const frame = document.getElementById("gf-map-frame");
+  if (!b || !pane || !frame) return;
+  const base = /Windows/.test(navigator.userAgent) ? "http://gfmap.localhost/" : "gfmap://localhost/";
+  b.addEventListener("click", () => {
+    pane.hidden = false;
+    if (!frame.getAttribute("src")) frame.setAttribute("src", "map/index.html?base=" + encodeURIComponent(base));
+  });
+  document.getElementById("gf-map-apart")?.addEventListener("click", () => {
+    window.__TAURI__.core.invoke("gamefa_map_open").catch(() => {});
+  });
+  // (the app's Esc: the map's own back first - its card, its categories, then the games' boxes)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || document.body.dataset.tab !== "map") return;
+    try { frame.contentWindow.gfBack && frame.contentWindow.gfBack(); } catch (x) {}
+  });
 })();

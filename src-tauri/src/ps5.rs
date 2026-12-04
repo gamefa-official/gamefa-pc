@@ -263,20 +263,12 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
     ["--ps5", "--host", host, "--registkeyhex", regist_key_hex, "wakeup"].iter().map(|s| s.to_string()).collect()
 }
 
-/// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
-/// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
-/// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
-/// `--fullscreen`, so the subtitles at the bottom are never cut off.
+/// Gamefa PC 0.1.13 (owner 2026-11-23): gamefa-chiaki opened full screen (`--zoom`, `--fullscreen` on 21:9).
+/// 0.1.61 (owner 2026-12-04: "chiaki is always full screen; better if it opens restored, then its maximise button"):
+/// no full-screen option any more: chiaki opens as a normal window with its title bar (minimise, maximise, close),
+/// and its window is no longer made borderless over the monitor (cover_screen).
 fn fill_option() -> &'static str {
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-        let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        if h > 0 && w as f64 / h as f64 > 1.95 {
-            return "--fullscreen";
-        }
-    }
-    "--zoom"
+    ""
 }
 
 fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String> {
@@ -286,6 +278,7 @@ fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String>
     // (--exit-app-on-stream-exit, owner 2026-11-23: "closing the chiaki window closes it fully": not back to its own window)
     ["--profile", PROFILE, "--ps5", "--registkeyhex", &p.regist_key_hex, "--morning", &p.morning, "--resolution", res, "--fps", fps, "--exit-app-on-stream-exit", fill, "stream", nickname, &p.host]
         .iter()
+        .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
         .collect()
 }
@@ -306,8 +299,6 @@ pub fn brand_window() {
             if hwnd == 0 {
                 continue;
             }
-            // (0.1.19: full screen, kept so for the minute: chiaki puts its window back after its own full screen)
-            cover_screen(HWND(hwnd as *mut _));
             if done.contains(&hwnd) {
                 continue;
             }
@@ -334,6 +325,7 @@ pub fn brand_window() {}
 /// made borderless over its monitor's whole rectangle and brought to the front (Windows then hides the taskbar, as for a
 /// game), unless it already is.
 #[cfg(windows)]
+#[allow(dead_code)]
 fn cover_screen(h: windows::Win32::Foundation::HWND) {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -704,5 +696,9 @@ mod tests {
         assert_eq!(s[s.len() - 4], "--zoom");
         assert_eq!(&s[s.len() - 3..], ["stream", "My PS5", "192.168.1.5"]);
         assert!(s.windows(2).any(|w| w[0] == "--resolution" && w[1] == "720"));
+        // (0.1.61: a normal window, no empty argument)
+        let s = stream_args(&p, 720, 30, fill_option());
+        assert!(!s.iter().any(|a| a.is_empty() || a == "--zoom" || a == "--fullscreen"));
+        assert_eq!(s[s.len() - 4], "--exit-app-on-stream-exit");
     }
 }

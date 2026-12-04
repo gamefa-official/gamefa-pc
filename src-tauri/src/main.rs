@@ -802,9 +802,11 @@ async fn gamefa_login(app: AppHandle, webview: tauri::Webview, state: tauri::Sta
     tauri::async_runtime::spawn_blocking(move || gamefa::start(app, cfg, config_path(), data_dir(), open_url, site)).await.map_err(|e| e.to_string())?
 }
 
-/// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» - the games' map in its own window.
+/// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): the games' map in its own window - now only
+/// from «پنجرهٔ جدا» on the map inside the app. Async (owner: "a white window that does not close"): a window built
+/// in a sync command waits on the main thread on Windows (Tauri/wry), its page never loads and it cannot be closed.
 #[tauri::command]
-fn gamefa_map_open(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+async fn gamefa_map_open(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
     gamefa_map::open_window(&app)
 }
@@ -1940,6 +1942,8 @@ fn main() {
                     .status(code)
                     .header("Content-Type", ct)
                     .header("Cache-Control", "no-store")
+                    // (0.1.61: the map inside the app, ui/map in the main window, reads its data from here)
+                    .header("Access-Control-Allow-Origin", "*")
                     .body(body)
                     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
                 responder.respond(r);

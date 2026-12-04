@@ -528,3 +528,10 @@ dialog.part .part-msg { font-size: 13px; color: var(--muted); min-height: 18px; 
 .card .area-style { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .card .area-style > summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--text); user-select: none; }
 .card .area-style > .form { margin-top: 10px; }
+
+/* Gamefa PC 0.1.61: the games' map inside the app (the «نقشه» tab) over the panel and the preview */
+#gf-map-pane { grid-column: panel-start / stage-end; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); }
+#gf-map-pane[hidden], body:not([data-tab="map"]) #gf-map-pane, body[data-mode="play"] #gf-map-pane { display: none; }
+body[data-mode="setup"][data-tab="map"] :is(aside, .stage) { display: none; }
+.gf-map-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#gf-map-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #0f0b17; }

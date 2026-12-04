@@ -23,7 +23,10 @@ const GAMES = [
 const MAPS = new Map(GAMES.flatMap((g) => (g.maps || [[g.id, g.name]]).map(([id, name]) => [id, { g, name }])));
 const $ = (id) => document.getElementById(id);
 // (the phone: four names for the tiles, more at once; Gamefa PC 0.1.61: its gfmap window, one name)
-const TILES = location.hostname.endsWith("gfmap.local") ? "https://{s}.gfmap.local/" : "";
+// (0.1.61 on the PC, owner 2026-12-04 "the map inside the app": this page inside the app's own window, its data from
+// the gfmap protocol named in ?base=)
+const BASE = (() => { const b = new URLSearchParams(location.search).get("base") || ""; return /^(http:\/\/gfmap\.localhost|gfmap:\/\/localhost)\/$/.test(b) ? b : ""; })();
+const TILES = location.hostname.endsWith("gfmap.local") ? "https://{s}.gfmap.local/" : BASE;
 const store = {
   get(k, d) { try { const v = localStorage.getItem("gfmap." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("gfmap." + k, JSON.stringify(v)); } catch (e) {} },
@@ -73,7 +76,7 @@ function boxes(of) {
 }
 
 async function get(path, kind) {
-  const r = await fetch(path);
+  const r = await fetch(BASE + path);
   if (!r.ok) throw r.status;
   return kind === "json" ? r.json() : r.blob();
 }
@@ -291,7 +294,7 @@ function card(id) {
       for (const n of dd.i) {
         const im = document.createElement("img");
         im.loading = "lazy";
-        im.src = `i/${game}/${n}.jpg`;
+        im.src = `${BASE}i/${game}/${n}.jpg`;
         if (dd.s) im.className = "spoiler";
         im.onclick = () => (im.classList.contains("spoiler") ? im.classList.remove("spoiler") : big(im.src));
         pics.appendChild(im);
