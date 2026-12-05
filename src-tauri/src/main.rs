@@ -21,6 +21,7 @@ mod lan;
 // Gamefa: the member's login (step 3)
 mod gamefa;
 mod gamefa_map;
+mod gamefa_start;
 mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
 mod ps5;
@@ -1608,6 +1609,7 @@ fn test_image(path: &str, area_id: &str) -> anyhow::Result<()> {
 // ------------------------------------------------------------------------------------- main
 
 fn main() {
+    gamefa_start::guard(data_dir());
     move_old_folders();
     let args: Vec<String> = std::env::args().collect();
     // `--screen-copy "Window title" out.png`: copy that window's area of the screen (overlays included).
@@ -1963,6 +1965,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now,
             gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto, app_version, dev_build, has_offline, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear])
         .setup(move |app| {
+            gamefa_start::STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title(&format!("{APP_TITLE} {}", GAMEFA_VERSION.trim()));
             }
