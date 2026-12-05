@@ -12,7 +12,7 @@ fn say(text: &str, ask: bool) -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONERROR, MB_OK, MB_RTLREADING, MB_RIGHT, MB_YESNO};
     let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (t, c) = (w(text), w("گیمفا"));
+    let (t, c) = (w(text), w("Gamefa"));
     let flags = MB_ICONERROR | MB_RTLREADING | MB_RIGHT | if ask { MB_YESNO } else { MB_OK };
     unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), flags) == IDYES }
 }
@@ -48,7 +48,7 @@ pub fn guard(dir: std::path::PathBuf) {
         if !started {
             say(
                 &format!(
-                    "گیمفا باز نشد.\n\n{}\n\nیک بار ویندوز را ری‌استارت کنید و دوباره امتحان کنید. اگر باز هم نشد، این پیام را عکس بگیرید و برای پشتیبانی گیمفا (app.gamefa.com) بفرستید.\n\nپرونده: {}",
+                    "گیمفا باز نشد.\n\n{}\n\nراه حل، به ترتیب:\n۱. ویندوز را یک بار ری‌استارت کنید و دوباره گیمفا را باز کنید.\n۲. اگر آنتی‌ویروس دارید، گیمفا را در فهرست استثنای آن بگذارید.\n۳. «Microsoft Edge WebView2» را دوباره نصب کنید: play.gamefa.com/gtr/dl/WebView2-x64.exe\n۴. گیمفا را از app.gamefa.com دوباره نصب کنید.\nاگر باز هم نشد، از این پیام عکس بگیرید و در «پشتیبانی» سایت app.gamefa.com بفرستید.\n\nپرونده: {}\n\n----------\nGamefa could not start.\nFix, in order:\n1. Restart Windows and open Gamefa again.\n2. If you have an antivirus, add Gamefa to its exceptions.\n3. Install Microsoft Edge WebView2 again: play.gamefa.com/gtr/dl/WebView2-x64.exe\n4. Install Gamefa again from app.gamefa.com.\nStill not working: take a photo of this message and send it to support on app.gamefa.com.",
                     msg.chars().take(300).collect::<String>(),
                     file.display()
                 ),
@@ -59,10 +59,10 @@ pub fn guard(dir: std::path::PathBuf) {
     // (the window is drawn by Microsoft Edge WebView2: on a Windows without it nothing can open)
     if tauri::webview_version().is_err() {
         if say(
-            "برای باز شدن گیمفا، برنامهٔ «Microsoft Edge WebView2» باید روی ویندوز نصب باشد و روی این کامپیوتر نیست.\n\n«Yes» را بزنید تا صفحهٔ دانلود آن (از سایت مایکروسافت) باز شود؛ «Evergreen Bootstrapper» یا «x64 Standalone Installer» را نصب کنید و دوباره گیمفا را باز کنید.\n\nگیمفا فقط روی ویندوز ۱۰ و ۱۱ کار می‌کند.",
+            "گیمفا باز نمی‌شود چون «Microsoft Edge WebView2» (بخشی از ویندوز که صفحهٔ برنامه را نشان می‌دهد) روی این کامپیوتر نصب نیست.\n\nراه حل:\n۱. «Yes» را بزنید: نصب‌کنندهٔ اصلی مایکروسافت از سرور گیمفا دانلود می‌شود (حدود ۳۰۰ مگابایت، بدون نیاز به VPN).\n۲. فایل دانلودشده (WebView2-x64.exe) را باز کنید و صبر کنید تا نصب تمام شود.\n۳. دوباره گیمفا را باز کنید.\n\nگیمفا فقط روی ویندوز ۱۰ و ۱۱ (۶۴ بیتی) کار می‌کند.\n\n----------\nGamefa cannot open: Microsoft Edge WebView2 (the part of Windows that draws the app's pages) is not installed on this computer.\nFix:\n1. Press «Yes»: Microsoft's own installer downloads from Gamefa's server (about 300 MB, no VPN needed).\n2. Open the downloaded file (WebView2-x64.exe) and wait until it finishes.\n3. Open Gamefa again.\nGamefa works on Windows 10 and 11 (64-bit) only.",
             true,
         ) {
-            open("https://developer.microsoft.com/microsoft-edge/webview2/");
+            open("https://play.gamefa.com/gtr/dl/WebView2-x64.exe");
         }
         std::process::exit(3);
     }
