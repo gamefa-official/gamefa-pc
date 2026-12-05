@@ -146,6 +146,7 @@ function setup() {
   on = new Set(store.get("on2." + game, defaultOn()));
   done = new Set(store.get("done." + game, []));
   got = new Set(store.get("troph." + trophKey(), []));
+  setTimeout(syncTicks, 0);
   $("open-troph").hidden = !(data.trophies && data.trophies.length);
   $("open-dl").hidden = !app;
   $("dl").hidden = true;
@@ -332,8 +333,10 @@ function card(id) {
   const paint = () => { tick.textContent = done.has(id) ? "پیدا شده ✓" : "پیدا کردم"; tick.className = done.has(id) ? "done" : ""; };
   paint();
   tick.onclick = () => {
-    done.has(id) ? done.delete(id) : done.add(id);
+    const now = !done.has(id);
+    now ? done.add(id) : done.delete(id);
     store.set("done." + game, [...done]);
+    cloud.push(game, "m", [id], now);
     paint();
     redraw();
     cats(true);
@@ -409,6 +412,45 @@ let got = new Set();
 // a trophy of one boss or person shown: only its own markers, until the categories are changed
 let focus = null;
 // a game of several maps keeps one trophy list (Witcher 3, Elden Ring, KCD2)
+// 0.5.3 / 0.1.70 (N3, owner 2026-12-05: "deleting the app must not lose the ticks; the trophies and achievements got too,
+// all on the server"): «پیدا کردم» and «گرفتم» kept with the member's account (gtr /map/done, through the app with its
+// key); the phone's own copy stays for no internet and is merged both ways when the server answers.
+const cloud = {
+  url: (q) => BASE + "done?" + q,
+  async pull(g) {
+    try { const r = await fetch(this.url("game=" + encodeURIComponent(g)), { cache: "no-store" }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  },
+  push(g, kind, ids, on) {
+    ids = [...ids].map(String);
+    for (let i = 0; i < ids.length; i += 80) {
+      const q = `game=${encodeURIComponent(g)}&kind=${kind}&on=${on ? 1 : 0}&` + ids.slice(i, i + 80).map((x) => "id=" + encodeURIComponent(x)).join("&");
+      fetch(this.url(q), { cache: "no-store" }).catch(() => {});
+    }
+  },
+};
+const idOf = (x) => (/^\d+$/.test(x) ? Number(x) : x);
+async function syncTicks() {
+  const g = game, tk = trophKey();
+  const m = await cloud.pull(g);
+  if (m && g === game) {
+    const theirs = new Set((m.m || []).map(idOf));
+    const mine = [...done].filter((x) => !theirs.has(x));
+    for (const x of theirs) done.add(x);
+    store.set("done." + g, [...done]);
+    cloud.push(g, "m", mine, true);
+    redraw();
+  }
+  const t = tk === g ? m : await cloud.pull(tk);
+  if (t && tk === trophKey()) {
+    const theirs = new Set(t.t || []);
+    const mine = [...got].filter((x) => !theirs.has(x));
+    for (const x of theirs) got.add(x);
+    store.set("troph." + tk, [...got]);
+    cloud.push(tk, "t", mine, true);
+    if (!$("troph").hidden) trophies();
+  }
+}
+
 function trophKey() { return ((MAPS.get(game) || {}).g || {}).id || game; }
 function trophies() {
   const list = $("troph-list"), all = data.trophies || [];
@@ -450,7 +492,7 @@ function trophies() {
     g.innerHTML = `<input type="checkbox"> گرفتم`;
     const box = g.querySelector("input");
     box.checked = got.has(t.n);
-    box.onchange = () => { box.checked ? got.add(t.n) : got.delete(t.n); store.set("troph." + trophKey(), [...got]); trophies(); };
+    box.onchange = () => { box.checked ? got.add(t.n) : got.delete(t.n); store.set("troph." + trophKey(), [...got]); cloud.push(trophKey(), "t", [t.n], box.checked); trophies(); };
     row.appendChild(g);
     list.appendChild(r);
   }

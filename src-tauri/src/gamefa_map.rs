@@ -45,6 +45,25 @@ pub fn answer(data: &Path, token: &str, path: &str) -> (u16, &'static str, Vec<u
     if let Some(rest) = p.strip_prefix("dl/") {
         return dl(data, token, rest, query);
     }
+    // 0.1.70 (N3, owner 2026-12-05: "ticks and trophies kept on the server: deleting the app loses nothing"): the map's
+    // «پیدا کردم» and the trophies/achievements got, through gtr's /map/done with the member's key
+    if p == "done" {
+        if token.is_empty() {
+            return (403, "application/json", Vec::new());
+        }
+        if query.contains("key=") {
+            return (400, "application/json", Vec::new());
+        }
+        let key: String = token.bytes().map(|c| if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
+        let url = format!("{}/map/done?key={key}&{query}", vi_translator_core::gamefa_net::base());
+        return match http().get(url).timeout(Duration::from_secs(12)).send() {
+            Ok(r) => {
+                let code = r.status().as_u16();
+                (code, "application/json", r.bytes().map(|b| b.to_vec()).unwrap_or_default())
+            }
+            Err(_) => (503, "application/json", Vec::new()),
+        };
+    }
     if let Some((ct, b)) = page(p) {
         return (200, ct, b.to_vec());
     }
