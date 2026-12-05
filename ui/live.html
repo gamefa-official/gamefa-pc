@@ -12,9 +12,15 @@
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
         font-family: "Tajawal", "Segoe UI", "Noto Sans", system-ui, sans-serif; }
       body { display: flex; flex-direction: column; }
+      html, body { overflow-x: hidden; max-width: 100%; }
       header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel);
         position: sticky; top: 0; border-bottom: 1px solid #2c2450; }
-      header b { font-size: 16px; flex: 1; }
+      header b { font-size: 16px; flex: 1; min-width: 0; white-space: nowrap; }
+      /* Gamefa (F123, an iPhone): on a narrow screen the buttons wrap instead of pushing the page wider */
+      header { flex-wrap: wrap; }
+      @media (max-width: 480px) { header { gap: 6px; padding: 8px 10px; } header button { min-width: 38px; height: 36px; font-size: 15px; padding: 0 6px; } }
+      .text, .en { overflow-wrap: anywhere; }
+      .count { font-size: 12px; color: var(--muted); }
       header select { background: #2a2147; color: var(--text); border: 1px solid #3a3063; border-radius: 10px; height: 38px;
         padding: 0 6px; font-size: 14px; max-width: 9.5em; }
       .ctl { padding: 10px 14px 4px; background: var(--panel); border-bottom: 1px solid #3a3063;
@@ -51,7 +57,7 @@
       <button id="en" class="on" title="Show the English" data-i18n-title>EN</button>
       <button id="smaller" title="Smaller text" data-i18n-title>A−</button>
       <button id="bigger" title="Bigger text" data-i18n-title>A+</button>
-      <select id="ui" title="Language" data-i18n-title aria-label="Language"></select>
+      <select id="ui" title="Language" data-i18n-title aria-label="Language" hidden></select>
     </header>
     <!-- the app's switches, when it allows changes from this page -->
     <div class="ctl" id="ctl-panel" hidden></div>
@@ -140,7 +146,7 @@
           $("dot").classList.add("on");
           $("paused").hidden = d.live !== false;
           // the page's language: the one picked here, else this device's, else the app's
-          const want = store("ui") || deviceLang() || d.ui || "en";
+          const want = "fa"; // Gamefa: Persian only
           if (want !== uiLang) useUiLang(want);
           $("snap").hidden = d.snap !== true;
           showControls(d.control || null);
@@ -160,7 +166,19 @@
               const key = `${l.area}|${l.at}`;
               el.dataset.key = key;
               const old = l.at ? [...$("list").children].reverse().find((e) => e.dataset.key === key) : null;
+              const same = (l.text || "").trim();
+              el.dataset.text = same;
+              const prev = $("list").lastElementChild;
               if (old) old.replaceWith(el);
+              else if (prev && prev !== old && prev.dataset.text === same && same) {
+                // (Gamefa F123: not a new row; the last one gets the new time and "×n")
+                const n = (+prev.dataset.n || 1) + 1;
+                prev.dataset.n = n;
+                prev.querySelector(".when").textContent = t;
+                let c = prev.querySelector(".count");
+                if (!c) { c = document.createElement("span"); c.className = "count"; prev.querySelector(".meta").appendChild(c); }
+                c.textContent = "×" + n.toLocaleString(document.documentElement.lang || undefined);
+              }
               else $("list").appendChild(el);
             }
             while ($("list").children.length > 200) $("list").firstElementChild.remove();
