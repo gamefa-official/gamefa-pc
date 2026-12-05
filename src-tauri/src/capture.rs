@@ -464,7 +464,14 @@ pub fn run_manager(shared: Arc<Shared>, cfg: Arc<Mutex<Config>>) {
             }
             shared.hwnd.store(0, Ordering::Relaxed);
             *shared.frame.lock().unwrap() = None;
-            match platform::start_window(&want, shared.clone()) {
+            // Gamefa PC 0.1.68 (owner 2026-12-05: "«Window "PS Remote Play" not found» at the top; we have our own remote"):
+            // the saved "PS Remote Play" (VI Translator's first choice) falls back to Gamefa's remote window, and while
+            // neither is open the top says so in Persian, not as an error
+            let gamefa_src = want == "PS Remote Play" || want == crate::ps5::CHIAKI_WINDOW;
+            let started = platform::start_window(&want, shared.clone())
+                .or_else(|e| if want == "PS Remote Play" { platform::start_window(crate::ps5::CHIAKI_WINDOW, shared.clone()) } else { Err(e) });
+            match started {
+                Err(_) if gamefa_src => shared.set_status("منتظر بازی: «شروع بازی» را بزنید تا ریموت گیمفا باز شود."),
                 Ok((c, hwnd)) => {
                     shared.hwnd.store(hwnd, Ordering::Relaxed);
                     if overlay_window.is_empty() {
