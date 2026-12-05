@@ -1943,7 +1943,7 @@ fn main() {
         // Gamefa PC 0.1.61: the map's window (gamefa_map): its page, and gtr's /map/ opened for this computer
         .register_asynchronous_uri_scheme_protocol("gfmap", |ctx, req, responder| {
             let app = ctx.app_handle().clone();
-            let path = req.uri().path().to_string();
+            let path = req.uri().path_and_query().map(|x| x.as_str().to_string()).unwrap_or_else(|| req.uri().path().to_string());
             std::thread::spawn(move || {
                 let token = app.state::<AppState>().cfg.lock().unwrap().libre_key.clone();
                 let (code, ct, body) = gamefa_map::answer(&data_dir(), token.trim(), &path);

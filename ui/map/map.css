@@ -22,6 +22,7 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 #results { position: fixed; top: 54px; left: 8px; right: 8px; max-height: 45vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; z-index: 1001; }
 #results div { padding: 10px 12px; border-bottom: 1px solid var(--line); }
 #results small { color: var(--muted); display: block; }
+/* (Gamefa PC: the categories a side panel, the map beside it; the phone's is the whole screen) */
 #cats { position: fixed; top: 0; bottom: 0; right: 0; width: min(360px, 88vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }
 .cats-head { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
 .cats-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -60,6 +61,20 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 
 #error { cursor: pointer; }
 #error .err-close { margin-top: 10px; padding: 6px 22px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2, #262b35); color: inherit; font: inherit; cursor: pointer; }
+
+/* (owner 2026-12-05) the map still loading: a small ring in the top-left corner, under the bar, out of the way */
+#tload { position: fixed; top: 62px; left: 10px; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.25); border-top-color: #e2223b; z-index: 1001; pointer-events: none; animation: tl .8s linear infinite; }
+#tload[hidden] { display: none; }
+@keyframes tl { to { transform: rotate(360deg); } }
+
+/* (owner 2026-12-05) the whole map downloaded */
+#dl { position: fixed; top: 0; bottom: 0; right: 0; width: min(400px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }
+#dl-body { padding: 8px 14px 30px; overflow: auto; line-height: 1.8; }
+#dl-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 8px 0 14px; }
+#dl-bar i { display: block; height: 100%; width: 0; background: #e2223b; transition: width .4s; }
+.dl-btn { display: block; width: 100%; margin: 8px 0; padding: 10px; border-radius: 12px; border: 0; background: #e2223b; color: #fff; font: inherit; font-weight: bold; cursor: pointer; }
+.dl-btn.off { background: var(--panel-2, #262b35); color: inherit; border: 1px solid var(--line); }
+.small { font-size: 13px; }
 
 /* (owner 2026-12-04) the trophies */
 #troph { position: fixed; top: 0; bottom: 0; right: 0; width: min(400px, 92vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }

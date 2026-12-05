@@ -8,6 +8,9 @@
     <link rel="stylesheet" href="style.css" />
     <link rel="icon" href="logo.png" />
     <style>
+    /* Gamefa PC 0.1.68 (owner 2026-12-05: "a white page while the app opens"): dark from the first moment, before the
+       stylesheets and the theme (the window itself is dark too: backgroundColor in tauri.conf.json) */
+    html, body { background: #0f1115; }
     /* Gamefa: Persian only, gamefa's server only */
     .gamefa-hidden, #ui-lang, .glance button[data-go="translator"] { display: none !important; }
     .gamefa-gate { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: #0f1115; direction: rtl; }
@@ -908,6 +911,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.1.68</b><ul><li>نقشه: دکمهٔ ⤓ «دانلود همهٔ نقشه»؛ هر نقشه را می‌شود کامل روی کامپیوتر گرفت تا سریع‌تر باشد و بدون اینترنت هم باز شود (با درصد، توقف، ادامه و حذف).</li><li>نقشه: تا وقتی همهٔ نقشه نیامده، یک نشانهٔ کوچک «در حال بارگذاری» بالای گوشهٔ نقشه می‌چرخد.</li><li>نقشه: جستجو حالا توضیح فارسی جاها را هم می‌گردد و فارسی را با هر نوشتنی (ی/ي، نیم‌فاصله) پیدا می‌کند.</li><li>نقشه: در بازی‌هایی که چند نقشه دارند (مثل The Witcher 3) بالای صفحه اسم همان بازی نوشته می‌شود.</li><li>برنامه موقع باز شدن دیگر صفحهٔ سفید نشان نمی‌دهد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.67</b><ul><li>نقشه: دکمهٔ 🏆 «تروفی‌ها» برای GTA VI، RDR2، Elden Ring، Witcher 3، Cyberpunk 2077، KCD2 و Crimson Desert: هر تروفی با توضیح فارسی، «روی نقشه» جاهای مربوط به آن را نشان می‌دهد و «گرفتم» تیک می‌خورد؛ تروفی‌های مخفی تا نخواهید لو نمی‌روند.</li><li>راهنماها: «سؤال‌های متداول» در بالا: خاموش شدن دسته، «حساب دوم» یعنی چه، کد ۸ رقمی قبول نمی‌شود و ترجمه نمی‌آید، هر کدام با قدم‌های درست کردن.</li><li>«حساب گیمفا» (ورود، خروج و کسی که الان وارد است) حالا در زبانهٔ «برنامه» راهنماست.</li><li>«منبع ترجمه» › «آفلاین»: «بررسی به‌روزرسانی» و «دریافت دوبارهٔ بسته» حالا دو دکمهٔ کوچک (⟳ و ⤓) هستند؛ نشانگر موش را رویشان نگه دارید تا اسمشان بیاید.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.66</b><ul><li>«منبع ترجمه»: دکمهٔ «دریافت دوبارهٔ بسته» (با پرسش تأیید): کل بستهٔ ترجمهٔ آفلاین دوباره از سرور گرفته می‌شود، برای وقتی که بسته مشکل دارد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.65</b><ul><li>«شروع بازی (صفحهٔ کوچک)» حالا همیشه در پنجره‌ای به اندازهٔ نصف مانیتور، وسط صفحه، باز می‌شود (حتی بعد از یک بار تمام‌صفحه)؛ دکمه‌های شروع زیر هم هستند.</li></ul></div>

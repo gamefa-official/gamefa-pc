@@ -16,6 +16,7 @@
         "height": 880,
         "minWidth": 1000,
         "minHeight": 640,
+        "backgroundColor": "#0f1115",
         "url": "index.html"
       }
     ],

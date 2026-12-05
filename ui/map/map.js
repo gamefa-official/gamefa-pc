@@ -36,13 +36,13 @@ const WHY = {
   402: "نقشه برای اعضای دارای اشتراک گیمفا است.",
   403: "ورود شما به حساب گیمفا معتبر نیست؛ یک بار از حساب خارج شوید و دوباره وارد شوید.",
   409: "این دستگاه برای نقشه ثبت نشد. برنامه را ببندید و دوباره باز کنید. اگر درست نشد، از «پیام به پشتیبانی» خبر بدهید.",
-  429: "امروز بیش از حد از نقشه استفاده شده است؛ فردا دوباره امتحان کنید.",
   503: "نقشه الان در دسترس نیست؛ کمی بعد دوباره امتحان کنید.",
 };
 // (owner 2026-12-04: "the message stays on the page, no way to close it"): a «بستن» button, a tap on it closes it too
 function fail(code) {
   const e = $("error");
-  e.textContent = WHY[code] || "به سرور گیمفا وصل نشد. اینترنت را بررسی کنید و دوباره امتحان کنید.";
+  // (owner 2026-12-05: "«امروز بیش از حد…» for no one"): a refusal for too many (429) reads as a moment's trouble
+  e.textContent = WHY[code] || (code === 429 ? WHY[503] : "به سرور گیمفا وصل نشد. اینترنت را بررسی کنید و دوباره امتحان کنید.");
   const b = document.createElement("button");
   b.textContent = "بستن";
   b.className = "err-close";
@@ -74,6 +74,8 @@ function boxes(of) {
     b.onclick = () => on ? click() : null;
     list.appendChild(b);
   };
+  // (owner 2026-12-05: "in The Witcher 3's maps the title says «نقشهٔ The Witcher 3», not «نقشهٔ بازی‌ها»")
+  $("games-title").textContent = of ? "نقشهٔ " + of.name : "نقشهٔ بازی‌ها";
   if (of) {
     box("‹", "همهٔ بازی‌ها", "", true, () => boxes());
     for (const [id, name] of of.maps) box(of.ic, name, of.name, true, () => open(id));
@@ -145,6 +147,8 @@ function setup() {
   done = new Set(store.get("done." + game, []));
   got = new Set(store.get("troph." + trophKey(), []));
   $("open-troph").hidden = !(data.trophies && data.trophies.length);
+  $("open-dl").hidden = !app;
+  $("dl").hidden = true;
   $("troph").hidden = true;
   hideDone = store.get("hidedone." + game, false);
   $("hide-done").checked = hideDone;
@@ -153,6 +157,7 @@ function setup() {
   // (0.4.94, owner F074/F071: "only one piece of the map shows, the rest blue"): the tiles arrived (the server gave them
   // all) but were not drawn: every tile its own GPU layer for the fade, and many kept (keepBuffer 6, a 30% margin),
   // are more than the WebView's GPU memory. No fade, fewer kept.
+  $("tload").hidden = true;
   map = L.map("map", { fadeAnimation: false, zoomControl: false, minZoom: v.bg ? 0 : v.min, maxZoom: v.max, attributionControl: false, zoomSnap: 0.5 })
     .setView(last ? [last[0], last[1]] : [v.lat, v.lng], last ? last[2] : v.zoom);
   // (owner 2026-11-27: "zoom out only so far that no black shows round the map"): the tiles' own area (the markers'
@@ -204,7 +209,11 @@ function setup() {
       if (n > 4) return;
       t.gfTry = n;
       setTimeout(() => { if (t.isConnected) t.src = t.src.split("?")[0] + "?r=" + n; }, 1000 * (1 << (n - 1)));
-    });
+    })
+    // (owner 2026-12-05: "a loading sign while the map is not all there, at the top, out of the way"): a small
+    // turning ring in the top corner while sharp tiles are still coming
+    .on("loading", () => { $("tload").hidden = false; })
+    .on("load", () => { $("tload").hidden = true; });
   pins = new Pins().addTo(map);
   map.on("moveend", () => { draw(); const c = map.getCenter(); store.set("view." + game, [c.lat, c.lng, map.getZoom()]); });
   map.on("click", (e) => {
@@ -279,7 +288,7 @@ function draw() {
   if (!map || !pins) return;
   const b = map.getBounds().pad(0.2), list = [];
   for (const m of data.markers) {
-    if (!on.has(m[3]) || (hideDone && done.has(m[0])) || !b.contains([m[1], m[2]])) continue;
+    if (!on.has(m[3]) || (focus && !focus.has(m[0])) || (hideDone && done.has(m[0])) || !b.contains([m[1], m[2]])) continue;
     list.push(m);
     if (list.length >= 1500) break;
   }
@@ -327,7 +336,7 @@ function card(id) {
     store.set("done." + game, [...done]);
     paint();
     redraw();
-    cats();
+    cats(true);
   };
   c.querySelector("#card-close").onclick = () => { c.hidden = true; };
   c.hidden = false;
@@ -346,7 +355,8 @@ function big(src) {
   v.hidden = false;
 }
 
-function cats() {
+function cats(keep) {
+  if (!keep) focus = null;
   const list = $("cat-list");
   list.innerHTML = "";
   for (const s of data.sections) {
@@ -396,6 +406,8 @@ function cats() {
 // categories on the map}]; «روی نقشه» shows only those categories; «گرفتم» is kept on the device like «پیدا کردم»
 const GRADE = { p: "پلاتینیوم", g: "طلا", s: "نقره", b: "برنز" };
 let got = new Set();
+// a trophy of one boss or person shown: only its own markers, until the categories are changed
+let focus = null;
 // a game of several maps keeps one trophy list (Witcher 3, Elden Ring, KCD2)
 function trophKey() { return ((MAPS.get(game) || {}).g || {}).id || game; }
 function trophies() {
@@ -426,7 +438,7 @@ function trophies() {
       const f = ms.filter((m) => done.has(m[0])).length;
       const b = document.createElement("button");
       b.textContent = "روی نقشه";
-      b.onclick = () => showOn(ts, ms);
+      b.onclick = () => showOn(ts, ms, only);
       row.appendChild(b);
       const c = document.createElement("span");
       c.className = "muted";
@@ -443,25 +455,31 @@ function trophies() {
     list.appendChild(r);
   }
 }
-function showOn(ts, ms) {
+function showOn(ts, ms, only) {
   on = new Set(ts);
   store.set("on2." + game, [...on]);
   $("troph").hidden = true;
   cats();
+  focus = only;
   redraw();
   if (ms.length) map.fitBounds(L.latLngBounds(ms.map((m) => [m[1], m[2]])), { padding: [40, 40], maxZoom: 15 });
 }
 
+// (owner 2026-12-05: "the map's search comes back empty"): Persian written any way (ي/ك, the half-space, spaces) and
+// the places' Persian descriptions too, not only their English names
+const norm = (s) => String(s || "").toLowerCase().replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[ۀة]/g, "ه").replace(/[أإآ]/g, "ا")
+  .replace(/[\u064B-\u065F\u0670]/g, "").replace(/[\u200c\u200d\s_\-'’.]+/g, " ").trim();
 function search(q) {
   const r = $("results");
-  q = q.trim().toLowerCase();
+  q = norm(q);
   if (q.length < 2) { r.hidden = true; return; }
   const hits = [];
   for (const m of data.markers) {
     const t = types.get(m[3]) || {};
-    if ((m[4] || "").toLowerCase().includes(q) || (t.fa || "").includes(q) || (t.en || "").toLowerCase().includes(q)) {
+    const d = (desc[String(m[0])] || {}).d || "";
+    if (norm(m[4]).includes(q) || norm(t.fa).includes(q) || norm(t.en).includes(q) || norm(d).includes(q)) {
       hits.push(m);
-      if (hits.length >= 40) break;
+      if (hits.length >= 60) break;
     }
   }
   r.innerHTML = "";
@@ -489,6 +507,74 @@ $("back").onclick = () => boxes((MAPS.get(game) || {}).g?.maps ? MAPS.get(game).
 $("open-cats").onclick = () => { $("cats").hidden = false; };
 $("open-troph").onclick = () => { $("cats").hidden = true; trophies(); $("troph").hidden = false; };
 $("close-troph").onclick = () => { $("troph").hidden = true; };
+
+// ---- (owner 2026-12-05: "the whole map downloadable by whoever wants it, for speed"): every tile of this map, its
+// zooms from the lowest to the sharpest the server has, kept on the phone (the app fetches them, a few at a time)
+// (the phone: the app's GfMapApp; Gamefa PC: the same through its gfmap address, dl/...)
+const app = window.GfMapApp ? {
+  state: async (g) => window.GfMapApp.state(g),
+  start: async (g, z, n, mb) => window.GfMapApp.start(g, z, n, mb),
+  stop: async () => window.GfMapApp.stop(),
+  drop: async (g) => window.GfMapApp.drop(g),
+} : BASE ? {
+  state: async (g) => (await fetch(`${BASE}dl/state?g=${g}`)).text(),
+  start: async (g, z, n, mb) => fetch(`${BASE}dl/start?g=${g}&n=${n}&mb=${mb}&z=${encodeURIComponent(z)}`),
+  stop: async () => fetch(`${BASE}dl/stop`),
+  drop: async (g) => fetch(`${BASE}dl/drop?g=${g}`),
+} : null;
+let dlTimer = 0, dlSpec = null;
+function tileSpec() {
+  const v = data.view, area = map.options.maxBounds, out = [];
+  let n = 0;
+  for (let z = v.min; z <= v.native; z++) {
+    const a = map.project(area.getNorthWest(), z).divideBy(256).floor(), b = map.project(area.getSouthEast(), z).divideBy(256).floor();
+    const m = (1 << z) - 1, x0 = Math.max(0, a.x), x1 = Math.min(m, b.x), y0 = Math.max(0, a.y), y1 = Math.min(m, b.y);
+    if (x1 < x0 || y1 < y0) continue;
+    out.push([z, x0, x1, y0, y1]);
+    n += (x1 - x0 + 1) * (y1 - y0 + 1);
+  }
+  return { zooms: out, n };
+}
+const fa = (x) => Number(x).toLocaleString("fa-IR");
+async function dlShow() {
+  if (!app || !game) return;
+  let s;
+  try { s = JSON.parse(await app.state(game)); } catch (e) { return; }
+  const total = s.total || dlSpec.n, got = Math.min(s.got || 0, total);
+  // (a tile ~7 KB: the size said before, the space checked by the app)
+  const mb = Math.max(1, Math.round(total * 7 / 1024));
+  $("dl-bar").firstChild.style.width = (total ? Math.round(100 * got / total) : 0) + "%";
+  const go = $("dl-go");
+  if (s.running) {
+    $("dl-text").textContent = `در حال دانلود: ${fa(Math.round(100 * got / Math.max(1, total)))}٪ (${fa(got)} از ${fa(total)} تکه). می‌توانید از نقشه بیرون بروید؛ دانلود ادامه دارد.`;
+    go.textContent = "توقف دانلود";
+    go.onclick = async () => { await app.stop(); setTimeout(dlShow, 300); };
+  } else {
+    const full = s.done && got >= total;
+    $("dl-text").textContent = full ? `این نقشه کامل روی دستگاه شما است (حدود ${fa(mb)} مگابایت).`
+      : (s.error ? s.error + " " : "") + `این نقشه ${fa(total)} تکه است، حدود ${fa(mb)} مگابایت` + (got ? ` (${fa(got)} تکه از قبل روی دستگاه است).` : ".") + (s.free >= 0 ? ` جای خالی: ${fa(s.free)} مگابایت.` : "");
+    go.textContent = full ? "بررسی و دانلود تکه‌های تازه" : (got ? "ادامهٔ دانلود" : "دانلود همهٔ نقشه");
+    go.onclick = async () => { await app.start(game, JSON.stringify(dlSpec.zooms), dlSpec.n, mb); setTimeout(dlShow, 300); };
+  }
+  $("dl-drop").hidden = !got || s.running;
+}
+$("open-dl").onclick = () => {
+  if (!app || !map) return;
+  $("cats").hidden = true; $("troph").hidden = true;
+  dlSpec = tileSpec();
+  $("dl").hidden = false;
+  dlShow();
+  clearInterval(dlTimer);
+  dlTimer = setInterval(() => { if ($("dl").hidden) clearInterval(dlTimer); else dlShow(); }, 1000);
+};
+$("close-dl").onclick = () => { $("dl").hidden = true; };
+$("dl-drop").onclick = () => {
+  const b = $("dl-drop");
+  // (twice to drop: the first tap asks)
+  if (b.dataset.ask !== "1") { b.dataset.ask = "1"; b.textContent = "مطمئنید؟ دوباره بزنید تا حذف شود"; setTimeout(() => { b.dataset.ask = ""; b.textContent = "حذف نقشهٔ دانلودشده"; }, 4000); return; }
+  b.dataset.ask = ""; b.textContent = "حذف نقشهٔ دانلودشده";
+  app.drop(game).then(() => setTimeout(dlShow, 500));
+};
 $("troph-left").onchange = () => trophies();
 $("troph-spoil").onchange = () => trophies();
 $("close-cats").onclick = () => { $("cats").hidden = true; };
@@ -504,6 +590,7 @@ window.gfBack = function () {
   if (!$("error").hidden) { $("error").hidden = true; return true; }
   if (!$("viewer").hidden) { $("viewer").hidden = true; return true; }
   if (!$("troph").hidden) { $("troph").hidden = true; return true; }
+  if (!$("dl").hidden) { $("dl").hidden = true; return true; }
   if (!$("cats").hidden) { $("cats").hidden = true; return true; }
   if (!$("results").hidden) { $("results").hidden = true; return true; }
   if (!$("card").hidden) { $("card").hidden = true; return true; }
