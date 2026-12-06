@@ -19,16 +19,26 @@ use crate::config::Config;
 
 /// Where releases are published.
 const RELEASES: &str = "https://api.github.com/repos/vi-translator/vi-translator-desktop/releases/latest";
+/// Gamefa (owner 2026-11-22: "the Windows app updates itself too"): the newest Gamefa PC is described on gamefa's
+/// game server (~/.gamefa-translator/send-pc.sh writes it): {"version","url","mirror","sig","sha256","notes"}
+const GAMEFA_PC_JSON: &str = "https://play.gamefa.com/gtr/dl/pc.json";
+/// The Ed25519 key Gamefa PC's files are signed with (its private half only in ~/.gamefa-translator/pc-update-key.pem)
+const GAMEFA_KEY: &str = "zupP7gF0zYAKcTrbNXFzi3+6MZzGfgjX1KWhcjKplrc=";
 /// Ed25519 public key that release files are signed with, and the check (in the core: page
 /// scripts are signed with the same key).
 pub(crate) use vi_translator_core::sign::{PUBLIC_KEY, verify};
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// Gamefa (owner 2026-11-23: "the apps have come far and updates get fewer: check every 12 hours"): pc.json read at
+/// most this often (kept across starts in update-checked beside the settings); «بررسی به‌روزرسانی» asks at once
+const GAMEFA_EVERY: Duration = Duration::from_secs(12 * 60 * 60);
+/// how often the background thread looks whether the 12 hours have passed
+const GAMEFA_LOOK: Duration = Duration::from_secs(30 * 60);
 
 /// The release file for this platform: vi-translator-<windows|linux|macos>-<x64|arm64>[.exe]
 pub fn asset_name() -> String {
     let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    format!("vi-translator-{os}-{arch}{}", if cfg!(windows) { ".exe" } else { "" })
+    format!("gamefa-pc-{os}-{arch}{}", if cfg!(windows) { ".exe" } else { "" })
 }
 
 /// "1.2.3" or "v1.2.3" -> (1, 2, 3)
@@ -50,6 +60,9 @@ pub struct Update {
     pub url: String,
     #[serde(skip)]
     pub sig_url: String,
+    /// Gamefa: the signature itself (base64), from pc.json
+    #[serde(skip)]
+    pub sig: String,
 }
 
 /// The newest release, if it is newer than `current` and has a file (and signature) for this platform.
@@ -73,6 +86,7 @@ pub fn newer_release(json: &serde_json::Value, current: &str) -> Option<Update> 
         app_bundle: in_app_bundle(),
         url: url_of(&name)?,
         sig_url: url_of(&format!("{name}.sig"))?,
+        sig: String::new(),
     })
 }
 
@@ -81,25 +95,51 @@ pub fn newer_release(json: &serde_json::Value, current: &str) -> Option<Update> 
 /// or another system's, and nothing else signed with the same key (a page script) for an update.
 pub fn signed_text(asset: &str, version: &str, data: &[u8]) -> String {
     use sha2::Digest as _;
-    format!("vi-translator-update-v1\n{asset}\n{version}\n{:x}\n", sha2::Sha256::digest(data))
+    format!("gamefa-pc-update-v1\n{asset}\n{version}\n{:x}\n", sha2::Sha256::digest(data))
 }
 
 fn http() -> reqwest::blocking::Client {
     reqwest::blocking::Client::builder()
-        .user_agent(concat!("vi-translator/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("gamefa-pc/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(300))
         .build()
         .expect("http client")
 }
 
-/// The latest release, if newer than this build.
+/// The latest release, if newer than this build. Gamefa: gamefa's pc.json, against Gamefa PC's own version.
 pub fn check() -> Result<Option<Update>> {
-    let r = http().get(RELEASES).header("Accept", "application/vnd.github+json").timeout(Duration::from_secs(20)).send()?;
-    if r.status().as_u16() == 404 {
-        return Ok(None); // nothing released yet
+    let _ = RELEASES; // (vi-translator's GitHub: not asked)
+    if crate::TEST {
+        return Ok(None); // Gamefa PC Test: a new test is installed with its own Setup, never Gamefa's update
     }
-    let json: serde_json::Value = r.error_for_status()?.json()?;
-    Ok(newer_release(&json, env!("CARGO_PKG_VERSION")))
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    // (Gamefa PC 0.1.39: the game server, else gamefa's server as it is now - app.gamefa.com or app.diginoy.com)
+    let r = match http().get(format!("{GAMEFA_PC_JSON}?t={t}")).timeout(Duration::from_secs(20)).send() {
+        Ok(r) if r.status().as_u16() < 500 => r,
+        _ => http().get(format!("{}/dl/pc.json?t={t}", vi_translator_core::gamefa_net::base())).timeout(Duration::from_secs(20)).send()?,
+    };
+    if r.status().as_u16() == 404 {
+        return Ok(None); // nothing published yet
+    }
+    let j: serde_json::Value = r.error_for_status()?.json()?;
+    Ok(gamefa_newer(&j, crate::GAMEFA_VERSION.trim()))
+}
+
+/// Gamefa: pc.json's version, if newer than `current` and with its file and signature.
+pub fn gamefa_newer(j: &serde_json::Value, current: &str) -> Option<Update> {
+    let v = j["version"].as_str()?;
+    if parse_version(v)? <= parse_version(current)? {
+        return None;
+    }
+    Some(Update {
+        version: v.to_string(),
+        notes: j["notes"].as_str().unwrap_or("").chars().take(2000).collect(),
+        page: "https://app.gamefa.com/".into(),
+        app_bundle: false,
+        url: j["url"].as_str()?.to_string(),
+        sig_url: j["mirror"].as_str().unwrap_or("").to_string(),
+        sig: j["sig"].as_str()?.to_string(),
+    })
 }
 
 /// The releases, for a release without its own page.
@@ -122,15 +162,190 @@ pub fn install(u: &Update) -> Result<PathBuf> {
     if in_app_bundle() {
         bail!("VI Translator.app is updated with its new .dmg, from the release's page");
     }
-    let c = http();
-    let data = c.get(&u.url).send()?.error_for_status()?.bytes().context("download")?;
-    let sig = c.get(&u.sig_url).send()?.error_for_status()?.text().context("download signature")?;
-    verify(signed_text(&asset_name(), &u.version, &data).as_bytes(), &sig, PUBLIC_KEY)
-        .context("the downloaded update is not signed by VI Translator for this version and system")?;
+    let data = fetch_checked(u)?;
     let exe = std::env::current_exe()?;
     replace_exe(&exe, &data)?;
     Ok(exe)
 }
+
+/// Gamefa: `text` signed with Gamefa PC's key (gamefa-chiaki's zip too)
+pub fn verify_gamefa(text: &str, sig: &str) -> Result<()> {
+    verify(text.as_bytes(), sig, GAMEFA_KEY)
+}
+
+/// Gamefa PC 0.1.31 (owner 2026-11-24: "when a new version comes the PC shows no download percent, only «wait»; it must
+/// write the percent"): the update's download as the window sees it - busy, its version, bytes got and in all.
+pub static DL_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static DL_GOT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static DL_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static DL_VERSION: Mutex<String> = Mutex::new(String::new());
+
+/// {busy, version, got, total} for the window's bar
+pub fn progress() -> serde_json::Value {
+    use std::sync::atomic::Ordering::Relaxed;
+    serde_json::json!({
+        "busy": DL_BUSY.load(Relaxed),
+        "version": DL_VERSION.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        "got": DL_GOT.load(Relaxed),
+        "total": DL_TOTAL.load(Relaxed),
+    })
+}
+
+/// one address read a piece at a time, the bytes counted for [progress]; 45 minutes at most (the file is ~55 MB:
+/// the 5 minutes of http() cut every slow line off)
+fn get_counted(url: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    use std::sync::atomic::Ordering::Relaxed;
+    let c = reqwest::blocking::Client::builder()
+        .user_agent(concat!("gamefa-pc/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(45 * 60))
+        .build()?;
+    let mut r = c.get(url).send()?.error_for_status()?;
+    DL_GOT.store(0, Relaxed);
+    DL_TOTAL.store(r.content_length().unwrap_or(0), Relaxed);
+    let mut out = Vec::with_capacity(r.content_length().unwrap_or(0) as usize);
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        out.extend_from_slice(&buf[..n]);
+        DL_GOT.store(out.len() as u64, Relaxed);
+    }
+    Ok(out)
+}
+
+/// Gamefa: the update's file, downloaded and checked against Gamefa's key (nothing unchecked is kept).
+fn fetch_checked(u: &Update) -> Result<Vec<u8>> {
+    use std::sync::atomic::Ordering::Relaxed;
+    *DL_VERSION.lock().unwrap_or_else(|e| e.into_inner()) = u.version.clone();
+    DL_GOT.store(0, Relaxed);
+    DL_TOTAL.store(0, Relaxed);
+    DL_BUSY.store(true, Relaxed);
+    // Gamefa: the game server first, then app.gamefa.com (pc.json's mirror, kept in sig_url)
+    let got = match get_counted(&u.url) {
+        Ok(d) => Ok(d),
+        Err(e) if !u.sig_url.is_empty() => get_counted(&u.sig_url)
+            // (Gamefa PC 0.1.39: the mirror under app.diginoy.com while app.gamefa.com does not answer)
+            .or_else(|_| get_counted(&u.sig_url.replace(vi_translator_core::gamefa_net::MAIN, vi_translator_core::gamefa_net::BACKUP)))
+            .with_context(|| format!("download ({e})")),
+        Err(e) => Err(e).context("download"),
+    };
+    DL_BUSY.store(false, Relaxed);
+    let data = got?;
+    let _ = PUBLIC_KEY; // (vi-translator's key: page scripts only)
+    verify(signed_text(&asset_name(), &u.version, &data).as_bytes(), &u.sig, GAMEFA_KEY)
+        .context("the downloaded update is not signed by Gamefa for this version and system")?;
+    Ok(data)
+}
+
+// ---- Gamefa (owner 2026-11-22: "automatic updates: downloaded as soon as published, and only «نصب» for the
+// player, every time the app opens, until it is installed"), as the phone app's
+
+/// where a downloaded, checked version waits to be installed
+pub fn ready_dir(data: &Path) -> PathBuf {
+    data.join("update")
+}
+
+/// The newest downloaded and checked version newer than this one: (version, its file).
+pub fn ready(data: &Path) -> Option<(String, PathBuf)> {
+    let cur = parse_version(crate::GAMEFA_VERSION.trim())?;
+    let mut best: Option<((u64, u64, u64), String, PathBuf)> = None;
+    for e in std::fs::read_dir(ready_dir(data)).ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let Some(v) = n.strip_prefix("gamefa-pc-").and_then(|x| x.strip_suffix(".exe")) else { continue };
+        let Some(pv) = parse_version(v) else { continue };
+        if pv > cur && best.as_ref().map_or(true, |(b, _, _)| pv > *b) {
+            best = Some((pv, v.to_string(), e.path()));
+        }
+    }
+    best.map(|(_, v, p)| (v, p))
+}
+
+/// Download and check `u` into the waiting folder, once per version (older waiting versions removed).
+pub fn download(u: &Update, data: &Path) -> Result<PathBuf> {
+    // (the hourly check and the manual «بررسی به‌روزرسانی» may meet here: one download at a time)
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = ready_dir(data);
+    std::fs::create_dir_all(&dir)?;
+    let f = dir.join(format!("gamefa-pc-{}.exe", u.version));
+    if f.exists() {
+        return Ok(f);
+    }
+    let bytes = fetch_checked(u)?;
+    let tmp = dir.join(format!("gamefa-pc-{}.part", u.version));
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, &f)?;
+    for e in std::fs::read_dir(&dir)?.flatten() {
+        if e.path() != f {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(f)
+}
+
+/// Put a waiting version in place of the running program; returns the program's path (to restart).
+pub fn install_ready(file: &Path) -> Result<PathBuf> {
+    let data = std::fs::read(file).context("read the downloaded version")?;
+    let exe = std::env::current_exe()?;
+    replace_exe(&exe, &data)?;
+    let _ = std::fs::remove_file(file);
+    Ok(exe)
+}
+
+/// what the window is told: {version, ready (downloaded: only «نصب» left)}
+fn tell(app: &AppHandle, version: &str, ready: bool) {
+    let _ = app.emit("gamefa-update", serde_json::json!({ "version": version, "ready": ready }));
+}
+
+/// Gamefa: when pc.json was last read and the version it named ("<unix secs> <version>"), kept across starts.
+fn last_check(data: &Path) -> (u64, String) {
+    let s = std::fs::read_to_string(data.join("update-checked")).unwrap_or_default();
+    let mut it = s.split_whitespace();
+    (it.next().and_then(|t| t.parse().ok()).unwrap_or(0), it.next().unwrap_or("").to_string())
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Gamefa's background check: a version downloaded before is offered at once (every start, until installed);
+/// then pc.json is read at most every 12 hours (also across starts), and a newer version downloaded and checked
+/// at once when automatic updates are on (the default), or offered with «دانلود و نصب» when they are off (a newer
+/// version named last time and not yet downloaded is asked again at each look, so its bar comes back).
+pub fn run_gamefa(app: AppHandle, cfg: Arc<Mutex<Config>>, found: Arc<Mutex<Option<Update>>>, data: PathBuf) {
+    clean_up();
+    if let Some((v, _)) = ready(&data) {
+        tell(&app, &v, true);
+    }
+    std::thread::sleep(Duration::from_secs(10));
+    loop {
+        if cfg.lock().unwrap().update_check {
+            let (t, named) = last_check(&data);
+            let pending = parse_version(&named).zip(parse_version(crate::GAMEFA_VERSION.trim())).is_some_and(|(a, b)| a > b)
+                && ready(&data).is_none();
+            if now_secs().saturating_sub(t) >= GAMEFA_EVERY.as_secs() || pending {
+                if let Ok(r) = check() {
+                    let v = r.as_ref().map(|u| u.version.clone()).unwrap_or_default();
+                    let _ = std::fs::write(data.join("update-checked"), format!("{} {}", now_secs(), v));
+                    if let Some(u) = r {
+                        *found.lock().unwrap() = Some(u.clone());
+                        if crate::gamefa::auto_update(&data) && download(&u, &data).is_ok() {
+                            tell(&app, &u.version, true);
+                        } else {
+                            tell(&app, &u.version, ready(&data).is_some_and(|(v, _)| v == u.version));
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(GAMEFA_LOOK);
+    }
+}
+
 
 /// Put `data` in place of the executable at `exe`: the running file is renamed (allowed on
 /// Windows while it runs) and the new one written under the original name.

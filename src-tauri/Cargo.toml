@@ -21,6 +21,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 sha2 = "0.10"
+# Gamefa PC 0.1.30: the dub's voice names, as gtr's line_key
+sha1 = "0.10"
 tauri = { version = "2", features = ["custom-protocol"] }
 # the snapshot's keyboard shortcut, pressed in the game
 tauri-plugin-global-shortcut = "2.4.1"

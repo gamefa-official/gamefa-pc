@@ -53,7 +53,7 @@ function editingChanged() {
   drawLayer();
   requestAnimationFrame(fitFrame); // (the bar above the preview came or went)
 }
-document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
+document.querySelectorAll(".tabs button[data-tab]").forEach((b) => b.addEventListener("click", () => openTab(b.dataset.tab)));
 
 // ------------------------------------------------------------------------------------- Play / Setup
 
@@ -87,19 +87,41 @@ async function setFullscreen(on) {
   if (on && document.body.dataset.mode !== "play") setMode("play"); // (the full-screen picture is Play's)
   document.documentElement.classList.toggle("fullscreen", on);
   $("fullscreen").title = on ? t("Exit full screen (Esc)") : t("Full screen");
+  // Gamefa PC 0.1.13 (owner 2026-11-23): the whole monitor, the taskbar too (Gamefa's own call; the plain one if not)
   osFullscreen = false;
   try {
-    await window.__TAURI__.window.getCurrentWindow().setFullscreen(on);
+    await invoke("gamefa_fill_screen", { on });
     osFullscreen = on;
   } catch (e) {
-    log({ error: String(e) });
+    try {
+      await window.__TAURI__.window.getCurrentWindow().setFullscreen(on);
+    } catch (e2) {
+      log({ error: String(e2) });
+    }
+  }
+  // (back with Esc only, like a full-screen game: said for a moment)
+  if (!on) document.getElementById("gamefa-fs-tip")?.setAttribute("hidden", "");
+  if (on) {
+    let tip = document.getElementById("gamefa-fs-tip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.id = "gamefa-fs-tip";
+      tip.className = "gamefa-fs-tip";
+      tip.textContent = "برای خارج شدن از تمام‌صفحه، Esc را بزنید.";
+      document.body.append(tip);
+    }
+    tip.hidden = false;
+    clearTimeout(tip._t);
+    // (owner 2026-11-23: on the screen for 15 seconds)
+    tip._t = setTimeout(() => (tip.hidden = true), 15000);
   }
   fsActive();
   requestAnimationFrame(fitFrame); // (the viewport's ResizeObserver fits it again once the size settles)
 }
 $("fullscreen").addEventListener("click", () => setFullscreen(!isFullscreen()));
 $("viewport").addEventListener("dblclick", (e) => {
-  if (document.body.dataset.mode === "play" && !e.target.closest(".fs-btn")) setFullscreen(!isFullscreen());
+  // (Gamefa: a double-click goes full screen, never out of it: only Esc)
+  if (document.body.dataset.mode === "play" && !e.target.closest(".fs-btn") && !isFullscreen()) setFullscreen(true);
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && isFullscreen()) setFullscreen(false);
@@ -154,7 +176,12 @@ function fitFrame() {
   const vp = $("viewport").getBoundingClientRect();
   // a small margin in the window; none in full screen, where the picture fills the screen
   const m = isFullscreen() ? 0 : 16;
-  const s = Math.min((vp.width - m) / frameSize.w, (vp.height - m) / frameSize.h);
+  const sx = (vp.width - m) / frameSize.w, sy = (vp.height - m) / frameSize.h;
+  let s = Math.min(sx, sy);
+  // Gamefa (owner 2026-11-23: "full screen with no black bars"): in full screen the picture fills the screen, a
+  // little of its edges cut (a 16:10 screen), unless that would cut more than an eighth (a 21:9 screen: the
+  // subtitles at the bottom stay)
+  if (isFullscreen() && s / Math.max(sx, sy) >= 0.88) s = Math.max(sx, sy);
   shown = { w: Math.floor(frameSize.w * s), h: Math.floor(frameSize.h * s) };
   for (const el of [$("frame"), $("frame-gl")]) {
     el.style.width = `${shown.w}px`;
@@ -287,6 +314,9 @@ function addHandles(el, area, kind) {
  * A yes / no question in the page (window.confirm does nothing in the macOS webview): resolves true
  * when `okLabel` is clicked, false on Cancel or Esc.
  */
+/** Gamefa's extra GTA VI areas (core gamefa_gta6_areas): off by default since 0.1.56 */
+const GAMEFA_EXTRA_AREAS = ["phone", "mission_card", "car_card", "notices"];
+
 function ask(text, okLabel) {
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
@@ -1547,7 +1577,48 @@ function bindFx(c, a) {
   }
 }
 
+// Gamefa 0.1.61 (owner 2026-12-04: "by default only the subtitles and the mission under them; an option to translate
+// the phone and the menus"): one switch for the phone's messages (the phone area) and the game's menus (its pages)
+const GAMEFA_MORE_PAGES = ["pause_menu", "game_notices", "wasted"];
+// 0.1.77: the areas each switch turns on and off (the same ones listed under it)
+const GAMEFA_INFO_AREAS = ["instructions", "mission_card", "help"];
+const GAMEFA_MORE_AREAS = ["phone", "notices", "car_card"];
+const gamefaAnyOn = (ids) => cfg.areas.some((a) => ids.includes(a.id) && a.enabled);
+function gamefaSetAreas(ids, on) {
+  for (const a of cfg.areas) if (ids.includes(a.id)) { a.enabled = on; setShown("area", a.id, on); }
+}
+function gamefaMoreDraw() {
+  const el = $("gf-more");
+  if (!el || !cfg) return;
+  const gta = activeProfile()?.game === "gta6" || cfg.profile === "gta6";
+  $("gf-more-box").hidden = !gta;
+  el.checked = gamefaAnyOn(GAMEFA_MORE_AREAS) || cfg.profile_opts?.more?.pause_menu === true;
+  const info = $("gf-info");
+  if (info) info.checked = gamefaAnyOn(GAMEFA_INFO_AREAS);
+}
+$("gf-info")?.addEventListener("change", (e) => {
+  gamefaSetAreas(GAMEFA_INFO_AREAS, e.target.checked);
+  save();
+  renderAreas();
+});
+$("gf-more")?.addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  if (on) {
+    e.target.checked = false;
+    if (!(await ask("با روشن کردن «پیام‌های گوشی، منوها و اعلان‌ها» برنامه پیام‌های گوشی و منوهای بازی را هم می‌خواند و ممکن است زیرنویس کمی دیرتر برسد. روشن شود؟", "روشن کن"))) return;
+    e.target.checked = true;
+  }
+  gamefaSetAreas(GAMEFA_MORE_AREAS, on);
+  cfg.profile_opts = cfg.profile_opts || {};
+  cfg.profile_opts.more = cfg.profile_opts.more || {};
+  for (const pg of GAMEFA_MORE_PAGES) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
+  save();
+  renderAreas();
+  renderPages();
+});
+
 function renderAreas() {
+  gamefaMoreDraw();
   const list = $("area-list");
   list.innerHTML = "";
   // (not the game's parts the app reads by itself, GTA VI's help box: switched in Game pages)
@@ -1599,7 +1670,15 @@ function renderAreas() {
             .map(([v, txt]) => `<option value="${v}" ${a.out_halign === v ? "selected" : ""}>${t(txt)}</option>`).join("")}</select>
         </div>` : ""}`;
     c.addEventListener("mousedown", () => { if (selected !== a.id) { selected = a.id; highlightCards(); drawLayer(); } });
-    c.querySelector(".en").addEventListener("change", (e) => { a.enabled = e.target.checked; setShown("area", a.id, a.enabled); renderPages(); save(); });
+    c.querySelector(".en").addEventListener("change", async (e) => {
+      // Gamefa 0.1.56 (owner 2026-11-28): the phone's messages and the cards are off by default; turning one on warns first
+      if (e.target.checked && GAMEFA_EXTRA_AREAS.includes(a.id)) {
+        e.target.checked = false;
+        if (!(await ask(`با روشن کردن «${a.name}» برنامه هر بار این بخش را هم می‌خواند و ممکن است سرعت ترجمهٔ زیرنویس کم شود. روشن شود؟`, "روشن کن"))) return;
+        e.target.checked = true;
+      }
+      a.enabled = e.target.checked; setShown("area", a.id, a.enabled); renderPages(); save();
+    });
     c.querySelector(".nm").addEventListener("input", (e) => { a.name = e.target.value; save(); });
     bindReaders(c);
     c.querySelector(".pl").addEventListener("change", (e) => {
@@ -2125,13 +2204,17 @@ let GEMINI_MODELS = [];
 
 function renderSnapForm() {
   const form = $("snap-form");
-  const live = ENGINES.find((x) => x.id === cfg.engine);
-  const opts = [["", t("Same as live translations ({name})", { name: live ? t(live.name) : cfg.engine })]];
-  for (const e of ENGINES) opts.push([e.id, SNAP_READS.includes(e.id) ? t("{name} — reads the picture", { name: t(e.name) }) : t(e.name)]);
-  for (const e of SNAP_SERVICES) opts.push([e.id, t(e.name)]);
-  const svc = cfg.snap_service || "";
-  const used = svc || cfg.engine;
-  const help = t(SNAP_HELP[used] || SNAP_HELP[""] || "");
+  // Gamefa PC 0.1.25 (owner 2026-11-23: "in Snapshot only local and Gamefa online; the picture translated by Gemini lite
+  // on Gamefa's server, only the translation sent back"): two choices, no keys of the player's own
+  const opts = [
+    ["gamefa", "آنلاین گیمفا (پیشنهادی)"],
+    ["local", "محلی: فقط بستهٔ ترجمهٔ روی همین کامپیوتر"],
+  ];
+  const svc = cfg.snap_service === "local" ? "local" : "gamefa";
+  const used = svc;
+  const help = used === "local"
+    ? "بدون اینترنت و رایگان: هر متن عکس از بستهٔ ترجمهٔ روی همین کامپیوتر آورده می‌شود؛ متنی که در بسته نیست انگلیسی می‌ماند."
+    : "متن‌های عکس روی همین کامپیوتر خوانده می‌شوند و با خود عکس (برای فهم بهتر صفحه) به سرور گیمفا می‌روند؛ چند ثانیه بعد ترجمه برمی‌گردد. عکس و متن روی سرور نگه داشته نمی‌شوند. هر عضو روزی تا ۱۰۰ عکس.";
   form.innerHTML = `
     <div class="field"><label for="snap-service">${t("Service")}</label>
       <select id="snap-service">${opts.map(([v, txt]) => `<option value="${v}" ${v === svc ? "selected" : ""}>${AS.esc(txt)}</option>`).join("")}</select>
@@ -3244,7 +3327,7 @@ const holds = (conds) => (conds || []).every((c) => c.in.some((v) => String(v) =
   renderObs();
   updateLan();
   updateTvs();
-  invoke("app_version").then((v) => { $("app-version").textContent = v === "dev" ? v : "v" + v; document.title = "VI Translator " + v; }).catch(() => {});
+  invoke("app_version").then((v) => { $("app-version").textContent = "v" + v; document.title = "Gamefa " + v; }).catch(() => {});
   // the tools for developing the app: development builds, or a release with developer mode on
   invoke("dev_build").then((dev) => { devBuild = dev; applyDevMode(); }).catch(() => {});
   applyDevMode();

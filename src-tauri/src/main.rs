@@ -27,6 +27,13 @@ mod preview_shot;
 #[cfg(debug_assertions)]
 mod dev_debug;
 mod lan;
+// Gamefa: the member's login (step 3)
+mod gamefa;
+mod gamefa_map;
+mod gamefa_start;
+mod dub;
+// Gamefa: the PS5 connection (gamefa-chiaki)
+mod gamefa_ps5;
 mod updater;
 mod vcam;
 // Xbox remote play in a window of the app (Microsoft's web player)
@@ -54,10 +61,19 @@ use crate::ocr::{Crop, Ocr};
 use crate::ocr_engine::PlatformOcr;
 use crate::translate::Translator;
 
-pub const APP_TITLE: &str = "VI Translator";
-const IDENTIFIER: &str = "com.vitranslator.app";
-/// The folder name in Documents and Pictures.
-const FOLDER: &str = "VI Translator";
+/// Gamefa PC Test (owner 2026-12-04: "the test version removed the real one; can I have both side by side?"): built with
+/// GAMEFA_PC_TEST set (the workflow's `test` input), the app has its own name, settings, folders and install, never
+/// touches Gamefa's, and never updates itself from Gamefa's pc.json.
+pub const TEST: bool = option_env!("GAMEFA_PC_TEST").is_some();
+pub const APP_TITLE: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
+// Gamefa (2026-11-22): its own settings and folders, apart from an installed VI Translator
+const IDENTIFIER: &str = if TEST { "com.gamefa.pc.test" } else { "com.gamefa.pc" };
+/// The folder name in Documents and Pictures (the uninstaller's hooks.nsh deletes the same: ${PRODUCTNAME}).
+const FOLDER: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
+/// Gamefa PC's own version (GAMEFA_VERSION; the workspace's stays vi-translator's, for its server's layout updates)
+pub(crate) const GAMEFA_VERSION: &str = include_str!("../../GAMEFA_VERSION");
+/// gamefa's translation and dub server (gtr)
+const GAMEFA_SERVER: &str = "https://app.gamefa.com";
 /// Where earlier versions kept their files (newest first): moved over on first start.
 const OLD_NAMES: [(&str, &str); 2] = [("com.gta6translator.app", "GTA 6 Translator"), ("com.arabicsubs.app", "Arabic Subs")];
 
@@ -79,6 +95,9 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
 /// names ("GTA 6 Translator", "Arabic Subs") to the new folders, once. The newest old folder that
 /// exists wins; nothing is moved if the new folder exists.
 fn move_old_folders() {
+    if TEST {
+        return;
+    }
     let appdata = app_data_root();
     let mut pairs = Vec::new();
     for (id, folder) in OLD_NAMES {
@@ -255,8 +274,8 @@ fn shown_version() -> &'static str {
 }
 
 #[tauri::command]
-fn app_version() -> &'static str {
-    shown_version()
+fn app_version() -> String {
+    GAMEFA_VERSION.trim().to_string()
 }
 
 /// A development build (`cargo tauri dev`, debug): the Show on tab shows the tools for developing
@@ -571,6 +590,549 @@ async fn open_xbox(app: AppHandle, webview: tauri::Webview) -> Result<(), String
     xbox::open(&app, &data_dir())
 }
 
+/// Gamefa PC 0.1.35: {"min", "msg", "version"}: the lowest version that may be used (gtr /dl/min.json), and this one.
+#[tauri::command]
+async fn gamefa_min(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let (min, msg) = tauri::async_runtime::spawn_blocking(|| gamefa::min_version(&data_dir())).await.map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "min": min, "msg": msg, "version": GAMEFA_VERSION.trim() }))
+}
+
+/// Gamefa PC 0.1.31: the update's download now ({busy, version, got, total}), for the bar's percent.
+#[tauri::command]
+fn gamefa_update_progress(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    Ok(updater::progress())
+}
+
+/// Gamefa: the update state for the bar: {version, ready, auto}; version "" = none.
+#[tauri::command]
+fn gamefa_update_status(webview: tauri::Webview, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let auto = gamefa::auto_update(&data_dir());
+    if let Some((v, _)) = updater::ready(&data_dir()) {
+        return Ok(serde_json::json!({ "version": v, "ready": true, "auto": auto }));
+    }
+    let v = state.update.lock().unwrap().as_ref().map(|u| u.version.clone()).unwrap_or_default();
+    Ok(serde_json::json!({ "version": v, "ready": false, "auto": auto }))
+}
+
+/// Gamefa: «نصب»: the waiting version (or, without one, download and check now), then the app restarts into it.
+#[tauri::command]
+async fn gamefa_update_install(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    main_only(&webview)?;
+    let found = state.update.lock().unwrap().clone();
+    let data = data_dir();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
+        if let Some((_, f)) = updater::ready(&data) {
+            return updater::install_ready(&f);
+        }
+        let u = found.ok_or_else(|| anyhow::anyhow!("no update"))?;
+        updater::install(&u)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))?;
+    app.restart()
+}
+
+/// Gamefa (owner 2026-11-23: "a manual update button in the Windows app"): «بررسی به‌روزرسانی»: gamefa's
+/// pc.json read now (even with the hourly check off), a newer version downloaded and checked at once (the press
+/// is the player's yes), and the bar told: {version, ready: true}, or {latest: true, version: this one}.
+#[tauri::command]
+async fn gamefa_update_check(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let found = state.update.clone();
+    let data = data_dir();
+    tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let u = updater::check().map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
+        let Some(u) = u else {
+            // (a version downloaded before, newer than this one, still waits for «نصب»)
+            if let Some((v, _)) = updater::ready(&data) {
+                let _ = app.emit("gamefa-update", serde_json::json!({ "version": v, "ready": true }));
+                return Ok(serde_json::json!({ "version": v, "ready": true }));
+            }
+            return Ok(serde_json::json!({ "latest": true, "version": GAMEFA_VERSION.trim() }));
+        };
+        *found.lock().unwrap() = Some(u.clone());
+        updater::download(&u, &data).map_err(|_| "دانلود نسخهٔ تازه انجام نشد (یا امضای گیمفا را نداشت)؛ دوباره بزنید یا فایل نصب را از app.gamefa.com بگیرید.".to_string())?;
+        let _ = app.emit("gamefa-update", serde_json::json!({ "version": u.version, "ready": true }));
+        Ok(serde_json::json!({ "version": u.version, "ready": true }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Gamefa (owner 2026-11-27: "if the install gave an error, the player can download again"): «دانلود دوباره»: the
+/// downloaded version thrown away (the window then asks gamefa_update_check, which downloads it from the start).
+#[tauri::command]
+fn gamefa_update_forget(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    if let Ok(rd) = std::fs::read_dir(updater::ready_dir(&data_dir())) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(())
+}
+
+/// Gamefa: automatic updates on or off (on: a known newer version is downloaded at once).
+#[tauri::command]
+fn gamefa_set_auto(app: AppHandle, webview: tauri::Webview, state: tauri::State<AppState>, on: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let data = data_dir();
+    let mut p = gamefa::load_prefs(&data);
+    p.auto_update = on;
+    gamefa::save_prefs(&data, &p);
+    if let (true, Some(u)) = (on, state.update.lock().unwrap().clone()) {
+        std::thread::spawn(move || {
+            if updater::download(&u, &data).is_ok() {
+                let _ = app.emit("gamefa-update", serde_json::json!({ "version": u.version, "ready": true }));
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Gamefa: the PS5 section's state: the paired PS5 (no keys), the account being set up, the quality, gamefa-chiaki there.
+#[tauri::command]
+fn gamefa_ps5_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    let p = gamefa_ps5::load(&d);
+    let prefs = gamefa::load_prefs(&d);
+    Ok(serde_json::json!({
+        "paired": !p.regist_key_hex.is_empty(), "host": p.host, "nickname": p.nickname, "online_id": p.online_id,
+        "account": !p.account.is_empty(), "resolution": prefs.ps5_resolution, "fps": prefs.ps5_fps,
+        "chiaki": gamefa_ps5::chiaki_exe(&d).exists(), "app": prefs.ps5_app,
+    }))
+}
+
+/// Gamefa PC 0.1.21 (owner 2026-11-23): the translation's source: offline (only the pack on this PC) or online.
+#[tauri::command]
+fn gamefa_set_offline(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let mut c = state.cfg.lock().unwrap();
+    c.gamefa_offline = on;
+    let _ = c.save(&config_path());
+    let _ = app.emit("config", &c.redacted());
+    Ok(())
+}
+
+#[tauri::command]
+fn gamefa_offline_status(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let on = state.cfg.lock().unwrap().gamefa_offline;
+    let d = data_dir();
+    let size = |f: &str| std::fs::metadata(d.join(f)).map(|m| m.len()).unwrap_or(0);
+    // Gamefa PC 0.1.23: the whole pack's version (vi-all-v<n>; 2 is the first complete one), as the core last opened it
+    let version: u32 = vi_translator_core::sync::PACK_VERSION.load(std::sync::atomic::Ordering::Relaxed);
+    // (Gamefa PC 0.1.24, owner 2026-11-23: "on Android and Windows alike, the player must see the pack downloading"): a
+    // download now, how far (bytes of the gzip) and how many lines the server said it has
+    use std::sync::atomic::Ordering::Relaxed;
+    use vi_translator_core::sync::{PACK_BUSY, PACK_CHECKED, PACK_ERR, PACK_GOT, PACK_LINES, PACK_TOTAL};
+    Ok(serde_json::json!({ "on": on, "bytes": size("gamefa-pack-vi-gta6.bin") + size("gamefa-pack-gta6.bin"), "version": version,
+        "busy": PACK_BUSY.load(Relaxed), "got": PACK_GOT.load(Relaxed), "total": PACK_TOTAL.load(Relaxed), "lines": PACK_LINES.load(Relaxed),
+        "err": PACK_ERR.lock().unwrap().clone(), "checked": PACK_CHECKED.load(Relaxed),
+        "notice": vi_translator_core::translate::GTR_NOTICE.lock().unwrap().clone() }))
+}
+
+/// Gamefa PC 0.1.27: «دانلود دوبارهٔ بسته» - the pack checked (and downloaded if it changed or is missing) within 5 s.
+#[tauri::command]
+fn gamefa_pack_now(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    vi_translator_core::sync::PACK_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Gamefa PC 0.1.66: the whole offline pack downloaded once more (the page asks first).
+#[tauri::command]
+fn gamefa_pack_again(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    vi_translator_core::sync::PACK_AGAIN.store(true, std::sync::atomic::Ordering::SeqCst);
+    vi_translator_core::sync::PACK_NOW.store(true, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
+}
+
+/// Gamefa PC 0.1.30 (owner 2026-11-24: "the dub in Windows too"): a named line's voice ({"k", "url"} or {"k", "why"}),
+/// from this PC's copy, the game server, or made now (gtr /dub).
+#[tauri::command]
+async fn gamefa_dub_voice(webview: tauri::Webview, state: tauri::State<'_, AppState>, en: String, tr: String) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    tauri::async_runtime::spawn_blocking(move || dub::voice(&data_dir(), &token, &en, &tr)).await.map_err(|e| e.to_string())
+}
+
+/// Gamefa PC 0.1.30: the voices of the lines most likely to come after k, fetched in the background.
+#[tauri::command]
+fn gamefa_dub_ahead(webview: tauri::Webview, state: tauri::State<'_, AppState>, k: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    dub::ahead(data_dir(), token, k);
+    Ok(())
+}
+
+/// Gamefa PC 0.1.30: the voices kept on this PC ({"files", "bytes"}).
+#[tauri::command]
+fn gamefa_dub_kept(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let (files, bytes) = dub::kept(&data_dir());
+    Ok(serde_json::json!({ "files": files, "bytes": bytes }))
+}
+
+/// Gamefa PC 0.1.29 (owner 2026-11-24): the member's subscription ({active, free, until, checked}); `now` asks the site
+/// at once (after a login, «بررسی اشتراک»), otherwise the last answer.
+#[tauri::command]
+async fn gamefa_sub(webview: tauri::Webview, state: tauri::State<'_, AppState>, now: bool) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    let sub = tauri::async_runtime::spawn_blocking(move || if now { gamefa::sub_check(&data_dir(), &token) } else { gamefa::load_sub(&data_dir()) })
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::to_value(sub).unwrap_or_default())
+}
+
+/// Gamefa PC 0.1.17: which Remote Play the player uses ("gamefa" or "sony").
+#[tauri::command]
+fn gamefa_ps5_app(webview: tauri::Webview, app: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    let mut p = gamefa::load_prefs(&d);
+    p.ps5_app = if app == "sony" { "sony" } else { "gamefa" }.into();
+    gamefa::save_prefs(&d, &p);
+    Ok(())
+}
+
+/// Gamefa PC 0.1.17 (owner 2026-11-23: "Sony's own Remote Play too"): the source is Sony's PS Remote Play window (under
+/// any title Windows gives it), the Persian over it, no crop left from another window.
+#[tauri::command]
+fn gamefa_use_sony(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    main_only(&webview)?;
+    let mut c = state.cfg.lock().unwrap();
+    c.window_title = "PS Remote Play".into();
+    c.overlays_enabled = true;
+    c.overlay_window.clear();
+    c.overlay_crop = None;
+    c.source_crop = None;
+    let _ = c.save(&config_path());
+    let _ = app.emit("config", &c.redacted());
+    Ok(())
+}
+
+/// Gamefa PC 0.1.17: a message to support (gtr's support page and the owner's Telegram, as the phone's).
+#[tauri::command]
+async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, AppState>, message: String) -> Result<(), String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    let msg = message.trim().to_string();
+    if msg.chars().count() < 3 {
+        return Err("پیامتان را بنویسید.".into());
+    }
+    // Gamefa PC 0.1.44 (owner 2026-11-24, F022): the read areas as they are and what each read last (game text only)
+    let diag = {
+        let c = state.cfg.lock().unwrap();
+        serde_json::json!({
+            "profile": c.profile,
+            "source": c.window_title,
+            "areas": c.areas.iter().map(|a| serde_json::json!({ "id": a.id, "on": a.enabled, "x": a.x, "y": a.y, "w": a.w, "h": a.h, "box": a.needs_box })).collect::<Vec<_>>(),
+            "last_read": state.shared.last_read.lock().unwrap().clone(),
+            "on_screen": state.shared.on_screen.lock().unwrap().clone(),
+            // (a game page up pauses the read areas)
+            "page": state.shared.screen.lock().unwrap().as_ref().and_then(|l| l.get("id").cloned()),
+        })
+    };
+    tauri::async_runtime::spawn_blocking(move || gamefa::support_send(&token, &msg, GAMEFA_VERSION.trim(), diag)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.17: support's answers not seen yet ({"replies": [{id, at, text, question}]}).
+#[tauri::command]
+async fn gamefa_support_replies(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Ok(serde_json::json!({ "replies": [] }));
+    }
+    tauri::async_runtime::spawn_blocking(move || gamefa::support_replies(&token)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.22: every answer of support to this member, the newest first (the phone's history of answers).
+#[tauri::command]
+async fn gamefa_support_history(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || gamefa::support_history(&token)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.77: the poll of «درباره برنامه» (gtr /poll), with this member's vote when `vote` is given.
+#[tauri::command]
+async fn gamefa_poll(webview: tauri::Webview, state: tauri::State<'_, AppState>, vote: Option<String>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    let vote = vote.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || gamefa::poll(&token, &vote)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.17: an answer read (kept on this PC by the page; the server stops sending it).
+#[tauri::command]
+async fn gamefa_reply_seen(webview: tauri::Webview, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    tauri::async_runtime::spawn_blocking(move || gamefa::reply_seen(&token, id)).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Gamefa: the second account's Online ID -> its Account-ID (gamefa.com), kept for the pairing.
+#[tauri::command]
+async fn gamefa_ps5_account(webview: tauri::Webview, state: tauri::State<'_, AppState>, online_id: String) -> Result<String, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    let (name, b64) = tauri::async_runtime::spawn_blocking(move || gamefa::psn_lookup(&token, online_id.trim())).await.map_err(|e| e.to_string())??;
+    let d = data_dir();
+    let mut p = gamefa_ps5::load(&d);
+    p.online_id = name.clone();
+    p.account = b64;
+    // (a new account: the old pairing is no longer it)
+    p.regist_key_hex.clear();
+    p.morning.clear();
+    gamefa_ps5::save(&d, &p);
+    Ok(name)
+}
+
+/// Gamefa: the PS5s on the home network.
+#[tauri::command]
+async fn gamefa_ps5_find(webview: tauri::Webview) -> Result<Vec<gamefa_ps5::Console>, String> {
+    main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(|| gamefa_ps5::discover(None, Duration::from_millis(2500))).await.map_err(|e| e.to_string())
+}
+
+/// Gamefa: pair with the PS5 at `host` by its Pair Device PIN.
+#[tauri::command]
+async fn gamefa_ps5_pair(webview: tauri::Webview, host: String, pin: String) -> Result<String, String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    let p = gamefa_ps5::load(&d);
+    if p.account.is_empty() {
+        return Err("اول آیدی PSN (حساب اصلی یا حساب دوم) را بنویسید و «پیدا کردن حساب» را بزنید.".into());
+    }
+    let r = tauri::async_runtime::spawn_blocking(move || gamefa_ps5::pair(&d, &host, &p.online_id, &p.account, &pin)).await.map_err(|e| e.to_string())??;
+    Ok(r.nickname)
+}
+
+/// Gamefa: «شروع»: the game in gamefa-chiaki's window, and that window as this app's source.
+#[tauri::command]
+async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, full: Option<bool>) -> Result<String, String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    let prefs = gamefa::load_prefs(&d);
+    let host = tauri::async_runtime::spawn_blocking(move || gamefa_ps5::start(&d, prefs.ps5_resolution, prefs.ps5_fps, full.unwrap_or(true))).await.map_err(|e| e.to_string())??;
+    {
+        let mut c = state.cfg.lock().unwrap();
+        c.window_title = gamefa_ps5::CHIAKI_WINDOW.into();
+        // Gamefa PC 0.1.13 (owner 2026-11-23): the Persian over gamefa-chiaki's own full-screen picture (the overlays
+        // on, over the source window itself), no crop left from another window
+        c.overlays_enabled = true;
+        c.overlay_window.clear();
+        c.overlay_crop = None;
+        c.source_crop = None;
+        let _ = c.save(&config_path());
+        let _ = app.emit("config", &c.redacted());
+    }
+    Ok(host)
+}
+
+/// Gamefa PC 0.1.13 (owner 2026-11-23: "full screen hides the taskbar too, the whole monitor with no margins, back only
+/// with Esc or the Start key, like a full-screen game"): the main window full screen over the whole monitor.
+/// 0.1.14 (owner 2026-11-23: "the taskbar still shows; leaving full screen the screen goes black for a moment; nothing of
+/// Windows when full screen"): while full screen the window is topmost over the monitor's whole rectangle (the
+/// taskbar under it; the Start key still opens over it), set again a moment later in case the window moved it; the
+/// window is no longer taken out of maximised first (Windows itself puts it back as it was: one resize when
+/// leaving, not two, which was the black moment).
+#[tauri::command]
+fn gamefa_fill_screen(app: AppHandle, webview: tauri::Webview, on: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let w = app.get_webview_window("main").ok_or("no window")?;
+    if on {
+        w.set_fullscreen(true).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        {
+            cover_monitor(&w, true);
+            let w2 = w.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                if w2.is_fullscreen().unwrap_or(false) {
+                    cover_monitor(&w2, true);
+                }
+            });
+        }
+        let _ = w.set_focus();
+    } else {
+        #[cfg(windows)]
+        cover_monitor(&w, false);
+        w.set_fullscreen(false).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// `on`: the window topmost over its monitor's whole rectangle (the taskbar's part too), in front; else no
+/// longer topmost (its place is then Windows' own, as it was before full screen).
+#[cfg(windows)]
+fn cover_monitor(win: &tauri::WebviewWindow, on: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SWP_NOACTIVATE};
+    let Some(h) = win.hwnd().ok().map(|h| HWND(h.0 as *mut _)) else { return };
+    unsafe {
+        if !on {
+            let _ = SetWindowPos(h, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            return;
+        }
+        let m = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(m, &mut mi).as_bool() {
+            let r = mi.rcMonitor;
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        }
+    }
+}
+
+/// Gamefa: the PS5's picture (1080/720, 60/30).
+#[tauri::command]
+fn gamefa_ps5_quality(webview: tauri::Webview, resolution: u32, fps: u32) -> Result<(), String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    let mut p = gamefa::load_prefs(&d);
+    p.ps5_resolution = if resolution == 720 { 720 } else { 1080 };
+    p.ps5_fps = if fps == 30 { 30 } else { 60 };
+    gamefa::save_prefs(&d, &p);
+    Ok(())
+}
+
+/// Gamefa: gamefa-chiaki fetched (once) from gamefa's server; "gamefa-chiaki" events carry the percent.
+#[tauri::command]
+async fn gamefa_chiaki_get(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    let d = data_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = std::sync::atomic::AtomicU32::new(101);
+        gamefa_ps5::fetch_chiaki(&d, &|p| {
+            if last.swap(p, std::sync::atomic::Ordering::Relaxed) != p {
+                let _ = app.emit("gamefa-chiaki", p);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Gamefa: forget the paired PS5 (and the account).
+#[tauri::command]
+fn gamefa_ps5_forget(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    gamefa_ps5::forget(&data_dir());
+    Ok(())
+}
+
+/// Gamefa: the member signed in here ({"name", "in"}).
+#[tauri::command]
+fn gamefa_account(webview: tauri::Webview, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let signed = !state.cfg.lock().unwrap().libre_key.is_empty();
+    Ok(serde_json::json!({ "in": signed, "name": if signed { gamefa::load_account(&data_dir()).name } else { String::new() } }))
+}
+
+/// Gamefa: the login in the browser; "gamefa-login" (the member's name) comes when it is done.
+/// (Gamefa PC 0.1.24: off the main thread - opening the browser could hold the whole window still.)
+#[tauri::command]
+async fn gamefa_login(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, site: Option<bool>) -> Result<(), String> {
+    main_only(&webview)?;
+    let cfg = state.cfg.clone();
+    // (0.1.61, owner 2026-12-04: «ورود از طریق سایت»: the site in the computer's own browser, where the member is
+    // already logged in, so no number or password is asked)
+    let site = site.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || gamefa::start(app, cfg, config_path(), data_dir(), open_url, site)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): the games' map in its own window - now only
+/// from «پنجرهٔ جدا» on the map inside the app. Async (owner: "a white window that does not close"): a window built
+/// in a sync command waits on the main thread on Windows (Tauri/wry), its page never loads and it cannot be closed.
+#[tauri::command]
+async fn gamefa_map_open(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    gamefa_map::open_window(&app)
+}
+
+/// Gamefa PC 0.1.57: one step of the app's own login screens (gamefa::native). {"status", ...the site's answer}; a
+/// "done" with a key keeps it here (as the window's login does) and answers {"status":200,"step":"done","name"} only.
+#[tauri::command]
+async fn gamefa_native(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, step: String, fields: serde_json::Value) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let cfg = state.cfg.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (code, mut j) = gamefa::native(&step, &fields)?;
+        if !j.is_object() {
+            j = serde_json::json!({});
+        }
+        if code == 200 && j["step"] == "done" {
+            let token = j["token"].as_str().unwrap_or("").to_string();
+            let name: String = j["name"].as_str().unwrap_or("").chars().take(80).collect();
+            let ok = token.len() == 52 && token.starts_with("gfa_") && token[4..].chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase());
+            if !ok {
+                return Ok(serde_json::json!({ "status": 500, "message": "ورود کامل نشد؛ دوباره امتحان کنید." }));
+            }
+            gamefa::keep(&app, &cfg, &config_path(), &data_dir(), token, name.clone());
+            return Ok(serde_json::json!({ "status": 200, "step": "done", "name": name }));
+        }
+        j["status"] = serde_json::json!(code);
+        Ok(j)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.24 (owner 2026-11-23: "there is no way to quit the PC app"): «خروج از برنامه» - the whole app ends
+/// (the remote and the overlays with it), as closing the main window does.
+#[tauri::command]
+fn gamefa_quit(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Gamefa PC 0.1.24 (owner 2026-11-23): the globe at the top opens gamefa.com's main page in the browser.
+#[tauri::command]
+async fn gamefa_open_site(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(|| open_url(gamefa::SITE)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.1.24: «لغو» on the login screen (the login now running stops; «ورود با حساب گیمفا» again).
+#[tauri::command]
+fn gamefa_login_cancel(webview: tauri::Webview) -> Result<(), String> {
+    main_only(&webview)?;
+    gamefa::cancel();
+    Ok(())
+}
+
+/// Gamefa: out of the account (the key forgotten here and on the site).
+#[tauri::command]
+fn gamefa_logout(app: AppHandle, webview: tauri::Webview, state: tauri::State<AppState>) -> Result<(), String> {
+    main_only(&webview)?;
+    gamefa::logout(&app, &state.cfg, &config_path(), &data_dir());
+    Ok(())
+}
+
 /// The settings: whole for the main window; without secrets (translator keys, the OBS password, the
 /// install id) for an overlay, which needs only areas, style and language.
 #[tauri::command]
@@ -602,6 +1164,12 @@ fn save_config(app: AppHandle, webview: tauri::Webview, state: tauri::State<AppS
     let mut now = state.cfg.lock().unwrap();
     // the built-in profiles are the app's (layout updates may have changed them meanwhile)
     config.builtins = now.builtins.clone();
+    // Gamefa: the translator is gamefa's, with the member's key (set by the login, never by a window)
+    config.engine = now.engine.clone();
+    config.libre_url = now.libre_url.clone();
+    config.libre_key = now.libre_key.clone();
+    config.target_lang = now.target_lang.clone();
+    config.ui_lang = now.ui_lang.clone();
     config.server_games = now.server_games.clone();
     config.games_version = now.games_version;
     config.layout_version = now.layout_version;
@@ -1688,6 +2256,7 @@ fn test_image(path: &str, area_id: &str) -> anyhow::Result<()> {
 // ------------------------------------------------------------------------------------- main
 
 fn main() {
+    gamefa_start::guard(data_dir());
     move_old_folders();
     log_panics();
     let args: Vec<String> = std::env::args().collect();
@@ -2038,6 +2607,16 @@ fn main() {
     let mut loaded = Config::load(&config_path());
     loaded.debug_save_frames = false; // recording always starts off
     let mut save_now = std::mem::take(&mut loaded.defaults_moved); // (a setting moved to a new default)
+    // Gamefa (owner 2026-11-22, as the phone app: "simple, Persian only, our own server"): every start translates
+    // into Persian with gamefa's server (LibreTranslate's API, the member's key from the login - step 3); the
+    // app's own language is Persian. Nothing else can be picked.
+    if loaded.engine != "libre" || loaded.libre_url != GAMEFA_SERVER || loaded.target_lang != "fa" || loaded.ui_lang != "fa" {
+        loaded.engine = "libre".into();
+        loaded.libre_url = GAMEFA_SERVER.into();
+        loaded.target_lang = "fa".into();
+        loaded.ui_lang = "fa".into();
+        save_now = true;
+    }
     if loaded.install_id.is_empty() {
         // a random id for this install (no account): lets the server count distinct players
         loaded.install_id = uuid::Uuid::new_v4().to_string();
@@ -2055,13 +2634,32 @@ fn main() {
     let update: Arc<Mutex<Option<updater::Update>>> = Arc::new(Mutex::new(None));
 
     tauri::Builder::default()
+        // Gamefa PC 0.1.61: the map's window (gamefa_map): its page, and gtr's /map/ opened for this computer
+        .register_asynchronous_uri_scheme_protocol("gfmap", |ctx, req, responder| {
+            let app = ctx.app_handle().clone();
+            let path = req.uri().path_and_query().map(|x| x.as_str().to_string()).unwrap_or_else(|| req.uri().path().to_string());
+            std::thread::spawn(move || {
+                let token = app.state::<AppState>().cfg.lock().unwrap().libre_key.clone();
+                let (code, ct, body) = gamefa_map::answer(&data_dir(), token.trim(), &path);
+                let r = tauri::http::Response::builder()
+                    .status(code)
+                    .header("Content-Type", ct)
+                    .header("Cache-Control", "no-store")
+                    // (0.1.61: the map inside the app, ui/map in the main window, reads its data from here)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .body(body)
+                    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()));
+                responder.respond(r);
+            });
+        })
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
         .setup(move |app| {
+            gamefa_start::STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("VI Translator {}", shown_version()));
+                let _ = w.set_title(&format!("{APP_TITLE} {}", GAMEFA_VERSION.trim()));
             }
             {
                 // the snapshot's keyboard shortcut, if one is set
@@ -2097,9 +2695,10 @@ fn main() {
                 let (h, c, s, m, k) = (app.handle().clone(), cfg.clone(), shared.clone(), memory.clone(), sink.clone());
                 std::thread::spawn(move || lan::run(h, c, s, m, k));
             }
+            // Gamefa: updates from gamefa's server (pc.json, signed with Gamefa's own key), never vi-translator's GitHub
             {
                 let (h, c, u) = (app.handle().clone(), cfg.clone(), update.clone());
-                std::thread::spawn(move || updater::run(h, c, u));
+                std::thread::spawn(move || updater::run_gamefa(h, c, u, data_dir()));
             }
 
             {
@@ -2140,6 +2739,78 @@ fn main() {
             {
                 let (h, c, s, sv) = (handle.clone(), cfg.clone(), shared.clone(), saver.clone());
                 std::thread::spawn(move || debug_frames::run(h, c, s, sv, frames_dir()));
+            }
+            {
+                // Gamefa PC 0.1.39: app.gamefa.com looked at every 10 minutes (app.diginoy.com while it does not answer)
+                vi_translator_core::gamefa_net::start();
+                // Gamefa PC 0.1.29: the subscription as last known at once (a PC without the internet keeps it), then asked
+                // 20 s after the start and every 30 minutes
+                gamefa::load_sub(&data_dir());
+                let c = cfg.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(20));
+                    let token = c.lock().unwrap().libre_key.clone();
+                    gamefa::sub_check(&data_dir(), &token);
+                    std::thread::sleep(Duration::from_secs(1780));
+                });
+            }
+            {
+                // Gamefa PC 0.1.18: "opened" for the stats (a minute after the start, then every 3 hours while open)
+                // 0.1.40 (owner 2026-11-24): its answer also says whether the key is still valid, and a 403 from the pack or
+                // a translation is looked at within 10 s; a 403 asked once more a minute later (one odd answer does not
+                // log anyone out), then out of the account and the login screen, as on the phone
+                let (h, c) = (handle.clone(), cfg.clone());
+                std::thread::spawn(move || {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    use vi_translator_core::config::GAMEFA_KEY_REJECTED;
+                    std::thread::sleep(Duration::from_secs(60));
+                    let mut next = std::time::Instant::now();
+                    loop {
+                        let token = c.lock().unwrap().libre_key.clone();
+                        if token.trim().is_empty() {
+                            GAMEFA_KEY_REJECTED.store(false, Relaxed);
+                        } else if GAMEFA_KEY_REJECTED.load(Relaxed) || std::time::Instant::now() >= next {
+                            let was = GAMEFA_KEY_REJECTED.swap(false, Relaxed);
+                            let mut code = gamefa::seen(&token, GAMEFA_VERSION);
+                            if code == 403 && !was {
+                                std::thread::sleep(Duration::from_secs(60));
+                                code = gamefa::seen(&token, GAMEFA_VERSION);
+                            }
+                            if code == 403 && c.lock().unwrap().libre_key == token {
+                                gamefa::key_rejected(&h, &c, &config_path(), &data_dir());
+                            }
+                            next = std::time::Instant::now() + Duration::from_secs(3 * 3600);
+                        }
+                        std::thread::sleep(Duration::from_secs(10));
+                    }
+                });
+            }
+            {
+                // Gamefa PC 0.1.43: a new gamefa-chiaki (Gamefa's logo) fetched by itself, a minute after start and every 12 hours
+                std::thread::spawn(|| loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    gamefa_ps5::update_chiaki(&data_dir());
+                    std::thread::sleep(Duration::from_secs(12 * 3600 - 60));
+                });
+            }
+            {
+                // Gamefa PC 0.1.42: the lines seen offline with no internet, written every minute and sent to gtr when the
+                // internet is back (a line just went through, or every 10 minutes)
+                let c = cfg.clone();
+                std::thread::spawn(move || {
+                    use vi_translator_core::gamefa_seen;
+                    let mut tick: u32 = 0;
+                    loop {
+                        std::thread::sleep(Duration::from_secs(60));
+                        tick += 1;
+                        if gamefa_seen::ONLINE_AGAIN.swap(false, std::sync::atomic::Ordering::Relaxed) || tick % 10 == 1 {
+                            let key = c.lock().unwrap().libre_key.clone();
+                            gamefa_seen::flush(&data_dir(), &key);
+                        } else {
+                            gamefa_seen::save(&data_dir());
+                        }
+                    }
+                });
             }
             {
                 let (k, c, m) = (sink.clone(), cfg.clone(), memory.clone());

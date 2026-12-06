@@ -1,0 +1,204 @@
+//! Gamefa PC 0.1.30 (owner 2026-11-24: "add the dub to Windows too"): the Persian dub, as on the phone. Every named
+//! line ("Lucia: …") has one voice on gamefa's server, made once (gtr /dub, Gemini TTS) and kept as
+//! <k>.m4a, k = sha1("gta6|fa|" + norm(English)) as gtr's line_key. Here: the voice from this PC's own copy, else
+//! from the game server (play.gamefa.com), else made now; kept in <data>/dub (60 MB at most, the oldest go first).
+//! The lines most likely to come next (gtr /next, the order players saw them in) are fetched ahead, so a voice
+//! plays at once. The page plays them (ui/gamefa-dub.js), in order, a little faster while it is behind.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::Engine as _;
+use sha1::{Digest, Sha1};
+
+
+/// where the voices are: the game server first (nearer the players), then gamefa's server as it is now (app.gamefa.com,
+/// or app.diginoy.com while the first does not answer: Gamefa PC 0.1.39)
+fn audio_bases() -> [String; 2] {
+    ["https://play.gamefa.com/gtr/audio/".to_string(), format!("{}/audio/", vi_translator_core::gamefa_net::base())]
+}
+/// gtr 0.30.2's VOICE_REV: the voices without their silence, under the same names (a new address past any cache)
+const VOICE_REV: u32 = 4;
+const KEEP_BYTES: u64 = 60 * 1024 * 1024;
+
+static AHEAD_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// gtr's norm(): quotes and dashes plain, spaces one, the final full stops off, lower case
+pub fn norm(s: &str) -> String {
+    let t: String = s
+        .chars()
+        .map(|c| match c {
+            '‘' | '’' => '\'',
+            '“' | '”' => '"',
+            '–' | '—' => '-',
+            '\u{a0}' => ' ',
+            c => c,
+        })
+        .collect();
+    let one = t.split(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    one.trim_end_matches('.').to_lowercase()
+}
+
+/// gtr's line_key for the Persian of GTA VI
+pub fn key(en: &str) -> String {
+    format!("{:x}", Sha1::digest(format!("gta6|fa|{}", norm(en)).as_bytes()))
+}
+
+fn dir(data: &Path) -> PathBuf {
+    data.join("dub")
+}
+
+fn file(data: &Path, k: &str) -> PathBuf {
+    dir(data).join(format!("{k}.m4a"))
+}
+
+fn ok_key(k: &str) -> bool {
+    k.len() == 40 && k.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// the voice from the servers into this PC's copy; false when neither has it
+fn download(data: &Path, k: &str) -> bool {
+    if !ok_key(k) {
+        return false;
+    }
+    let _ = std::fs::create_dir_all(dir(data));
+    let client = reqwest::blocking::Client::new();
+    for base in audio_bases() {
+        let Ok(r) = client.get(format!("{base}{k}.m4a?v={VOICE_REV}")).timeout(Duration::from_secs(30)).send() else { continue };
+        if r.status().as_u16() != 200 {
+            continue;
+        }
+        let Ok(b) = r.bytes() else { continue };
+        if b.len() < 500 {
+            continue;
+        }
+        // (one part file a download: the same voice may be fetched for the queue and ahead at once)
+        let part = dir(data).join(format!("{k}.{}.part", uuid::Uuid::new_v4().simple()));
+        if std::fs::write(&part, &b).is_ok() && std::fs::rename(&part, file(data, k)).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(&part);
+    }
+    false
+}
+
+/// gtr /dub: the voice made now (a few seconds); {ok, k}
+fn make(token: &str, en: &str, tr: &str) -> Result<bool, String> {
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{}/dub", vi_translator_core::gamefa_net::base()))
+        .timeout(Duration::from_secs(75))
+        .json(&serde_json::json!({ "key": token, "en": en, "tr": tr }))
+        .send()
+        .map_err(|_| "net".to_string())?;
+    let code = r.status().as_u16();
+    let j: serde_json::Value = r.json().unwrap_or_default();
+    if code == 429 {
+        return Err("day".into());
+    }
+    if code == 403 {
+        return Err("key".into());
+    }
+    if j["ok"].as_bool() == Some(true) {
+        return Ok(true);
+    }
+    Err(j["why"].as_str().unwrap_or("no").to_string())
+}
+
+/// The voice of a named line as a data: address for the page's player, or why there is none
+/// ({"k", "url"} or {"k", "why"}).
+pub fn voice(data: &Path, token: &str, en: &str, tr: &str) -> serde_json::Value {
+    let k = key(en);
+    let f = file(data, &k);
+    if !f.exists() && !download(data, &k) {
+        if token.trim().is_empty() {
+            return serde_json::json!({ "k": k, "why": "login" });
+        }
+        match make(token.trim(), en, tr) {
+            Ok(_) => {
+                if !download(data, &k) {
+                    return serde_json::json!({ "k": k, "why": "fetch" });
+                }
+            }
+            Err(why) => return serde_json::json!({ "k": k, "why": why }),
+        }
+    }
+    let Ok(b) = std::fs::read(&f) else { return serde_json::json!({ "k": k, "why": "disk" }) };
+    // (played now: the last to go when the copy is trimmed)
+    let _ = std::fs::File::options().append(true).open(&f).and_then(|x| x.set_modified(std::time::SystemTime::now()));
+    serde_json::json!({ "k": k, "url": format!("data:audio/mp4;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)) })
+}
+
+/// The voices of the ~150 lines most likely to come after k (about ten minutes of play), fetched in the
+/// background; a newer call stops an older one.
+pub fn ahead(data: PathBuf, token: String, k: String) {
+    if !ok_key(&k) || token.trim().is_empty() {
+        return;
+    }
+    let ahead_gen = AHEAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let Ok(r) = reqwest::blocking::Client::new()
+            .get(format!("{}/next?n=150&k={k}&key={}", vi_translator_core::gamefa_net::base(), token.trim()))
+            .timeout(Duration::from_secs(20))
+            .send()
+        else {
+            return;
+        };
+        let j: serde_json::Value = r.json().unwrap_or_default();
+        let mut got = 0;
+        for n in j["next"].as_array().cloned().unwrap_or_default() {
+            if AHEAD_GEN.load(Ordering::SeqCst) != ahead_gen {
+                break;
+            }
+            let Some(n) = n.as_str() else { continue };
+            if !file(&data, n).exists() && download(&data, n) {
+                got += 1;
+            }
+        }
+        if got > 0 {
+            trim(&data);
+        }
+    });
+}
+
+/// at most KEEP_BYTES of voices on this PC: the ones played longest ago go
+pub fn trim(data: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir(data)) else { return };
+    let mut all: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((m.modified().ok()?, m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = all.iter().map(|x| x.1).sum();
+    if total <= KEEP_BYTES {
+        return;
+    }
+    all.sort_by_key(|x| x.0);
+    for (_, len, p) in all {
+        if total <= KEEP_BYTES * 9 / 10 {
+            break;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
+/// what is kept on this PC: (files, bytes)
+pub fn kept(data: &Path) -> (u64, u64) {
+    std::fs::read_dir(dir(data))
+        .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).fold((0, 0), |a, m| (a.0 + 1, a.1 + m.len())))
+        .unwrap_or((0, 0))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keys_as_gtr() {
+        // (the phone's test lines, keys as gtr made them)
+        assert_eq!(super::key("00000 Cal: Oh yeah, yeah."), "d088a0791b35824966d0b36fa8db705badfbbd7e");
+        assert_eq!(super::norm("Hi  there’s…."), "hi there's…");
+    }
+}

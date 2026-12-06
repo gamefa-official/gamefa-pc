@@ -44,10 +44,11 @@ fn id(http: &reqwest::blocking::Client, data: &Path, token: &str) -> Option<Stri
     if let Some(i) = std::fs::read_to_string(data.join("gamefa-dev.id")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return Some(i);
     }
-    // (refused or failed: tried again a day later)
+    // (refused or failed: tried again a day later; 0.1.64 (owner 2026-12-04: «این دستگاه برای نقشه ثبت نشد» long after
+    // gtr took his device cap off): 10 minutes, so a refusal fixed on the server is not kept for a day)
     let fail = data.join("gamefa-dev.fail");
     if let Ok(t) = std::fs::metadata(&fail).and_then(|m| m.modified()) {
-        if SystemTime::now().duration_since(t).unwrap_or_default() < Duration::from_secs(24 * 3600) {
+        if SystemTime::now().duration_since(t).unwrap_or_default() < Duration::from_secs(600) {
             return None;
         }
     }
@@ -81,6 +82,27 @@ fn id(http: &reqwest::blocking::Client, data: &Path, token: &str) -> Option<Stri
             None
         }
     }
+}
+
+/// Gamefa PC 0.1.61 (the map, as the phone's): this computer's registered id for gtr's /map/ (X-Gtr-Dev).
+pub fn dev_id(http: &reqwest::blocking::Client, data: &Path, token: &str) -> Option<String> {
+    id(http, data, token)
+}
+
+/// The map's key from /map/key: unwrapped with this computer's key (RSA-OAEP, SHA-256, MGF1 SHA-1, as the pack's).
+pub fn unwrap(data: &Path, wrapped_b64: &str) -> Option<Vec<u8>> {
+    let k = key(data)?;
+    let wrapped = base64::engine::general_purpose::STANDARD.decode(wrapped_b64.trim()).ok()?;
+    k.decrypt(Oaep::new_with_mgf_hash::<sha2::Sha256, sha1::Sha1>(), &wrapped).ok()
+}
+
+/// A /map/ answer ("GFM1", a 12-byte nonce, AES-256-GCM with the path after /map/ as aad) opened with the map's key.
+pub fn map_open(map_key: &[u8], path: &str, raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.len() < 16 + 16 || &raw[..4] != b"GFM1" {
+        return None;
+    }
+    let aes = Aes256Gcm::new_from_slice(map_key).ok()?;
+    aes.decrypt(Nonce::from_slice(&raw[4..16]), Payload { msg: &raw[16..], aad: path.as_bytes() }).ok()
 }
 
 /// gtr no longer knows this id (409): registered again next time.

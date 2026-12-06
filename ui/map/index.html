@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>نقشه</title>
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="map.css">
+</head>
+<body>
+<!-- the games: a box each; the last one chosen opens by itself next time -->
+<section id="games">
+  <h1 id="games-title">نقشهٔ بازی‌ها</h1>
+  <p class="muted">بازی را انتخاب کنید. دفعهٔ بعد همین نقشه خودش باز می‌شود.</p>
+  <div id="game-list"></div>
+</section>
+<section id="mapview" hidden>
+  <div id="map"></div>
+  <div id="top">
+    <button id="back" title="بازی‌ها">‹ بازی‌ها</button>
+    <input id="q" type="search" placeholder="جستجو در نقشه…" autocomplete="off">
+    <button id="open-troph" hidden title="تروفی‌ها و اچیومنت‌ها">🏆</button>
+    <button id="open-dl" hidden title="دانلود همهٔ نقشه">⤓</button>
+    <button id="open-cats">آیتم‌ها</button>
+  </div>
+  <div id="results" hidden></div>
+  <aside id="cats" hidden>
+    <div class="cats-head">
+      <b>آیتم‌ها</b>
+      <button id="close-cats">بستن</button>
+    </div>
+    <div class="cats-tools">
+      <button id="all-on">همه</button>
+      <button id="all-off">هیچ‌کدام</button>
+      <label><input type="checkbox" id="hide-done"> پیداشده‌ها را نشان نده</label>
+    </div>
+    <div id="cat-list"></div>
+  </aside>
+  <!-- (owner 2026-12-04: the trophies with the map): each trophy, how to get it, its places on the map, a tick -->
+  <aside id="troph" hidden>
+    <div class="cats-head">
+      <b>تروفی‌ها و اچیومنت‌ها <small id="troph-n" class="muted"></small></b>
+      <button id="close-troph">بستن</button>
+    </div>
+    <div class="cats-tools">
+      <label><input type="checkbox" id="troph-left"> فقط نگرفته‌ها</label>
+      <label><input type="checkbox" id="troph-spoil"> نشان دادن تروفی‌های مخفی (داستان لو می‌رود)</label>
+    </div>
+    <p class="muted" style="margin:4px 12px 8px;font-size:12px">تروفی‌های PS5 همان اچیومنت‌های Xbox و PC هستند (به‌جز پلاتینیوم). تیک‌ها با حساب گیمفای شما ذخیره می‌شوند و با حذف برنامه یا گوشی تازه از بین نمی‌روند.</p>
+    <div id="troph-list"></div>
+  </aside>
+  <!-- (owner 2026-12-05: "the whole map downloaded, for speed, by whoever wants it") -->
+  <aside id="dl" hidden>
+    <div class="cats-head">
+      <b>دانلود همهٔ نقشه</b>
+      <button id="close-dl">بستن</button>
+    </div>
+    <div id="dl-body">
+      <p id="dl-text"></p>
+      <div id="dl-bar"><i></i></div>
+      <button id="dl-go" class="dl-btn"></button>
+      <button id="dl-drop" class="dl-btn off">حذف نقشهٔ دانلودشده</button>
+      <p class="muted small">با نقشهٔ دانلودشده، جابه‌جا شدن و بزرگ کردن نقشه سریع‌تر است و بدون اینترنت هم کار می‌کند. هر نقشه جدا دانلود می‌شود.</p>
+    </div>
+  </aside>
+  <div id="card" hidden></div>
+  <div id="viewer" hidden><img alt=""></div>
+  <div id="msg" hidden></div>
+  <div id="tload" hidden title="نقشه در حال بارگذاری…"></div>
+</section>
+<div id="error" hidden></div>
+<script src="leaflet.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

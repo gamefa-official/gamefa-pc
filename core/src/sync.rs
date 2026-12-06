@@ -36,6 +36,9 @@ pub static PACK_LINES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// bring it, in Persian for the page ("" when it came or was already up to date), and «دانلود دوبارهٔ بسته» asking now
 pub static PACK_ERR: Mutex<String> = Mutex::new(String::new());
 pub static PACK_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Gamefa PC 0.1.66 (owner 2026-12-04: "a «دریافت مجدد» for the offline pack, with a yes"): the next check takes the
+/// whole pack again, whatever this computer has (no ?have=); the files here stay until the new ones are in.
+pub static PACK_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// when the pack was last checked (unix seconds) and whether it was up to date then
 pub static PACK_CHECKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -89,7 +92,7 @@ fn gamefa_fetch(http: &reqwest::blocking::Client, url: &str, path: &PathBuf, k: 
     use std::sync::atomic::Ordering::Relaxed;
     let mut url = url.to_string();
     let mut req_etag = None;
-    if let Some(v) = st.versions.get(k).filter(|_| path.exists()) {
+    if let Some(v) = st.versions.get(k).filter(|_| path.exists() && !PACK_AGAIN.load(Relaxed)) {
         // (Gamefa PC 0.1.24: also as ?have=, since Sotoon does not pass If-None-Match on: every hourly check was the whole
         // pack again, 15.5 MB; gtr 0.29.11 answers 304 to either)
         url.push_str(&format!("&have={v}"));
@@ -425,6 +428,7 @@ pub fn run(sink: Arc<dyn Sink>, cfg: Arc<Mutex<Config>>, memory: Arc<Mutex<Memor
             if Instant::now() >= next_download {
                 next_download = Instant::now() + DOWNLOAD_EVERY;
                 download(&http, &url, &*sink, &cfg, &memory, &paths, &g, &c.target_lang);
+                PACK_AGAIN.store(false, std::sync::atomic::Ordering::SeqCst);
             }
         }
         // (0.1.24: 5 s, so a login is seen at once)

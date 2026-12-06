@@ -1,0 +1,1072 @@
+// Gamefa (owner 2026-11-22, step 3 of the PC version): the app is used with a gamefa.com account, as the phone
+// app: until the member logs in, a screen with «ورود با حساب گیمفا» covers the app; the login happens in the
+// browser (gft-app-login 1.9.0 sends the key back to this app on 127.0.0.1). The account and «خروج» are under
+// the translator's note.
+(() => {
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const gate = document.getElementById("gamefa-gate");
+  const msg = document.getElementById("gamefa-gate-msg");
+  const btn = document.getElementById("gamefa-login");
+  const acct = document.getElementById("gamefa-account");
+
+  function show(a) {
+    gate.hidden = !!a.in;
+    acct.innerHTML = "";
+    if (!a.in) return;
+    const t = document.createElement("span");
+    t.textContent = "وارد شده‌اید با: " + (a.name || "حساب گیمفا");
+    const out = document.createElement("button");
+    out.className = "gamefa-btn gamefa-btn-mid";
+    out.style.marginInlineStart = "12px";
+    out.textContent = "خروج از حساب گیمفا";
+    out.onclick = async () => {
+      await invoke("gamefa_logout");
+      msg.textContent = "";
+      btn.disabled = false;
+      show({ in: false });
+    };
+    acct.append(t, out);
+  }
+
+  // Gamefa PC 0.1.24 (owner 2026-11-23: "the login does not come back and seems hung: a timeout, or a way to close it
+  // and try again"): while it waits, the minutes left and «لغو و ورود دوباره»; the app also asks the site itself, so
+  // it comes back even when the browser does not
+  const cancelBtn = document.getElementById("gamefa-login-cancel");
+  let waitTimer = 0;
+  function stopWaiting(text) {
+    clearInterval(waitTimer);
+    cancelBtn.hidden = true;
+    btn.disabled = false;
+    if (text !== undefined) msg.textContent = text;
+  }
+  // (0.1.61, owner 2026-12-04: «ورود از طریق سایت»: [site] opens the site in the computer's browser, where the member
+  // is logged in already: no number or password)
+  async function webLogin(site = false) {
+    btn.disabled = true;
+    cancelBtn.hidden = false;
+    msg.textContent = "در حال باز کردن صفحهٔ ورود…";
+    const words = "سایت گیمفا در مرورگر باز شد. اگر در سایت وارد هستید «ورود و بازگشت به برنامه» را بزنید؛ اگر نه، اول در سایت وارد شوید. بعدش برنامه خودش وارد می‌شود.";
+    if (site) say(words, false);
+    try {
+      await invoke("gamefa_login", { site });
+    } catch (e) {
+      stopWaiting("صفحهٔ ورود باز نشد: " + e + " دوباره امتحان کنید.");
+      return;
+    }
+    const until = Date.now() + 10 * 60 * 1000;
+    const tick = () => {
+      const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+      msg.textContent = (site ? words + " " : "در پنجرهٔ «ورود به گیمفا» با شمارهٔ موبایل وارد شوید یا ثبت‌نام کنید؛ بعدش برنامه خودش وارد می‌شود. ") + "منتظر… " +
+        Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    };
+    tick();
+    clearInterval(waitTimer);
+    waitTimer = setInterval(tick, 1000);
+  }
+
+  // ---- Gamefa PC 0.1.57 (owner 2026-11-29: "the phone login a part of the app itself, not a site page loading"): the
+  // app's own screens - number, password, SMS code, sign-up (username, name, email, password like the site), a new
+  // password after «فراموشی رمز» - each step the site's own (gamefa_native -> gft-app-login 1.9.8 gfapp/v1/native).
+  // A step the app does not draw, or a site without 1.9.8, falls back to the site's page in a window (webLogin).
+  const nat = document.createElement("div");
+  nat.className = "gamefa-native";
+  nat.hidden = true;
+  btn.after(nat);
+  const L = { phone: "", local: "", ticket: "", purpose: "", wait: 0, busy: false, stack: [], cur: null, err: null };
+  let codeTimer = 0;
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function screen(key, again, title, words, body) {
+    if (L.cur && L.cur[0] !== key) L.stack.push(L.cur);
+    L.cur = [key, again];
+    clearInterval(codeTimer);
+    btn.hidden = true;
+    nat.hidden = false;
+    nat.innerHTML = "";
+    msg.textContent = "";
+    nat.append(el("h2", "gamefa-native-title", title));
+    if (words) nat.append(el("p", "gamefa-native-words", words));
+    L.err = {};
+    body();
+    const back = el("button", "link", L.stack.length ? "بازگشت" : "انصراف");
+    back.onclick = () => { if (!L.busy) goBack(); };
+    nat.append(back);
+    const first = nat.querySelector("input");
+    if (first) first.focus();
+  }
+  function goBack() {
+    clearInterval(codeTimer);
+    if (!L.stack.length) {
+      L.cur = null;
+      nat.hidden = true;
+      nat.innerHTML = "";
+      btn.hidden = false;
+      msg.textContent = "";
+      return;
+    }
+    L.cur = null;
+    L.stack.pop()[1]();
+  }
+  function box(hint, type, key, ltr = true) {
+    const i = el("input", "gamefa-native-input");
+    i.type = type;
+    i.placeholder = hint;
+    i.dir = ltr ? "ltr" : "rtl";
+    i.autocomplete = "off";
+    nat.append(i);
+    if (key) {
+      const e = el("div", "gamefa-native-err");
+      e.hidden = true;
+      nat.append(e);
+      L.err[key] = e;
+    }
+    return i;
+  }
+  function main(label, go) {
+    const b = el("button", "gamefa-btn", label);
+    b.onclick = () => { if (!L.busy) go(); };
+    nat.append(b);
+    nat.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.tagName === "INPUT" && !L.busy) go(); });
+    return b;
+  }
+  function link(label, go) {
+    const b = el("button", "link gamefa-native-link", label);
+    b.onclick = () => { if (!L.busy) go(); };
+    nat.append(b);
+    return b;
+  }
+  function phoneScreen() {
+    L.ticket = "";
+    L.purpose = "";
+    screen("phone", phoneScreen, "ورود یا ثبت‌نام", "شمارهٔ موبایلتان را بنویسید. اگر عضو گیمفا نیستید، بعد از کد پیامکی همین‌جا ثبت‌نام می‌کنید.", () => {
+      const n = box("09123456789", "tel");
+      if (L.phone) n.value = L.local || L.phone;
+      main("ادامه", () => step("phone", { phone: n.value }));
+      link("ورود با نام کاربری یا ایمیل", () => passScreen(true));
+      link("ورود از طریق سایت (اگر در مرورگر در سایت گیمفا وارد شده‌اید)", () => webLogin(true));
+    });
+  }
+  function passScreen(byName = false) {
+    screen("pass" + byName, () => passScreen(byName), "ورود با رمز", byName ? "" : "رمز حساب گیمفای " + L.local + " را بنویسید.", () => {
+      const who = byName ? box("نام کاربری، ایمیل یا شمارهٔ موبایل", "text") : null;
+      const pass = box("رمز", "password");
+      main("ورود", () => step("password", { login: byName ? who.value : L.phone, password: pass.value }));
+      if (!byName) {
+        link("ورود با کد پیامکی", () => step("code", { phone: L.phone, otp: "1" }));
+        link("رمز را فراموش کرده‌ام", () => step("code", { phone: L.phone, forgot: "1" }));
+      } else {
+        link("رمز را فراموش کرده‌ام", () => {
+          phoneScreen();
+          say("شمارهٔ موبایل حسابتان را بنویسید، بعد «ادامه» و «رمز را فراموش کرده‌ام» را بزنید.", false);
+        });
+      }
+    });
+  }
+  function codeScreen() {
+    const words = L.purpose === "register" ? "کد پیامک‌شده به " + L.local + " را بنویسید؛ بعد حساب گیمفایتان را می‌سازید."
+      : L.purpose === "forgot" ? "کد پیامک‌شده به " + L.local + " را بنویسید؛ بعد رمز تازه می‌گذارید."
+      : "کد پیامک‌شده به " + L.local + " را بنویسید.";
+    let again;
+    screen("code", codeScreen, "کد پیامکی", words, () => {
+      const c = box("کد", "text");
+      c.inputMode = "numeric";
+      main("تأیید", () => {
+        const f = { phone: L.phone, code: c.value };
+        if (L.ticket) f.ticket = L.ticket;
+        if (L.purpose === "forgot") f.forgot = "1";
+        step("verify", f);
+      });
+      again = link("", () => {
+        if (Date.now() < L.wait) return;
+        const f = { phone: L.phone };
+        if (L.ticket) f.ticket = L.ticket;
+        if (L.purpose === "forgot") f.forgot = "1";
+        if (L.purpose === "otp") f.otp = "1";
+        step("code", f);
+      });
+      link("شمارهٔ دیگر", () => { L.stack = []; L.cur = null; phoneScreen(); });
+    });
+    const tick = () => {
+      const left = Math.ceil((L.wait - Date.now()) / 1000);
+      again.textContent = left > 0 ? "ارسال دوبارهٔ کد تا " + left + " ثانیهٔ دیگر" : "ارسال دوبارهٔ کد";
+      again.style.opacity = left > 0 ? "0.5" : "1";
+      if (left <= 0) clearInterval(codeTimer);
+    };
+    tick();
+    codeTimer = setInterval(tick, 1000);
+  }
+  function registerScreen() {
+    screen("register", registerScreen, "ساخت حساب گیمفا", "مثل ثبت‌نام در سایت: نام کاربری (حرف و عدد انگلیسی و «_»)، نامی که بقیه می‌بینند، ایمیل و رمز.", () => {
+      const u = box("نام کاربری (انگلیسی)", "text", "username");
+      const n = box("نام نمایشی", "text", "name", false);
+      const m = box("ایمیل", "email", "email");
+      const p = box("رمز (دست‌کم ۸ نویسه)", "password", "password");
+      main("ساخت حساب و ورود", () => step("register", { ticket: L.ticket, username: u.value.trim(), name: n.value.trim(), email: m.value.trim(), password: p.value }));
+    });
+  }
+  function setpassScreen() {
+    screen("setpass", setpassScreen, "رمز تازه", "یک رمز تازه برای حسابتان بگذارید (دست‌کم ۸ نویسه).", () => {
+      const p = box("رمز تازه", "password", "password");
+      main("ذخیره و ورود", () => step("setpass", { ticket: L.ticket, password: p.value }));
+    });
+  }
+  function say(t, error = true) {
+    msg.textContent = t;
+    if (error) msg.style.removeProperty("color");
+    else msg.style.setProperty("color", "#a7afbd", "important");
+  }
+  async function step(name, fields) {
+    L.busy = true;
+    for (const e of Object.values(L.err || {})) e.hidden = true;
+    say("…", false);
+    let j;
+    try {
+      j = await invoke("gamefa_native", { step: name, fields });
+    } catch (e) {
+      L.busy = false;
+      say(String(e));
+      return;
+    }
+    L.busy = false;
+    const code = j.status || 0;
+    if (code === 404 && j.code === "rest_no_route") {
+      nat.hidden = true;
+      btn.hidden = false;
+      L.cur = null;
+      L.stack = [];
+      return webLogin();
+    }
+    if (code !== 200) {
+      if (j.fields) for (const k of Object.keys(j.fields)) if (L.err[k]) { L.err[k].textContent = j.fields[k]; L.err[k].hidden = false; }
+      if (j.wait > 0) L.wait = Date.now() + j.wait * 1000;
+      say(j.message || "ورود ممکن نشد (خطای " + code + ")؛ کمی بعد دوباره امتحان کنید.");
+      return;
+    }
+    if (j.phone) L.phone = j.phone;
+    if (j.local) L.local = j.local;
+    if ("ticket" in j) L.ticket = j.ticket || "";
+    switch (j.step) {
+      case "password": return passScreen();
+      case "code":
+        L.purpose = j.purpose || "";
+        L.wait = Date.now() + (j.wait || 60) * 1000;
+        return codeScreen();
+      case "register": return registerScreen();
+      case "setpass": return setpassScreen();
+      case "emailsent":
+        L.stack = []; L.cur = null;
+        phoneScreen();
+        return say("ایمیل تأیید به " + (j.email || "") + " فرستاده شد. روی لینک آن بزنید، بعد همین‌جا وارد شوید.", false);
+      case "done":
+        // the key is kept by gamefa_native; "gamefa-login" comes as from the window's login
+        nat.hidden = true;
+        nat.innerHTML = "";
+        btn.hidden = false;
+        L.cur = null;
+        L.stack = [];
+        say("");
+        return;
+      default:
+        // addphone, confirmphone, mainphone: the site's page does these
+        nat.hidden = true;
+        btn.hidden = false;
+        L.cur = null;
+        L.stack = [];
+        return webLogin();
+    }
+  }
+  btn.onclick = () => phoneScreen();
+  cancelBtn.onclick = async () => {
+    await invoke("gamefa_login_cancel").catch(() => {});
+    stopWaiting("لغو شد. هر وقت خواستید دوباره «ورود با حساب گیمفا» را بزنید.");
+  };
+  // Gamefa PC 0.1.24 (owner 2026-11-23: "there is no way to quit the PC app"): «خروج از برنامه» at the top and on the
+  // login screen (full screen has no window frame to close)
+  const site = document.getElementById("gamefa-site");
+  if (site) site.onclick = () => invoke("gamefa_open_site").catch(() => {});
+  for (const id of ["gamefa-quit-top", "gamefa-quit-gate"]) {
+    const b = document.getElementById(id);
+    if (b) b.onclick = () => invoke("gamefa_quit").catch(() => {});
+  }
+  listen("gamefa-login-failed", (e) => stopWaiting(String(e.payload || "ورود کامل نشد؛ دوباره امتحان کنید.")));
+
+  listen("gamefa-login", (e) => {
+    stopWaiting("");
+    show({ in: true, name: e.payload });
+  });
+  // Gamefa PC 0.1.40 (owner 2026-11-24): the key the site no longer knows: the app has logged out by itself, and the
+  // login screen says why
+  listen("gamefa-logged-out", (e) => {
+    stopWaiting("");
+    show({ in: false });
+    msg.textContent = String(e.payload || "ورود شما دیگر معتبر نیست؛ دوباره وارد شوید.");
+  });
+  invoke("gamefa_account").then(show).catch(() => show({ in: false }));
+
+  // ---- updates (owner 2026-11-22: downloaded as soon as published; only «نصب» left, every start)
+  const bar = document.getElementById("gamefa-update");
+  const barText = document.getElementById("gamefa-update-text");
+  const barBtn = document.getElementById("gamefa-update-install");
+  // owner 2026-11-27: "if the install gave an error, the player can download again"
+  const againBtn = document.getElementById("gamefa-update-again");
+  const auto = document.getElementById("gamefa-auto");
+  let pending = null; // the newer version the bar offers, if any
+  // owner 2026-11-23 ("the red bar must have an X to close it"): closed, it stays hidden until the app is
+  // opened again (or «بررسی به‌روزرسانی» is pressed)
+  let closed = false;
+  document.getElementById("gamefa-update-close").onclick = () => {
+    closed = true;
+    clearTimeout(barTimer);
+    bar.hidden = true;
+  };
+  function showUpdate(u, asked) {
+    if (!u || !u.version) return;
+    pending = u;
+    if (asked) closed = false;
+    if (closed) return;
+    barText.textContent = u.ready
+      ? "نسخهٔ تازهٔ گیمفا (" + u.version + ") دانلود شده و آمادهٔ نصب است."
+      : "نسخهٔ تازهٔ گیمفا (" + u.version + ") آمد.";
+    barBtn.textContent = u.ready ? "نصب" : "دانلود و نصب";
+    barBtn.disabled = false;
+    barBtn.hidden = false;
+    againBtn.hidden = !u.ready;
+    bar.hidden = false;
+  }
+
+  // owner 2026-11-23: «بررسی به‌روزرسانی» by hand (in the header beside the version, and in «راهنما»):
+  // pc.json asked now, a newer version downloaded and checked at once, then the bar's «نصب»
+  const checkBtns = [document.getElementById("gamefa-check-top"), document.getElementById("gamefa-check")].filter(Boolean);
+  const checkMsg = document.getElementById("gamefa-check-msg");
+  let barTimer = 0;
+  function barSay(t, keep) {
+    clearTimeout(barTimer);
+    barText.textContent = t;
+    barBtn.hidden = true;
+    againBtn.hidden = true;
+    bar.hidden = false;
+    if (checkMsg) checkMsg.textContent = t;
+    if (!keep) barTimer = setTimeout(() => (pending && !closed ? showUpdate(pending) : (bar.hidden = true)), 6000);
+  }
+  async function checkNow() {
+    closed = false;
+    checkBtns.forEach((b) => (b.disabled = true));
+    barSay("در حال بررسی نسخهٔ تازه…", true);
+    try {
+      const r = await invoke("gamefa_update_check");
+      if (r && r.latest) {
+        barSay("گیمفا به‌روز است (نسخهٔ " + r.version + ") ✓");
+      } else {
+        clearTimeout(barTimer);
+        showUpdate(r, true);
+        if (checkMsg) checkMsg.textContent = "نسخهٔ " + r.version + " آماده است؛ «نصب» را در نوار قرمز بالا بزنید.";
+      }
+    } catch (e) {
+      barSay(String(e));
+    }
+    checkBtns.forEach((b) => (b.disabled = false));
+  }
+  checkBtns.forEach((b) => (b.onclick = checkNow));
+  barBtn.onclick = async () => {
+    barBtn.disabled = true;
+    barText.textContent = "در حال نصب… برنامه چند لحظهٔ دیگر دوباره باز می‌شود.";
+    try {
+      await invoke("gamefa_update_install");
+    } catch (e) {
+      barText.textContent = "نصب نشد: " + e + " — «دانلود دوباره» را بزنید، یا فایل نصب را از app.gamefa.com بگیرید.";
+      barBtn.disabled = false;
+      againBtn.hidden = false;
+    }
+  };
+  againBtn.onclick = async () => {
+    againBtn.disabled = true;
+    await invoke("gamefa_update_forget").catch(() => {});
+    againBtn.disabled = false;
+    await checkNow();
+  };
+  // Gamefa PC 0.1.31 (owner 2026-11-24: "when a new version comes there is no download percent, only «wait»"): while
+  // the new version downloads (by itself, by «بررسی به‌روزرسانی» or by «دانلود و نصب»), the bar says how far it is
+  let dlWas = false;
+  async function dlWatch() {
+    const d = await invoke("gamefa_update_progress").catch(() => null);
+    if (d && d.busy) {
+      const mb = (x) => (x / 1048576).toLocaleString("fa-IR", { maximumFractionDigits: 1 });
+      const pc = d.total ? Math.min(100, Math.floor((d.got * 100) / d.total)) : 0;
+      const t = "در حال دانلود نسخهٔ تازهٔ گیمفا" + (d.version ? " (" + d.version + ")" : "") + "… " +
+        (d.total ? pc.toLocaleString("fa-IR") + "٪ (" + mb(d.got) + " از " + mb(d.total) + " مگابایت)" : mb(d.got) + " مگابایت") +
+        "؛ بعد از دانلود «نصب» می‌آید.";
+      clearTimeout(barTimer);
+      if (!closed) {
+        barText.textContent = t;
+        barBtn.hidden = true;
+        againBtn.hidden = true;
+        bar.hidden = false;
+      }
+      if (checkMsg) checkMsg.textContent = t;
+      dlWas = true;
+    } else if (dlWas) {
+      dlWas = false;
+      const r = await invoke("gamefa_update_status").catch(() => null);
+      if (r && r.version) showUpdate(r);
+      if (checkMsg && r && r.ready) checkMsg.textContent = "نسخهٔ " + r.version + " دانلود شد؛ «نصب» را در نوار قرمز بالا بزنید.";
+    }
+    setTimeout(dlWatch, dlWas ? 600 : 2000);
+  }
+  dlWatch();
+  // Gamefa PC 0.1.35 (owner 2026-11-24: "a forced update in the apps; until updated, the app does not open"): gtr's
+  // /dl/min.json "pc" (the last answer kept on this PC); "0.0.0" forces nothing
+  const vNum = (v) => String(v || "0").split(".").map((x) => parseInt(x, 10) || 0);
+  const below = (a, b) => {
+    const x = vNum(a), y = vNum(b);
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+    return false;
+  };
+  const forced = document.getElementById("gamefa-forced");
+  async function forcedCheck() {
+    const m = await invoke("gamefa_min").catch(() => null);
+    if (!m) return;
+    const on = below(m.version, m.min);
+    forced.hidden = !on;
+    if (on && m.msg) document.getElementById("gamefa-forced-msg").textContent = m.msg;
+  }
+  forcedCheck();
+  setInterval(forcedCheck, 30 * 60000);
+  document.getElementById("gamefa-forced-go").onclick = async () => {
+    const b = document.getElementById("gamefa-forced-go");
+    const st = document.getElementById("gamefa-forced-state");
+    b.disabled = true;
+    st.textContent = "در حال بررسی نسخهٔ تازه…";
+    const watch = setInterval(async () => {
+      const d = await invoke("gamefa_update_progress").catch(() => null);
+      if (d && d.busy) {
+        const pc = d.total ? Math.min(100, Math.floor((d.got * 100) / d.total)) : 0;
+        st.textContent = "در حال دانلود نسخهٔ تازه… " + pc.toLocaleString("fa-IR") + "٪ (" + (d.got / 1048576).toLocaleString("fa-IR", { maximumFractionDigits: 1 }) +
+          (d.total ? " از " + (d.total / 1048576).toLocaleString("fa-IR", { maximumFractionDigits: 1 }) : "") + " مگابایت)";
+      }
+    }, 600);
+    try {
+      const r = await invoke("gamefa_update_check");
+      clearInterval(watch);
+      if (r && r.ready) {
+        st.textContent = "در حال نصب… برنامه چند لحظهٔ دیگر دوباره باز می‌شود.";
+        await invoke("gamefa_update_install");
+      } else {
+        st.textContent = "نسخهٔ تازه‌ای پیدا نشد؛ چند دقیقهٔ دیگر دوباره بزنید.";
+      }
+    } catch (e) {
+      clearInterval(watch);
+      st.textContent = "نشد: " + e + " — اینترنت را بررسی کنید و دوباره بزنید.";
+    }
+    b.disabled = false;
+  };
+  listen("gamefa-update", (e) => showUpdate(e.payload));
+  invoke("gamefa_update_status").then((u) => {
+    auto.checked = u.auto !== false;
+    showUpdate(u);
+  }).catch(() => {});
+  auto.onchange = () => invoke("gamefa_set_auto", { on: auto.checked }).catch(() => {});
+
+  // ---- PS5 without Sony's sign-in (gamefa-chiaki), as the Android app: account, PS5, Pair Device PIN, «شروع»
+  const $g = (id) => document.getElementById(id);
+  let chosenHost = "";
+  let accountOk = false;
+  // owner 2026-11-23: the step to do now red, the done ones green with ✓ and faded
+  function ps5Steps() {
+    const done = [accountOk, !!chosenHost, false];
+    const now = done.indexOf(false);
+    ["gamefa-step-account", "gamefa-step-ps5", "gamefa-step-pin"].forEach((id, i) => {
+      const li = $g(id);
+      if (!li) return;
+      li.classList.toggle("gf-done", done[i]);
+      li.classList.toggle("gf-now", i === now);
+    });
+  }
+  async function ps5Draw() {
+    const st = await invoke("gamefa_ps5_status").catch(() => null);
+    if (!st) return;
+    $g("gamefa-ps5-paired").hidden = !st.paired;
+    $g("gamefa-ps5-steps").hidden = !!st.paired;
+    $g("gamefa-ps5-name").textContent = st.nickname || "PS5";
+    $g("gamefa-ps5-who").textContent = (st.online_id ? "با حساب " + st.online_id : "") + (st.host ? " · " + st.host : "");
+    if (st.online_id && !$g("gamefa-psn-id").value) $g("gamefa-psn-id").value = st.online_id;
+    if (st.account && !st.paired) $g("gamefa-psn-msg").textContent = "حساب " + st.online_id + " پیدا شد ✓";
+    accountOk = !!st.account;
+    ps5Steps();
+    $g("gamefa-ps5-res").value = String(st.resolution || 1080);
+    $g("gamefa-ps5-fps").value = String(st.fps || 30);
+    fpsWarn();
+    // (gamefa-chiaki not here yet: fetched once, before anything else)
+    $g("gamefa-chiaki-need").hidden = !!st.chiaki;
+    if (!st.chiaki) {
+      $g("gamefa-ps5-paired").hidden = true;
+      $g("gamefa-ps5-steps").hidden = true;
+    }
+    // (0.1.17: Sony's PS Remote Play chosen: only its two steps)
+    const sony = st.app === "sony";
+    document.querySelectorAll("#gamefa-ps5-apps button").forEach((b) => b.classList.toggle("on", (b.dataset.app === "sony") === sony));
+    $g("gamefa-sony").hidden = !sony;
+    if (sony) {
+      for (const id of ["gamefa-chiaki-need", "gamefa-ps5-paired", "gamefa-ps5-steps"]) $g(id).hidden = true;
+    }
+    document.querySelector("#gamefa-ps5 .gamefa-quality").hidden = sony;
+  }
+  $g("gamefa-psn-find").onclick = async () => {
+    const v = $g("gamefa-psn-id").value.trim();
+    if (v.length < 3) { $g("gamefa-psn-msg").textContent = "آیدی PSN را بنویسید."; return; }
+    $g("gamefa-psn-find").disabled = true;
+    $g("gamefa-psn-msg").textContent = "در حال جستجو در PSN… (گاهی تا یک دقیقه طول می‌کشد؛ صبر کنید)";
+    try {
+      const name = await invoke("gamefa_ps5_account", { onlineId: v });
+      $g("gamefa-psn-msg").textContent = "حساب " + name + " پیدا شد ✓";
+      accountOk = true;
+    } catch (e) {
+      $g("gamefa-psn-msg").textContent = String(e);
+      accountOk = false;
+    }
+    ps5Steps();
+    $g("gamefa-psn-find").disabled = false;
+  };
+  $g("gamefa-ps5-search").onclick = async () => {
+    const list = $g("gamefa-ps5-list");
+    list.textContent = "در حال جستجو در شبکه…";
+    const found = await invoke("gamefa_ps5_find").catch(() => []);
+    list.innerHTML = "";
+    if (!found.length) {
+      list.textContent = "PS5 پیدا نشد: روشن یا در حالت استراحت باشد، کامپیوتر و PS5 روی یک مودم باشند، و VPN خاموش باشد.";
+      return;
+    }
+    for (const c of found) {
+      const b = document.createElement("button");
+      b.className = "btn";
+      b.textContent = c.name + " (" + (c.status === "on" ? "روشن" : "استراحت") + ") · " + c.host;
+      b.onclick = () => {
+        chosenHost = c.host;
+        list.querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+        $g("gamefa-ps5-msg").textContent = c.name + " انتخاب شد؛ حالا عدد Pair Device را بنویسید.";
+        ps5Steps();
+      };
+      list.append(b);
+    }
+    if (found.length === 1) list.querySelector("button").click();
+  };
+  $g("gamefa-ps5-pair").onclick = async () => {
+    if (!chosenHost) { $g("gamefa-ps5-msg").textContent = "اول «پیدا کردن PS5» را بزنید و PS5 را انتخاب کنید."; return; }
+    $g("gamefa-ps5-pair").disabled = true;
+    $g("gamefa-ps5-msg").textContent = "در حال وصل کردن… (تا یک دقیقه)";
+    try {
+      const nick = await invoke("gamefa_ps5_pair", { host: chosenHost, pin: $g("gamefa-ps5-pin").value });
+      $g("gamefa-ps5-msg").textContent = nick + " وصل شد ✓";
+      await ps5Draw();
+    } catch (e) {
+      $g("gamefa-ps5-msg").textContent = String(e);
+    }
+    $g("gamefa-ps5-pair").disabled = false;
+  };
+  // 0.1.63 (owner 2026-12-04): «شروع بازی (تمام‌صفحه)» as before, «شروع بازی (صفحهٔ کوچک)» a window of the game only that
+  // can be made bigger or smaller
+  const startGame = async (full) => {
+    $g("gamefa-ps5-start").disabled = true;
+    $g("gamefa-ps5-start-small").disabled = true;
+    // Gamefa PC 0.1.48: the start waits until the picture comes or the PS5 says why not (at most about a minute);
+    // its error has a reason and a list to check, one item a line
+    $g("gamefa-ps5-start-msg").style.whiteSpace = "pre-line";
+    $g("gamefa-ps5-start-msg").textContent = "در حال وصل شدن به PS5… (اگر در حالت استراحت باشد، اول بیدار می‌شود؛ تا حدود یک دقیقه صبر کنید)";
+    try {
+      await invoke("gamefa_ps5_start", { full });
+      $g("gamefa-ps5-start-msg").textContent = full
+        ? "بازی تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
+        : "بازی در یک پنجرهٔ کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید؛ دکمهٔ بزرگ‌کردن بالای پنجره آن را تمام‌صفحه می‌کند. بستن بازی: Ctrl+Q.";
+    } catch (e) {
+      $g("gamefa-ps5-start-msg").textContent = String(e);
+    }
+    $g("gamefa-ps5-start").disabled = false;
+    $g("gamefa-ps5-start-small").disabled = false;
+  };
+  $g("gamefa-ps5-start").onclick = () => startGame(true);
+  $g("gamefa-ps5-start-small").onclick = () => startGame(false);
+  $g("gamefa-ps5-forget").onclick = async () => {
+    await invoke("gamefa_ps5_forget");
+    chosenHost = "";
+    $g("gamefa-ps5-list").innerHTML = "";
+    $g("gamefa-psn-msg").textContent = "";
+    $g("gamefa-ps5-msg").textContent = "";
+    await ps5Draw();
+  };
+  $g("gamefa-chiaki-get").onclick = async () => {
+    $g("gamefa-chiaki-get").disabled = true;
+    $g("gamefa-chiaki-msg").textContent = "در حال دریافت…";
+    try {
+      await invoke("gamefa_chiaki_get");
+      $g("gamefa-chiaki-msg").textContent = "آماده شد ✓";
+    } catch (e) {
+      $g("gamefa-chiaki-msg").textContent = String(e);
+    }
+    $g("gamefa-chiaki-get").disabled = false;
+    await ps5Draw();
+  };
+  listen("gamefa-chiaki", (e) => ($g("gamefa-chiaki-msg").textContent = "در حال دریافت… " + e.payload + "٪"));
+  const quality = () => invoke("gamefa_ps5_quality", { resolution: Number($g("gamefa-ps5-res").value), fps: Number($g("gamefa-ps5-fps").value) }).catch(() => {});
+  // owner 2026-11-23: "GTA VI is 30 frames; anyone who picks 60 gets a warning: this game needs only 30"
+  const fpsWarn = () => {
+    let w = $g("gamefa-fps-warn");
+    if (!w) {
+      w = document.createElement("p");
+      w.id = "gamefa-fps-warn";
+      w.className = "muted small";
+      w.style.color = "#ec204b";
+      $g("gamefa-ps5-fps").closest(".gamefa-quality").after(w);
+    }
+    w.textContent = $g("gamefa-ps5-fps").value === "60" ? "⚠️ این بازی (GTA VI) فقط ۳۰ فریم است و ۳۰ فریم کافی است؛ ۶۰ فریم تصویر را بهتر نمی‌کند و فقط فشار بیشتری به شبکه و کامپیوتر می‌آورد." : "";
+  };
+  $g("gamefa-ps5-fps").addEventListener("change", fpsWarn);
+  $g("gamefa-ps5-res").onchange = quality;
+  $g("gamefa-ps5-fps").onchange = quality;
+  // owner 2026-11-23: "Sony's own Remote Play as well as chiaki: the player chooses"
+  document.querySelectorAll("#gamefa-ps5-apps button").forEach((b) => (b.onclick = async () => {
+    await invoke("gamefa_ps5_app", { app: b.dataset.app }).catch(() => {});
+    await ps5Draw();
+  }));
+  $g("gamefa-sony-use").onclick = async () => {
+    try {
+      await invoke("gamefa_use_sony");
+      $g("gamefa-sony-msg").textContent = "گیمفا حالا از پنجرهٔ PS Remote Play می‌خواند ✓ اگر آن پنجره باز نیست، بازش کنید و به PS5 وصل شوید.";
+    } catch (e) {
+      $g("gamefa-sony-msg").textContent = String(e);
+    }
+  };
+
+  // ---- the translation's source (owner 2026-11-23: "offline or online; offline, the whole offline file downloaded; only
+  // the dub from the server")
+  // Gamefa PC 0.1.24 (owner 2026-11-23: "on Android and Windows alike, the player must see the pack downloading"): a bar
+  // at the bottom while the pack downloads (percent and MB), then «✓ … دانلود شد» for a few seconds
+  const packBar = document.getElementById("gamefa-pack-bar");
+  let packWas = false;
+  let packHide = 0;
+  let lastErr = "";
+  let packAskUntil = 0;   // (0.1.67) the «re-download?» question stays in the pack's line until then
+  function packState(st) {
+    if (Date.now() < packAskUntil) return;
+    const errEl = $g("gamefa-pack-err");
+    errEl.hidden = !st.err;
+    errEl.textContent = st.err ? "⚠ " + st.err : "";
+    const mb = (st.bytes / 1048576).toFixed(0);
+    // (0.1.28, owner 2026-11-23: "no green tick; a «check update» button for the offline translation"): a green tick that
+    // stays while the pack is here, up to date at the last check, red when it is missing
+    const el = $g("gamefa-pack-state");
+    el.style.color = st.busy ? "" : st.bytes && st.version >= 2 && !st.err ? "#1f9d55" : st.bytes ? "" : "#ec204b";
+    el.textContent = st.busy
+      ? "در حال دانلود ترجمهٔ آفلاین…"
+      : st.bytes
+        ? (st.version >= 2 ? "✓ ترجمهٔ آفلاین روی کامپیوتر است: نسخهٔ کامل (نسخهٔ " + st.version + ")، " : "✓ بستهٔ آفلاین روی کامپیوتر است (نسخهٔ قدیمی؛ دکمهٔ ⟳ را بزنید)، ") + mb + " مگابایت" +
+          (st.checked ? (st.err ? "" : "؛ به‌روز است") + " (آخرین بررسی " + new Date(st.checked * 1000).toLocaleTimeString("fa-IR") + ")" : "")
+        : "✗ ترجمهٔ آفلاین هنوز روی این کامپیوتر نیست؛ دکمهٔ ⟳ (بررسی به‌روزرسانی) را بزنید.";
+  }
+  $g("gamefa-pack-now").onclick = async () => {
+    $g("gamefa-pack-now").disabled = true;
+    $g("gamefa-pack-state").textContent = "در حال بررسی… (چند ثانیه)";
+    await invoke("gamefa_pack_now").catch(() => {});
+    setTimeout(() => ($g("gamefa-pack-now").disabled = false), 8000);
+  };
+  // Gamefa PC 0.1.66 (owner 2026-12-04): the whole pack again, after a yes (no browser dialog: a second press)
+  {
+    const again = $g("gamefa-pack-again");
+    let armed = 0;
+    again.onclick = async () => {
+      if (Date.now() - armed > 6000) {
+        armed = Date.now();
+        // (0.1.67: an icon now; the question goes in the pack's line, the icon turns red until it is pressed again)
+        again.classList.add("armed");
+        packAskUntil = Date.now() + 6000;
+        $g("gamefa-pack-state").textContent = "مطمئنید؟ کل بسته (حدود ۱۵ مگابایت) دوباره دانلود می‌شود؛ برای تأیید دکمهٔ قرمز ⤓ را دوباره بزنید.";
+        setTimeout(() => { if (Date.now() - armed >= 6000) again.classList.remove("armed"); }, 6100);
+        return;
+      }
+      armed = 0;
+      again.disabled = true;
+      again.classList.remove("armed");
+      packAskUntil = 0;
+      $g("gamefa-pack-state").textContent = "در حال دریافت دوبارهٔ بسته… (چند ثانیه تا شروع)";
+      await invoke("gamefa_pack_again").catch(() => {});
+      setTimeout(() => (again.disabled = false), 15000);
+    };
+  }
+  // Gamefa PC 0.1.28 (owner 2026-11-23): gtr's notice when a cap stops the online translation (once a day for the same
+  // text, not when this PC is already offline), with the way to «منبع ترجمه»
+  const capBar = $g("gamefa-cap-bar");
+  $g("gamefa-cap-close").onclick = () => (capBar.hidden = true);
+  $g("gamefa-cap-go").onclick = () => {
+    capBar.hidden = true;
+    document.querySelector('.modes button[data-mode="setup"]')?.click();
+    document.querySelector('button[data-tab="source"]')?.click();
+    setTimeout(() => $g("gamefa-source")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+  };
+  function capNotice(st) {
+    if (!st.notice || st.on) return;
+    const day = new Date().toISOString().slice(0, 10);
+    const key = day + "|" + st.notice;
+    if (localStorage.getItem("gamefa-cap-notice") === key) return;
+    localStorage.setItem("gamefa-cap-notice", key);
+    $g("gamefa-cap-text").textContent = st.notice;
+    capBar.hidden = false;
+  }
+  async function packWatch() {
+    const st = await invoke("gamefa_offline_status").catch(() => null);
+    if (st) {
+      packState(st);
+      capNotice(st);
+      if (st.err !== lastErr) {
+        lastErr = st.err;
+        sourceDraw();
+      }
+    }
+    if (st && st.busy) {
+      clearTimeout(packHide);
+      const pc = st.total ? Math.min(100, Math.floor((st.got * 100) / st.total)) : 0;
+      $g("gamefa-pack-text").textContent = "در حال دانلود بستهٔ ترجمهٔ آفلاین" + (st.lines > 50000 ? " (نسخهٔ کامل، " + st.lines.toLocaleString("fa-IR") + " جمله)" : "") +
+        "… " + pc.toLocaleString("fa-IR") + "٪ (" + (st.got / 1048576).toFixed(1) + " از " + (st.total / 1048576).toFixed(1) + " مگابایت)";
+      $g("gamefa-pack-fill").style.width = pc + "%";
+      packBar.hidden = false;
+      packWas = true;
+    } else if (packWas) {
+      packWas = false;
+      $g("gamefa-pack-text").textContent = st && st.version >= 2 ? "✓ نسخهٔ کامل آفلاین دانلود شد (نسخهٔ " + st.version + ")" : "✓ بستهٔ آفلاین دانلود شد";
+      $g("gamefa-pack-fill").style.width = "100%";
+      packHide = setTimeout(() => (packBar.hidden = true), 8000);
+      sourceDraw();
+    }
+    setTimeout(packWatch, packWas ? 700 : 3000);
+  }
+  packWatch();
+
+  async function sourceDraw() {
+    const st = await invoke("gamefa_offline_status").catch(() => null);
+    if (!st) return;
+    document.querySelectorAll("#gamefa-source button").forEach((b) => b.classList.toggle("on", (b.dataset.off === "1") === !!st.on));
+    $g("gamefa-pack-part").hidden = !st.on;
+    const mb = (st.bytes / 1048576).toFixed(0);
+    $g("gamefa-source-msg").textContent = (st.on
+      ? "آفلاین: جمله‌های بستهٔ روی همین کامپیوتر فوری و بدون اینترنت می‌آیند؛ جمله‌ای که در بسته نیست اگر اینترنت وصل باشد از سرور گیمفا ترجمه می‌شود و فقط بدون اینترنت انگلیسی می‌ماند. دوبله از سرور است (اینترنت لازم دارد)."
+      : "آنلاین: جمله‌های بسته فوری از همین کامپیوتر می‌آیند و فقط جملهٔ تازه از سرور گیمفا پرسیده می‌شود.")
+      + (st.busy ? " در حال دانلود بسته… (نوار پایین برنامه)" : st.bytes ? " بستهٔ روی کامپیوتر: " + mb + " مگابایت (هر ساعت به‌روز می‌شود)." : " بسته هنوز دانلود نشده؛ چند ثانیه بعد از ورود خودش می‌آید.")
+      // (Gamefa PC 0.1.23: «نسخهٔ کامل آفلاین» from version 2, every line of the pack in Persian)
+      + (st.version >= 2 ? " ✓ نسخهٔ کامل آفلاین (نسخهٔ " + st.version + ")." : st.version ? " (نسخهٔ " + st.version + "؛ نسخهٔ کامل تا یک ساعت دیگر خودش می‌آید.)" : "");
+  }
+  document.querySelectorAll("#gamefa-source button").forEach((b) => (b.onclick = async () => {
+    await invoke("gamefa_set_offline", { on: b.dataset.off === "1" }).catch(() => {});
+    await sourceDraw();
+  }));
+  sourceDraw();
+
+  // ---- the subscription (Gamefa PC 0.1.29, owner 2026-11-24: "as on the phone; when it becomes required, who has not
+  // bought it cannot use the Windows app"): gamefa.com's msg/me, asked by the app every 30 minutes
+  function subDraw(s) {
+    if (!s) return;
+    const text = $g("gamefa-sub-text");
+    const note = $g("gamefa-sub-note");
+    if (s.free) {
+      text.textContent = "ترجمه فعلاً برای همه رایگان است 🎉";
+      text.style.color = "#1f9d55";
+      note.textContent = "ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید.";
+    } else if (s.active) {
+      const d = new Date(s.until * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
+      const left = Math.max(1, Math.ceil((s.until * 1000 - Date.now()) / 86400000));
+      text.textContent = "اشتراک شما فعال است ✓";
+      text.style.color = "#1f9d55";
+      note.textContent = "تا " + d + " (" + left.toLocaleString("fa-IR") + " روز دیگر)";
+    } else {
+      text.textContent = "✗ اشتراک ندارید";
+      text.style.color = "#ec204b";
+      note.textContent = "برای ترجمه (آنلاین و آفلاین) اشتراک لازم است. بعد از خرید، «بررسی اشتراک» را بزنید.";
+    }
+    $g("gamefa-sub-bar").hidden = !!s.active;
+  }
+  const subAsk = (now) => invoke("gamefa_sub", { now }).then(subDraw).catch(() => {});
+  subAsk(false);
+  setTimeout(() => subAsk(false), 25000); // (the app asks the site 20 s after it starts)
+  setInterval(() => subAsk(false), 5 * 60000);
+  listen("gamefa-login", () => setTimeout(() => subAsk(true), 1500));
+  $g("gamefa-sub-check").onclick = async () => {
+    $g("gamefa-sub-check").disabled = true;
+    $g("gamefa-sub-msg").textContent = "در حال پرسیدن از سایت…";
+    await subAsk(true);
+    $g("gamefa-sub-msg").textContent = "";
+    $g("gamefa-sub-check").disabled = false;
+  };
+  $g("gamefa-sub-buy").onclick = () => ($g("gamefa-sub-msg").textContent = "خرید اشتراک به‌زودی از داخل برنامه ممکن می‌شود.");
+  $g("gamefa-sub-go").onclick = () => {
+    document.querySelector('.modes button[data-mode="setup"]')?.click();
+    document.querySelector('button[data-tab="guide"]')?.click();
+    $g("gf-sec-subscription").open = true;
+    setTimeout(() => $g("gamefa-sub-box")?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+  };
+
+  // ---- the guide's two tabs (Gamefa PC 0.1.61, owner 2026-12-04: "the first tab the app's info, update and sending a
+  // report to support; the second the guides; much tidier"): each part belongs to one tab; a part opened from elsewhere
+  // (a support answer, the subscription) brings its tab along
+  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-poll", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
+  const gfGroup = (el) => (GF_APP_SECS.includes(el.id) || el.classList.contains("gf-in-app") ? "app" : "help");
+  function gfGtab(name) {
+    document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.classList.toggle("on", b.dataset.gtab === name));
+    document.querySelectorAll("#tab-guide details.gf-sec, #tab-guide .gf-in-app, #tab-guide .gf-in-help").forEach((el) => {
+      el.hidden = (el.classList.contains("gf-in-help") ? "help" : gfGroup(el)) !== name;
+    });
+    const v = $g("app-version")?.textContent || "";
+    if ($g("gamefa-about-ver")) $g("gamefa-about-ver").textContent = v.replace(/^v/i, "");
+  }
+  document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.addEventListener("click", () => gfGtab(b.dataset.gtab)));
+  document.querySelectorAll("#tab-guide details.gf-sec").forEach((d) => d.addEventListener("toggle", () => {
+    if (d.open && d.hidden) gfGtab(gfGroup(d));
+  }));
+  gfGtab("app");
+  setTimeout(() => gfGtab(document.querySelector("#tab-guide .gf-gtab.on")?.dataset.gtab || "app"), 1500);
+
+  // ---- the guide (Gamefa PC 0.1.32, owner 2026-11-24: "each part a button that opens its curtain"): one part open at a
+  // time, brought to the top when it opens
+  document.querySelectorAll("#tab-guide details.gf-sec").forEach((d) => d.addEventListener("toggle", () => {
+    if (!d.open) return;
+    document.querySelectorAll("#tab-guide details.gf-sec").forEach((o) => o !== d && (o.open = false));
+    // (0.1.36, owner 2026-11-24: "to the top of the part that opened, not in the middle": after the others have closed)
+    requestAnimationFrame(() => requestAnimationFrame(() => d.scrollIntoView({ behavior: "smooth", block: "start" })));
+  }));
+
+  // ---- support (owner 2026-11-23: "sending a message to support and getting its answer in the Windows app too; support
+  // apart in the guide, its answer there; a number or a message at the top when it is answered")
+  const KEPT = "gamefa-replies";
+  const kept = () => {
+    try { return JSON.parse(localStorage.getItem(KEPT) || "[]"); } catch { return []; }
+  };
+  let fresh = [];
+  let barClosed = false;
+  function drawReplies() {
+    const box = $g("gamefa-support-replies");
+    box.innerHTML = "";
+    const all = [...fresh, ...kept().filter((k) => !fresh.some((f) => f.id === k.id))].slice(0, 20);
+    for (const r of all) {
+      const d = document.createElement("div");
+      d.className = "gf-reply" + (fresh.some((f) => f.id === r.id) ? " new" : "");
+      const qq = document.createElement("div");
+      qq.className = "muted small";
+      qq.textContent = "پیام شما: " + (r.question || "");
+      const a = document.createElement("div");
+      a.className = "gf-a";
+      a.textContent = "پشتیبانی: " + (r.text || "");
+      d.append(qq, a);
+      box.append(d);
+    }
+    const n = fresh.length;
+    $g("gamefa-guide-badge").hidden = !n;
+    $g("gamefa-guide-badge").textContent = String(n);
+    if ($g("gamefa-gtab-badge")) { $g("gamefa-gtab-badge").hidden = !n; $g("gamefa-gtab-badge").textContent = String(n); }
+    $g("gamefa-support-badge").hidden = !n;
+    $g("gamefa-support-badge").textContent = String(n);
+    $g("gamefa-reply-bar").hidden = !n || barClosed;
+  }
+  async function checkReplies() {
+    try {
+      const r = await invoke("gamefa_support_replies");
+      const got = (r && r.replies) || [];
+      if (got.some((x) => !fresh.some((f) => f.id === x.id))) barClosed = false;
+      fresh = got;
+      drawReplies();
+    } catch {}
+  }
+  // (read: kept on this PC, and the server stops sending them; a few seconds after the guide is opened)
+  let seenTimer = 0;
+  function markSeen() {
+    if (!fresh.length) return;
+    const all = [...fresh, ...kept().filter((k) => !fresh.some((f) => f.id === k.id))];
+    try { localStorage.setItem(KEPT, JSON.stringify(all.slice(0, 50))); } catch {}
+    for (const r of fresh) invoke("gamefa_reply_seen", { id: r.id }).catch(() => {});
+    fresh = [];
+    setTimeout(drawReplies, 4000);
+  }
+  function openSupport() {
+    document.querySelector('.modes button[data-mode="setup"]')?.click();
+    document.querySelector('button[data-tab="guide"]')?.click();
+    $g("gf-sec-support").open = true;
+    setTimeout(() => $g("gamefa-support").scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+  }
+  document.querySelector('button[data-tab="guide"]')?.addEventListener("click", () => {
+    // (0.1.32: the guide's parts are closed; a new answer opens «پشتیبانی», so it is seen before it is marked read)
+    if (fresh.length) $g("gf-sec-support").open = true;
+    clearTimeout(seenTimer);
+    seenTimer = setTimeout(markSeen, 5000);
+  });
+  $g("gamefa-reply-open").onclick = openSupport;
+  $g("gamefa-reply-close").onclick = () => {
+    barClosed = true;
+    $g("gamefa-reply-bar").hidden = true;
+  };
+  // Gamefa PC 0.1.22 (owner 2026-11-23: "the support history is not in the PC app"): every answer, seen or not, the
+  // newest first, with its question and day (gtr /replies?all=1, as the phone's «تاریخچهٔ جواب‌های پشتیبانی»)
+  $g("gamefa-support-history-btn").onclick = async () => {
+    const box = $g("gamefa-support-history");
+    if (!box.hidden) {
+      box.hidden = true;
+      return;
+    }
+    const msg = $g("gamefa-support-history-msg");
+    msg.textContent = "در حال گرفتن…";
+    try {
+      const r = await invoke("gamefa_support_history");
+      const all = (r && r.replies) || [];
+      box.innerHTML = "";
+      const day = (t) => {
+        try {
+          return new Date(t * 1000).toLocaleString("fa-IR", { timeZone: "Asia/Tehran", dateStyle: "medium", timeStyle: "short" });
+        } catch {
+          return "";
+        }
+      };
+      for (const x of all) {
+        const d = document.createElement("div");
+        d.className = "gf-reply";
+        const qq = document.createElement("div");
+        qq.className = "muted small";
+        qq.textContent = "پیام شما" + (x.asked ? " (" + day(x.asked) + ")" : "") + ": " + (x.question || "");
+        const a = document.createElement("div");
+        a.className = "gf-a";
+        a.textContent = "پشتیبانی" + (x.at ? " (" + day(x.at) + ")" : "") + ": " + (x.text || "");
+        d.append(qq, a);
+        box.append(d);
+      }
+      msg.textContent = all.length ? all.length + " جواب" : "هنوز جوابی از پشتیبانی نگرفته‌اید.";
+      box.hidden = !all.length;
+    } catch (e) {
+      msg.textContent = String(e);
+    }
+  };
+  $g("gamefa-support-send").onclick = async () => {
+    const t = $g("gamefa-support-text").value.trim();
+    $g("gamefa-support-send").disabled = true;
+    $g("gamefa-support-msg").textContent = "در حال ارسال…";
+    try {
+      await invoke("gamefa_support_send", { message: t });
+      $g("gamefa-support-text").value = "";
+      $g("gamefa-support-msg").textContent = "پیام شما رسید ✓ جواب همین‌جا می‌آید.";
+    } catch (e) {
+      $g("gamefa-support-msg").textContent = String(e);
+    }
+    $g("gamefa-support-send").disabled = false;
+  };
+  drawReplies();
+  setTimeout(checkReplies, 8000);
+  setInterval(checkReplies, 10 * 60 * 1000);
+
+  ps5Draw();
+})();
+
+// Gamefa (owner 2026-11-25, F035: "the subtitle's place and font: every app should have it, TV, Android and Windows"):
+// «ظاهر زیرنویس» on the «نمایش» tab: a size, a font, a colour and a place for the dialogue's Persian, kept in the
+// settings (gamefa_look) and put by the core on GTA VI's subtitles in whatever profile is in use.
+(() => {
+  const ids = ["size", "font", "color", "place", "bg", "shift"];
+  const el = (k) => document.getElementById("gf-look-" + k);
+  const defaults = { size: "m", font: "noto", color: "#ffffff", place: "game", bg: "", shift: "0" };
+  function fill() {
+    if (typeof cfg === "undefined" || !cfg) return false;
+    const l = cfg.gamefa_look || {};
+    for (const k of ids) el(k).value = l[k] == null || l[k] === "" ? defaults[k] : String(l[k]);
+    return true;
+  }
+  for (const k of ids) {
+    el(k).addEventListener("change", () => {
+      if (!cfg) return;
+      const l = {};
+      for (const j of ids) l[j] = j === "shift" ? parseInt(el(j).value, 10) || 0 : el(j).value;
+      cfg.gamefa_look = l;
+      save();
+    });
+  }
+  document.getElementById("gf-look-reset").addEventListener("click", () => {
+    if (!cfg) return;
+    cfg.gamefa_look = null;
+    fill();
+    save();
+  });
+  document.querySelector('.tabs button[data-tab="show"]')?.addEventListener("click", fill);
+  const wait = setInterval(() => fill() && clearInterval(wait), 500);
+})();
+
+// Gamefa PC 0.1.61 (owner 2026-12-04: "the maps in the Windows app too"): «نقشه» on the rail - the games' map
+// (GTA VI, RDR2, Elden Ring, The Witcher 3, Cyberpunk 2077, KCD2, Crimson Desert). Owner 2026-12-04: "inside the app,
+// not a new window; a button to open it apart": the map page (ui/map) in the app itself, its data from the gfmap
+// protocol; «باز کردن در پنجرهٔ جدا» opens the same map in a window of its own.
+(() => {
+  const b = document.getElementById("gamefa-map-btn");
+  const pane = document.getElementById("gf-map-pane");
+  const frame = document.getElementById("gf-map-frame");
+  if (!b || !pane || !frame) return;
+  const base = /Windows/.test(navigator.userAgent) ? "http://gfmap.localhost/" : "gfmap://localhost/";
+  b.addEventListener("click", () => {
+    pane.hidden = false;
+    if (!frame.getAttribute("src")) frame.setAttribute("src", "map/index.html?base=" + encodeURIComponent(base));
+  });
+  document.getElementById("gf-map-apart")?.addEventListener("click", () => {
+    window.__TAURI__.core.invoke("gamefa_map_open").catch(() => {});
+  });
+  // (the app's Esc: the map's own back first - its card, its categories, then the games' boxes)
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || document.body.dataset.tab !== "map") return;
+    try { frame.contentWindow.gfBack && frame.contentWindow.gfBack(); } catch (x) {}
+  });
+})();
+
+
+// Gamefa PC 0.1.77 (owner 2026-12-06: "«نظرسنجی»: which game is added to the translation next; the map's games; one vote a
+// member"): asked from the server when the section opens; the results after voting
+(() => {
+  const sec = document.getElementById("gf-sec-poll");
+  const box = document.getElementById("gamefa-poll");
+  if (!sec || !box) return;
+  const invoke = window.__TAURI__.core.invoke;
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let asking = false;
+  function draw(j) {
+    const mine = j.mine || "";
+    let h = `<p style="font-weight:600;margin:0 0 8px">${esc(j.q)}</p>`;
+    if (!mine) {
+      h += `<p class="muted small">هر عضو فقط یک بار رأی می‌دهد و بعداً عوض نمی‌شود؛ بعد از رأی، نتیجه را می‌بینید.</p>`;
+      for (const o of j.options || []) h += `<button type="button" class="btn wide gf-vote" data-id="${esc(o.id)}" style="margin:6px 0">${esc(o.name)}</button>`;
+      h += `<p class="muted small" id="gf-poll-msg"></p>`;
+    } else {
+      const total = Math.max(1, j.total || 0);
+      h += `<p class="muted small">رأی شما ثبت شد ✓ ممنون! نتیجه تا الان (${j.total || 0} رأی):</p>`;
+      for (const o of j.options || []) {
+        const n = (j.counts || {})[o.id] || 0, pct = Math.round((100 * n) / total), me = o.id === mine;
+        h += `<div style="margin:8px 0"><div style="${me ? "font-weight:700" : ""}">${esc(o.name)}${me ? " (رأی شما)" : ""} · ${pct}٪</div>`
+          + `<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.1)"><div style="height:8px;border-radius:4px;width:${pct}%;background:${me ? "#e8264f" : "#8a7fa0"}"></div></div></div>`;
+      }
+    }
+    box.innerHTML = h;
+    box.querySelectorAll(".gf-vote").forEach((b) => {
+      let armed = false;
+      b.onclick = async () => {
+        // (two presses: the first asks, as the phone's «رأی می‌دهم»; no window.confirm in the app)
+        if (!armed) {
+          box.querySelectorAll(".gf-vote").forEach((x) => { x.textContent = x.textContent.replace(/ — .*$/, ""); });
+          armed = true;
+          b.textContent = b.textContent + " — دوباره بزنید تا رأی ثبت شود";
+          setTimeout(() => { armed = false; b.textContent = b.textContent.replace(/ — .*$/, ""); }, 6000);
+          return;
+        }
+        try { draw(await invoke("gamefa_poll", { vote: b.dataset.id })); }
+        catch (e) { const m = document.getElementById("gf-poll-msg"); if (m) m.textContent = String(e); }
+      };
+    });
+  }
+  async function load() {
+    if (asking) return;
+    asking = true;
+    box.innerHTML = `<p class="muted small">در حال گرفتن…</p>`;
+    try { draw(await invoke("gamefa_poll", { vote: null })); }
+    catch (e) { box.innerHTML = `<p class="muted small">${esc(e)}</p>`; }
+    asking = false;
+  }
+  sec.addEventListener("toggle", () => { if (sec.open) load(); });
+})();

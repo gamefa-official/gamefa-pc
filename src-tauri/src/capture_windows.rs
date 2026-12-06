@@ -157,8 +157,14 @@ pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowC
     // on an HDR screen: its frames in HDR, for the game's colours (see `hdr_white`)
     let hdr = window_screen(hwnd).and_then(|d| hdr_white(&d));
     // Hide the yellow capture border where Windows allows it (`border_settings`); fall back if refused.
+    // Gamefa PC 0.1.19 (owner 2026-11-23, picture F008): gamefa-chiaki's window is never captured with a frame (read
+    // from the screen instead, below), until the PS5 is in the app (checklist W3).
+    let frameless_only = title.contains("chiaki-ng:gamefa");
     let mut last_err = String::new();
-    for border in border_settings() {
+    for (border, framed) in border_settings().into_iter().zip([false, true]) {
+        if framed && frameless_only {
+            break;
+        }
         let settings = Settings::new(
             win,
             CursorCaptureSettings::WithoutCursor,
@@ -193,12 +199,12 @@ pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowC
 fn why_not(win: Window, title: &str) -> Option<String> {
     if elevated(process_of(win.as_raw_hwnd() as isize)) && !elevated(unsafe { windows::Win32::System::Threading::GetCurrentProcessId() }) {
         return Some(format!(
-            "Windows won't let VI Translator read \"{title}\": that app runs as administrator. Run VI Translator as administrator too (right-click it, Run as administrator), or start the other app normally."
+            "ویندوز اجازه نمی‌دهد گیمفا «{title}» را بخواند: آن برنامه با دسترسی مدیر (Run as administrator) باز شده. گیمفا را هم با کلیک راست › Run as administrator باز کنید، یا آن برنامه را معمولی باز کنید."
         ));
     }
     let item: Result<windows_capture::settings::GraphicsCaptureItemType, windows::core::Error> = win.try_into();
     let e = item.err()?;
-    Some(format!("Windows can't capture \"{title}\" ({}). If it's minimised, restore it; if it runs as administrator, run VI Translator as administrator too.", e.message()))
+    Some(format!("ویندوز نمی‌تواند تصویر «{title}» را بگیرد ({}). اگر کوچک (Minimize) شده، بازش کنید؛ اگر با دسترسی مدیر باز شده، گیمفا را هم با Run as administrator باز کنید.", e.message()))
 }
 
 fn process_of(hwnd: isize) -> u32 {
