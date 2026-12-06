@@ -33,7 +33,6 @@ mod gamefa_map;
 mod gamefa_start;
 mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
-mod gamefa_ps5;
 mod updater;
 mod vcam;
 // Xbox remote play in a window of the app (Microsoft's web player)
@@ -694,18 +693,41 @@ fn gamefa_set_auto(app: AppHandle, webview: tauri::Webview, state: tauri::State<
     Ok(())
 }
 
-/// Gamefa: the PS5 section's state: the paired PS5 (no keys), the account being set up, the quality, gamefa-chiaki there.
+/// Gamefa (W3): the PS5 panel's state, from the PS5 in the app (VI Translator's, chiaki-ng inside the app).
 #[tauri::command]
-fn gamefa_ps5_status(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+fn gamefa_ps5_status(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
     let d = data_dir();
-    let p = gamefa_ps5::load(&d);
+    let s = ps5::saved();
     let prefs = gamefa::load_prefs(&d);
+    let c = state.cfg.lock().unwrap();
+    let err = ps5::status()["error"].as_str().unwrap_or_default().to_string();
     Ok(serde_json::json!({
-        "paired": !p.regist_key_hex.is_empty(), "host": p.host, "nickname": p.nickname, "online_id": p.online_id,
-        "account": !p.account.is_empty(), "resolution": prefs.ps5_resolution, "fps": prefs.ps5_fps,
-        "chiaki": gamefa_ps5::chiaki_exe(&d).exists(), "app": prefs.ps5_app,
+        "paired": s.console.is_some(), "host": s.console.as_ref().map(|x| x.host.clone()).unwrap_or_default(),
+        "nickname": s.console.as_ref().map(|x| x.nickname.clone()).unwrap_or_default(), "online_id": s.account_name,
+        "account": !s.account_id.is_empty(), "resolution": c.ps5_resolution(), "fps": c.stream_fps,
+        "chiaki": true, "app": prefs.ps5_app, "error": gamefa_ps5_text(&err),
     }))
+}
+
+/// Gamefa (W3): the PS5's English messages in Persian (each with what to do).
+fn gamefa_ps5_text(e: &str) -> String {
+    let m = [
+        ("didn't accept the PIN", "PS5 کد را قبول نکرد. در PS5 (با «حساب دوم») دوباره Settings › System › Remote Play › Pair Device را بزنید و عدد تازه را بنویسید."),
+        ("didn't accept the PSN account", "PS5 این حساب را قبول نکرد: Pair Device را باید همان «حساب دوم» بزند که آیدی‌اش را نوشته‌اید (خطای CE-110032-7 هم همین است)."),
+        ("Link Device screen is closed", "صفحهٔ Pair Device روی PS5 بسته شده است؛ دوباره بازش کنید و عدد تازه را بنویسید."),
+        ("No PS5 answered", "PS5 در این آدرس جواب نداد: روشن یا در حالت استراحت باشد، کامپیوتر و PS5 روی یک مودم باشند و VPN خاموش باشد."),
+        ("did not accept the PIN or the account", "PS5 کد یا حساب را قبول نکرد: با «حساب دوم» دوباره Pair Device را بزنید."),
+        ("Sign in to PlayStation Network first", "اول آیدی PSN «حساب دوم» را بنویسید و «پیدا کردن حساب» را بزنید."),
+        ("The PIN is the 8 digits", "کد Pair Device هشت رقم است."),
+        ("Linking was cancelled", "وصل کردن لغو شد."),
+    ];
+    for (en, fa) in m {
+        if e.contains(en) {
+            return fa.to_string();
+        }
+    }
+    e.to_string()
 }
 
 /// Gamefa PC 0.1.21 (owner 2026-11-23): the translation's source: offline (only the pack on this PC) or online.
@@ -890,7 +912,7 @@ async fn gamefa_reply_seen(webview: tauri::Webview, state: tauri::State<'_, AppS
     Ok(())
 }
 
-/// Gamefa: the second account's Online ID -> its Account-ID (gamefa.com), kept for the pairing.
+/// Gamefa: the second account's Online ID -> its Account-ID (gamefa.com, no Sony sign-in), kept for the linking.
 #[tauri::command]
 async fn gamefa_ps5_account(webview: tauri::Webview, state: tauri::State<'_, AppState>, online_id: String) -> Result<String, String> {
     main_only(&webview)?;
@@ -899,57 +921,48 @@ async fn gamefa_ps5_account(webview: tauri::Webview, state: tauri::State<'_, App
         return Err("اول با حساب گیمفا وارد شوید.".into());
     }
     let (name, b64) = tauri::async_runtime::spawn_blocking(move || gamefa::psn_lookup(&token, online_id.trim())).await.map_err(|e| e.to_string())??;
-    let d = data_dir();
-    let mut p = gamefa_ps5::load(&d);
-    p.online_id = name.clone();
-    p.account = b64;
-    // (a new account: the old pairing is no longer it)
-    p.regist_key_hex.clear();
-    p.morning.clear();
-    gamefa_ps5::save(&d, &p);
+    ps5::set_account(&b64, &name)?;
     Ok(name)
 }
 
-/// Gamefa: the PS5s on the home network.
+/// Gamefa: the PS5s on the home network (as the panel lists them).
 #[tauri::command]
-async fn gamefa_ps5_find(webview: tauri::Webview) -> Result<Vec<gamefa_ps5::Console>, String> {
+async fn gamefa_ps5_find(webview: tauri::Webview) -> Result<Vec<serde_json::Value>, String> {
     main_only(&webview)?;
-    tauri::async_runtime::spawn_blocking(|| gamefa_ps5::discover(None, Duration::from_millis(2500))).await.map_err(|e| e.to_string())
+    let found = tauri::async_runtime::spawn_blocking(ps5::find).await.map_err(|e| e.to_string())??;
+    Ok(found.into_iter().map(|f| serde_json::json!({ "host": f.host, "name": f.name, "status": if f.on { "on" } else { "standby" }, "id": "" })).collect())
 }
 
-/// Gamefa: pair with the PS5 at `host` by its Pair Device PIN.
+/// Gamefa: link the PS5 at `host` with its Pair Device PIN (the PS5 in the app keeps its keys).
 #[tauri::command]
 async fn gamefa_ps5_pair(webview: tauri::Webview, host: String, pin: String) -> Result<String, String> {
     main_only(&webview)?;
-    let d = data_dir();
-    let p = gamefa_ps5::load(&d);
-    if p.account.is_empty() {
-        return Err("اول آیدی PSN (حساب اصلی یا حساب دوم) را بنویسید و «پیدا کردن حساب» را بزنید.".into());
+    if ps5::saved().account_id.is_empty() {
+        return Err("اول آیدی PSN (حساب دوم) را بنویسید و «پیدا کردن حساب» را بزنید.".into());
     }
-    let r = tauri::async_runtime::spawn_blocking(move || gamefa_ps5::pair(&d, &host, &p.online_id, &p.account, &pin)).await.map_err(|e| e.to_string())??;
-    Ok(r.nickname)
+    tauri::async_runtime::spawn_blocking(move || ps5::link(&host, &pin)).await.map_err(|e| e.to_string())?.map_err(|e| gamefa_ps5_text(&e))
 }
 
-/// Gamefa: «شروع»: the game in gamefa-chiaki's window, and that window as this app's source.
+/// Gamefa (W3): «شروع»: the PS5 is the source (its picture inside the app, no window of its own), Play shown, full
+/// screen or not; the Persian over the picture in the app.
 #[tauri::command]
 async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, full: Option<bool>) -> Result<String, String> {
     main_only(&webview)?;
-    let d = data_dir();
-    let prefs = gamefa::load_prefs(&d);
-    let host = tauri::async_runtime::spawn_blocking(move || gamefa_ps5::start(&d, prefs.ps5_resolution, prefs.ps5_fps, full.unwrap_or(true))).await.map_err(|e| e.to_string())??;
+    let Some(console) = ps5::saved().console else {
+        return Err("اول PS5 را با Pair Device وصل کنید.".into());
+    };
+    ps5::may_wake_again();
     {
         let mut c = state.cfg.lock().unwrap();
-        c.window_title = gamefa_ps5::CHIAKI_WINDOW.into();
-        // Gamefa PC 0.1.13 (owner 2026-11-23): the Persian over gamefa-chiaki's own full-screen picture (the overlays
-        // on, over the source window itself), no crop left from another window
-        c.overlays_enabled = true;
+        c.window_title = ps5::PREFIX.into();
         c.overlay_window.clear();
         c.overlay_crop = None;
         c.source_crop = None;
         let _ = c.save(&config_path());
         let _ = app.emit("config", &c.redacted());
     }
-    Ok(host)
+    let _ = app.emit_to("main", "gamefa-play", full.unwrap_or(true));
+    Ok(console.host)
 }
 
 /// Gamefa PC 0.1.13 (owner 2026-11-23: "full screen hides the taskbar too, the whole monitor with no margins, back only
@@ -1007,40 +1020,32 @@ fn cover_monitor(win: &tauri::WebviewWindow, on: bool) {
     }
 }
 
-/// Gamefa: the PS5's picture (1080/720, 60/30).
+/// Gamefa: the PS5's picture (1080/720, 60/30): the app's stream settings.
 #[tauri::command]
-fn gamefa_ps5_quality(webview: tauri::Webview, resolution: u32, fps: u32) -> Result<(), String> {
+fn gamefa_ps5_quality(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, resolution: u32, fps: u32) -> Result<(), String> {
     main_only(&webview)?;
-    let d = data_dir();
-    let mut p = gamefa::load_prefs(&d);
-    p.ps5_resolution = if resolution == 720 { 720 } else { 1080 };
-    p.ps5_fps = if fps == 30 { 30 } else { 60 };
-    gamefa::save_prefs(&d, &p);
+    let mut c = state.cfg.lock().unwrap();
+    c.ps5_resolution = if resolution == 720 { 720 } else { 1080 };
+    c.stream_fps = if fps == 60 { 60 } else { 30 };
+    c.normalize();
+    let _ = c.save(&config_path());
+    let _ = app.emit("config", &c.redacted());
     Ok(())
 }
 
-/// Gamefa: gamefa-chiaki fetched (once) from gamefa's server; "gamefa-chiaki" events carry the percent.
+/// Gamefa: nothing to fetch any more (W3: the PS5 is inside the app); kept for older pages.
 #[tauri::command]
-async fn gamefa_chiaki_get(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
+async fn gamefa_chiaki_get(webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
-    let d = data_dir();
-    tauri::async_runtime::spawn_blocking(move || {
-        let last = std::sync::atomic::AtomicU32::new(101);
-        gamefa_ps5::fetch_chiaki(&d, &|p| {
-            if last.swap(p, std::sync::atomic::Ordering::Relaxed) != p {
-                let _ = app.emit("gamefa-chiaki", p);
-            }
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    Ok(())
 }
 
-/// Gamefa: forget the paired PS5 (and the account).
+/// Gamefa: forget the linked PS5 and the account.
 #[tauri::command]
 fn gamefa_ps5_forget(webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
-    gamefa_ps5::forget(&data_dir());
+    ps5::forget();
+    ps5::sign_out();
     Ok(())
 }
 
@@ -2783,14 +2788,6 @@ fn main() {
                         }
                         std::thread::sleep(Duration::from_secs(10));
                     }
-                });
-            }
-            {
-                // Gamefa PC 0.1.43: a new gamefa-chiaki (Gamefa's logo) fetched by itself, a minute after start and every 12 hours
-                std::thread::spawn(|| loop {
-                    std::thread::sleep(Duration::from_secs(60));
-                    gamefa_ps5::update_chiaki(&data_dir());
-                    std::thread::sleep(Duration::from_secs(12 * 3600 - 60));
                 });
             }
             {

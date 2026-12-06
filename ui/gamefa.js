@@ -495,6 +495,7 @@
     $g("gamefa-ps5-who").textContent = (st.online_id ? "با حساب " + st.online_id : "") + (st.host ? " · " + st.host : "");
     if (st.online_id && !$g("gamefa-psn-id").value) $g("gamefa-psn-id").value = st.online_id;
     if (st.account && !st.paired) $g("gamefa-psn-msg").textContent = "حساب " + st.online_id + " پیدا شد ✓";
+    if (st.error) $g("gamefa-ps5-msg").textContent = st.error;
     accountOk = !!st.account;
     ps5Steps();
     $g("gamefa-ps5-res").value = String(st.resolution || 1080);
@@ -579,14 +580,20 @@
     try {
       await invoke("gamefa_ps5_start", { full });
       $g("gamefa-ps5-start-msg").textContent = full
-        ? "بازی تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
-        : "بازی در یک پنجرهٔ کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید؛ دکمهٔ بزرگ‌کردن بالای پنجره آن را تمام‌صفحه می‌کند. بستن بازی: Ctrl+Q.";
+        ? "بازی داخل همین برنامه تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. بیرون آمدن از تمام‌صفحه: Esc."
+        : "بازی داخل همین برنامه (زبانهٔ «بازی») باز شد و زیرنویس فارسی روی همان می‌آید. تمام‌صفحه: دو بار روی تصویر بزنید؛ بیرون آمدن: Esc.";
     } catch (e) {
       $g("gamefa-ps5-start-msg").textContent = String(e);
     }
     $g("gamefa-ps5-start").disabled = false;
     $g("gamefa-ps5-start-small").disabled = false;
   };
+  // W3 (owner 2026-12-06: "the PS5 inside the app, as VI Translator"): the picture comes in the app itself: Play, full
+  // screen if asked
+  listen("gamefa-play", (e) => {
+    setMode("play");
+    if (e.payload) setFullscreen(true);
+  });
   $g("gamefa-ps5-start").onclick = () => startGame(true);
   $g("gamefa-ps5-start-small").onclick = () => startGame(false);
   $g("gamefa-ps5-forget").onclick = async () => {

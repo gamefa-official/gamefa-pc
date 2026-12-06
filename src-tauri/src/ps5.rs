@@ -216,6 +216,24 @@ pub fn set_account_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Gamefa (checklist W3, owner 2026-12-06): the account found by its Online ID on gamefa.com, with no Sony sign-in
+/// (as Gamefa's phone app); another account than the linked one drops the old link.
+pub fn set_account(id: &str, name: &str) -> Result<(), String> {
+    if !psn::valid_account_id(id) {
+        return Err("bad account ID".into());
+    }
+    let mut s = saved();
+    if s.account_id != id.trim() && s.console.is_some() {
+        s.console = None;
+        g().restart.store(true, Ordering::Relaxed);
+    }
+    s.account_id = id.trim().to_string();
+    s.account_name = name.to_string();
+    set_error("");
+    save(&s);
+    Ok(())
+}
+
 /// The PS5's sound on this computer: on or off, and its volume (0–100); heard at once.
 pub fn set_sound(on: bool, volume: u32) {
     let g = g();
