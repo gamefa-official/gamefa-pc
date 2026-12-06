@@ -281,7 +281,7 @@ fn app_version() -> String {
 /// the app. Releases never do.
 #[tauri::command]
 fn dev_build() -> bool {
-    cfg!(debug_assertions)
+    cfg!(debug_assertions) || TEST
 }
 
 /// Dev builds' debug server: a page's answer to an /eval (dev_debug.rs). Nothing in a release build.
