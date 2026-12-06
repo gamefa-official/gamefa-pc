@@ -47,10 +47,10 @@ jobs:
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
-          perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/; s#icons/icon.ico#icons/icon-test.ico#; s#icons/icon.png#icons/icon-test.png#' src-tauri/tauri.conf.json
+          perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"mainBinaryName": "Gamefa"/"mainBinaryName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/; s#icons/icon.ico#icons/icon-test.ico#; s#icons/icon.png#icons/icon-test.png#' src-tauri/tauri.conf.json
           cp src-tauri/icons/icon-test.ico src-tauri/icons/icon.ico
           cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
-          grep -E '"(version|productName|identifier|title)"' src-tauri/tauri.conf.json
+          grep -E '"(version|productName|mainBinaryName|identifier|title)"' src-tauri/tauri.conf.json
 
       # Tauri's own build: the program and its installer (NSIS, per user); the CLI is the tauri crate's version
       - name: Build
