@@ -203,11 +203,18 @@ pub fn account_b64(n: u64) -> String {
 pub fn psn_lookup(token: &str, online_id: &str) -> Result<(String, String), String> {
     let r = reqwest::blocking::Client::new()
         .post(format!("{SITE}/wp-json/gfapp/v1/msg/psn"))
-        .timeout(Duration::from_secs(30))
+        // (0.1.78, F138: the site asks Sony through its relay, up to 30 s a call, 60 with a new Sony token)
+        .timeout(Duration::from_secs(75))
         .header("X-Gfapp-Token", token)
         .json(&serde_json::json!({ "online_id": online_id }))
         .send()
-        .map_err(|_| "به سایت گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
+        .map_err(|e| {
+            if e.is_timeout() {
+                "جواب سونی دیر آمد (اینترنت شما وصل است). یک دقیقه بعد دوباره «پیدا کردن حساب» را بزنید.".to_string()
+            } else {
+                "به سایت گیمفا وصل نشد. اینترنت را بررسی کنید؛ اگر VPN یا پراکسی روشن است، یک بار خاموشش کنید و دوباره امتحان کنید.".to_string()
+            }
+        })?;
     let code = r.status().as_u16();
     let j: serde_json::Value = r.json().unwrap_or_default();
     if code == 401 || code == 403 {

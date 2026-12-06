@@ -519,7 +519,7 @@
     const v = $g("gamefa-psn-id").value.trim();
     if (v.length < 3) { $g("gamefa-psn-msg").textContent = "آیدی PSN را بنویسید."; return; }
     $g("gamefa-psn-find").disabled = true;
-    $g("gamefa-psn-msg").textContent = "در حال جستجو…";
+    $g("gamefa-psn-msg").textContent = "در حال جستجو در PSN… (گاهی تا یک دقیقه طول می‌کشد؛ صبر کنید)";
     try {
       const name = await invoke("gamefa_ps5_account", { onlineId: v });
       $g("gamefa-psn-msg").textContent = "حساب " + name + " پیدا شد ✓";
