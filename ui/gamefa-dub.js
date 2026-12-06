@@ -46,15 +46,18 @@
   let newestText = "";
   const st = { played: 0, skipped: 0, fast: 0, err: "" };
 
+  // Gamefa Test 0.2.8 (owner 2026-12-06: "the dub behind the dialogue: faster, so it catches up; the talk is very fast"):
+  // each line waiting 0.15 faster, a voice 3 / 5 / 8 s behind its line at least 1.3 / 1.5 / 1.7, at most 1.7 (the pitch kept)
+  const MAX_RATE = 1.7;
   function wanted() {
     let n = queue.length;
     if (newestAt > curAt + 300) n++;
-    let s = n >= 4 ? 1.35 : n >= 2 ? 1.25 : n === 1 ? 1.15 : 1;
+    let s = 1 + 0.15 * Math.min(n, 4);
     const behind = curAt ? Date.now() - curAt : 0;
-    if (behind > 5000) s = Math.max(s, 1.3);
-    if (behind > 8000) s = Math.max(s, 1.4);
-    if (behind > 12000 && n >= 2) s = Math.max(s, 1.45);
-    return Math.min(s, 1.45);
+    if (behind > 3000) s = Math.max(s, 1.3);
+    if (behind > 5000) s = Math.max(s, 1.5);
+    if (behind > 8000) s = Math.max(s, 1.7);
+    return Math.min(s, MAX_RATE);
   }
 
   function stopAll() {
@@ -92,6 +95,12 @@
   function pump() {
     while (!player && queue.length) {
       const p = queue[0];
+      // (0.2.8: far behind, the oldest lines are not said at all: more than two waiting, or said 15 s after their line)
+      if (queue.length > 2 || Date.now() - p.at > 15000) {
+        queue.shift();
+        st.skipped++;
+        continue;
+      }
       if (p.state === "failed" || (p.state === "asking" && Date.now() - p.asked > 75000)) {
         queue.shift();
         st.skipped++;
@@ -110,6 +119,7 @@
     key: "ورود یا اشتراک معتبر نیست",
     login: "اول با حساب گیمفا وارد شوید",
     "no-speaker": "نام گوینده شناخته نشد",
+    locals: "",
     "no-persian": "ترجمهٔ فارسی جمله نبود",
     fetch: "صدا ساخته شد ولی دانلود نشد",
     disk: "روی دیسک نوشته نشد",
@@ -124,24 +134,48 @@
       invoke("gamefa_dub_ahead", { k: r.k }).catch(() => {});
     } else {
       p.state = "failed";
-      st.err = (r && (WHY[r.why] || r.why)) || "خطا";
+      if (!r || r.why !== "locals") st.err = (r && (WHY[r.why] || r.why)) || "خطا";
     }
     pump();
   }
 
+  // Gamefa Test 0.2.9 (owner 2026-12-06: "some lines are dubbed twice; each line once"): two speakers up together come as
+  // one event, their lines "\n" apart; when a line joined the block, the whole block looked new and the first line was
+  // said again. Each line is now its own (its English and its Persian, in the same place), said once.
+  const textOf = (segs) => segs.map((s) => (s[1] && String(s[1]).startsWith("icon:") ? "" : s[0])).join("");
+  const linesOf = (segs) => {
+    const out = [[]];
+    for (const s of segs || []) {
+      if (s[0] === "\n" && !s[1]) out.push([]);
+      else out[out.length - 1].push(s);
+    }
+    return out.map((l) => textOf(l).trim());
+  };
   listen("translation", (e) => {
     const ev = e.payload || {};
     if (!on() || ev.error || !ev.en || !ev.segments || !ev.segments.length) return;
     if (ev.area === "help" || ev.area === "instructions" || ev.area === "__screen_reason") return;
-    const en = String(ev.en);
-    const fa = ev.segments.map((s) => (s[1] && String(s[1]).startsWith("icon:") ? "" : s[0])).join("").trim();
-    if (!/[؀-ۿ]/.test(fa)) return;
+    const ens = linesOf(ev.en_segments), fas = linesOf(ev.segments);
+    if (ens.length > 1 && ens.length === fas.length) {
+      ens.forEach((en, i) => heard(en, fas[i]));
+    } else {
+      heard(String(ev.en), textOf(ev.segments).trim());
+    }
+  });
+  function locals(en) {
+    const c = en.slice(0, 48).indexOf(": ");
+    return c >= 0 && en.slice(0, c).toUpperCase().split(/[^A-Z]+/).some((w) => w === "LOCAL" || w === "LOCALS");
+  }
+  function heard(en, fa) {
+    if (!en || !/[؀-ۿ]/.test(fa)) return;
     const now = Date.now();
     if (!similar(newestText, en)) {
       newestText = en;
       newestAt = now;
     }
     if (!NAMED.test(en)) return;
+    // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
+    if (locals(en)) return;
     // (the game shows a line for seconds and it is read again, sometimes a letter different: once)
     while (said.length && now - said[0][1] > 30000) said.shift();
     if (said.some((x) => similar(x[0], en))) return;
@@ -150,7 +184,7 @@
     queue.push(p);
     ask(p);
     draw();
-  });
+  }
 
   // a newer subtitle while a voice plays: that voice faster at once (never slower mid-line)
   setInterval(() => {
