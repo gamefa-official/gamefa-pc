@@ -1106,3 +1106,33 @@
   }
   sec.addEventListener("toggle", () => { if (sec.open) load(); });
 })();
+
+// Gamefa Test 0.2.2 (owner 2026-12-06: "the source with four tabs, PS5, Xbox, PC and capture, each on its own: one with
+// an Xbox needn't see the whole PS5 part"): the tab chosen last, else the one of the picture source in use
+(() => {
+  const tab = document.getElementById("tab-source");
+  const bar = document.getElementById("gf-src-tabs");
+  if (!tab || !bar) return;
+  const KEY = "gfSrcTab";
+  const pick = (k, keep) => {
+    tab.dataset.gfsrcOn = k;
+    bar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.src === k));
+    if (keep) try { localStorage.setItem(KEY, k); } catch (e) {}
+  };
+  const fromSource = () => {
+    const v = (document.getElementById("window_title") || {}).value || "";
+    if (v.startsWith("xbox")) return "xbox";
+    if (v.startsWith("device:") || v.startsWith("obs:")) return "card";
+    if (v && !v.startsWith("ps5:") && !v.startsWith("video:")) return "pc";
+    return "ps5";
+  };
+  bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pick(b.dataset.src, true)));
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  pick(saved || "ps5", false);
+  // (no choice yet: the source in use once the settings are in)
+  if (!saved) setTimeout(() => { try { if (!localStorage.getItem(KEY)) pick(fromSource(), false); } catch (e) { pick(fromSource(), false); } }, 1500);
+  // the Xbox buttons and the PS5 start open their own tab
+  document.getElementById("gamefa-xbox-use")?.addEventListener("click", () => pick("xbox", true));
+  document.getElementById("gamefa-sony-use")?.addEventListener("click", () => pick("ps5", true));
+})();

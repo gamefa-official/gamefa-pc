@@ -547,6 +547,9 @@ pub struct Presenter {
 /// How long the end of an English line is remembered (a translation can come minutes late: the
 /// first one, while the offline model downloads).
 const ENDED_KEEP: Duration = Duration::from_secs(3600);
+/// Gamefa (owner 2026-11-30, Windows 0.1.60; lost in the move to VI's core, back 2026-12-06): no flicker, every line
+/// stays up this long at the least (a walk past clouds or trees: the OCR loses the line for a moment)
+const MIN_SHOW: Duration = Duration::from_millis(400);
 
 impl Presenter {
     /// A translation is ready; false (dropped) when its line was cleared by a page meanwhile.
@@ -596,7 +599,7 @@ impl Presenter {
                     let end = self.ended.get(&(area.clone(), s.seq)).copied().or_else(|| self.pending.get(&area).filter(|p| p.0 > s.seq).map(|p| p.1));
                     end.is_some_and(|end| {
                         let lag = if self.follow { Duration::ZERO } else { s.shown_at.saturating_duration_since(s.en_start).min(MAX_LAG) };
-                        now >= end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start))
+                        now >= (end.max(s.shown_at) + lag.min(end.saturating_duration_since(s.en_start))).max(s.shown_at + MIN_SHOW)
                     })
                 }
             };

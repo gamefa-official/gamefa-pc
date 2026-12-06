@@ -1628,7 +1628,8 @@ impl Config {
     }
 
     pub fn default_stream_decoder(&self) -> &'static str {
-        if self.phone { "hardware" } else { "software" }
+        // (Gamefa, owner 2026-12-06: the graphics chip on Windows too, "GPU really is better": smoother than the CPU)
+        "hardware"
     }
 
     /// The Streaming settings within their choices (an unknown value: the default, which is how the
@@ -1830,7 +1831,7 @@ mod profile_tests {
         assert!(!d.stream_stats && !d.stream_threaded && !d.stream_fast_recovery);
         assert_eq!((d.stream_read_fps, d.stream_fps, d.stream_bitrate_kbps), (0, 60, 0));
         assert_eq!((d.ps5_resolution(), d.xbox_resolution()), (1080, 1080), "the desktop's");
-        assert_eq!((d.stream_codec.as_str(), d.stream_decoder.as_str()), ("h264", "software"));
+        assert_eq!((d.stream_codec.as_str(), d.stream_decoder.as_str()), ("h264", "hardware"));
         assert_eq!(d.stream_bitrate(), 15000, "the 1080p preset");
         // a phone: its system's decoder on the graphics chip, the PS5 at 30 fps and 720p (the Xbox 1080p)
         let mut p = Config { phone: true, ..Config::default() };
@@ -1844,7 +1845,7 @@ mod profile_tests {
         )
         .unwrap();
         c.normalize();
-        assert_eq!((c.stream_codec.as_str(), c.stream_decoder.as_str(), c.stream_fps, c.stream_read_fps, c.stream_bitrate_kbps), ("h264", "software", 60, 0, 0));
+        assert_eq!((c.stream_codec.as_str(), c.stream_decoder.as_str(), c.stream_fps, c.stream_read_fps, c.stream_bitrate_kbps), ("h264", "hardware", 60, 0, 0));
         assert_eq!((c.ps5_resolution, c.xbox_resolution, c.ps5_resolution(), c.xbox_resolution()), (0, 0, 1080, 1080));
         let mut c: Config = serde_json::from_str(r#"{"stream_codec": "h265", "stream_decoder": "hardware", "stream_bitrate_kbps": 8000, "stream_fps": 30, "ps5_resolution": 720, "stream_read_fps": 12}"#).unwrap();
         c.normalize();

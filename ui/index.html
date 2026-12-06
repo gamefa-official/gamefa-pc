@@ -40,6 +40,14 @@
     .gf-apps button { flex: 1; text-align: center; padding: 10px; border-radius: 10px; border: 1px solid var(--line, #0003); background: transparent; color: inherit; font: inherit; font-weight: bold; cursor: pointer; line-height: 1.5; }
     .gf-apps button span { display: block; font-weight: normal; font-size: 11.5px; opacity: .75; }
     .gf-apps button.on { border-color: #ec204b; background: rgba(236,32,75,.12); }
+    /* Gamefa Test 0.2.2 (owner 2026-12-06): «منبع» in four tabs, each showing only its own part */
+    .gf-src-tabs { display: flex; gap: 6px; direction: rtl; margin: 0 0 14px; padding: 4px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line, #0003); }
+    .gf-src-tabs button { flex: 1; white-space: nowrap; font-size: 13px; padding: 9px 4px; border-radius: 9px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: bold; cursor: pointer; }
+    .gf-src-tabs button.on { background: #ec204b; color: #fff; }
+    #tab-source[data-gfsrc-on="ps5"] [data-gfsrc]:not([data-gfsrc~="ps5"]),
+    #tab-source[data-gfsrc-on="xbox"] [data-gfsrc]:not([data-gfsrc~="xbox"]),
+    #tab-source[data-gfsrc-on="pc"] [data-gfsrc]:not([data-gfsrc~="pc"]),
+    #tab-source[data-gfsrc-on="card"] [data-gfsrc]:not([data-gfsrc~="card"]) { display: none !important; }
     .gamefa-reply-bar { position: fixed; top: 0; left: 0; right: 0; z-index: 8999; display: flex; gap: 14px; align-items: center; justify-content: center; padding: 10px 52px; background: #1f9d55; color: #fff; direction: rtl; font-weight: bold; box-shadow: 0 2px 12px rgba(0,0,0,.4); }
     .gamefa-reply-bar[hidden] { display: none; }
     /* Gamefa PC 0.1.24: the offline pack downloading, for everyone to see */
@@ -333,8 +341,13 @@
       <aside>
 
         <div class="tab" id="tab-source">
+          <!-- Gamefa Test 0.2.2 (owner 2026-12-06: "four tabs, PS5, Xbox, PC and capture, each on its own: one with an Xbox
+               needn't see the whole PS5 part") -->
+          <div class="gf-src-tabs" id="gf-src-tabs" role="tablist">
+            <button data-src="ps5">PS5</button><button data-src="xbox">Xbox</button><button data-src="pc">کامپیوتر</button><button data-src="card">کارت کپچر</button>
+          </div>
           <!-- Gamefa (owner 2026-11-22): PS5 Remote Play with the second account, without Sony's sign-in, as the Android app -->
-          <div class="gamefa-box" id="gamefa-ps5">
+          <div class="gamefa-box" id="gamefa-ps5" data-gfsrc="ps5">
             <h3>اتصال به PS5</h3>
             <!-- Gamefa PC 0.1.24 (owner 2026-11-23: "the controller's guide must be in the Windows app") -->
             <div class="gf-pad">
@@ -397,7 +410,7 @@
             </div>
           </div>
           <!-- W4 (owner 2026-12-06): Xbox inside the app (the app's own player, sign-in with a code; no window of its own) -->
-          <div class="gamefa-box" id="gamefa-xbox">
+          <div class="gamefa-box" id="gamefa-xbox" data-gfsrc="xbox">
             <b>🎮 اتصال به Xbox</b>
             <p class="muted small">بازی Xbox داخل خود گیمفا: یک بار با کد کوتاه وارد حساب مایکروسافت شوید (بدون رمز در برنامه) و Xbox خود را انتخاب کنید؛ بعد هر بار فقط «شروع بازی Xbox». دسته را به همین کامپیوتر وصل کنید.</p>
             <div class="row">
@@ -406,6 +419,57 @@
             </div>
             <p class="muted small" id="gamefa-xbox-msg"></p>
           </div>
+          <div data-gfsrc="pc card">
+          <h3 data-i18n>Picture source</h3>
+          <p class="muted" data-i18n>A window (only that window is read, even when covered), a capture card, or a source in OBS.</p>
+          <div class="row">
+            <select id="window_title" class="grow"></select>
+            <button id="refresh-windows" class="btn icon" data-i18n-title title="Refresh the list"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.7-4.4M4 5v4h4"/><path d="M4 13a8 8 0 0 0 14.7 4.4M20 19v-4h-4"/></svg></button>
+          </div>
+          </div>
+          <div data-gfsrc="xbox">
+          <!-- Xbox remote play in a window of the app (Microsoft's web player) -->
+          <div id="xbox-row" class="callout" hidden>
+            <p data-i18n>Sign in with your Microsoft account in the player's window, choose your console and play there. A controller connected to this PC plays in it.</p>
+            <button id="xbox-open" class="btn" data-i18n>Open the Xbox player</button>
+          </div>
+          <!-- Xbox remote play: the player (the app's own or Microsoft's web player) and, for the app's own,
+               sign-in with a code, the console chosen once and its settings (drawn by app.js) -->
+          <div id="xbox-panel" hidden></div>
+          <!-- PS5 remote play in the app (chiaki-ng): linked once in three steps (PSN, the PS5, its PIN),
+               then the linked PS5 with Wake, Unlink and the stream's quality (drawn by app.js) -->
+          <div id="ps5-panel" hidden></div>
+          </div>
+          <p id="obs-card-hint" data-gfsrc="card" class="muted small" data-i18n-html>Capture card already used by OBS? OBS keeps it to itself — pick the card's <b>OBS source</b> instead.</p>
+          <!-- a window that shows the game with other things around it: only its game part is read -->
+          <div id="source-part" data-gfsrc="pc" class="part-row">
+            <div class="part-text"><b data-i18n>Part of the window</b> <span id="source-part-state" class="muted small"></span></div>
+            <button id="source-part-choose" class="btn" data-i18n>Choose the game's part</button>
+            <button id="source-part-clear" class="link" data-i18n>Whole window</button>
+          </div>
+          <p id="source-part-hint" data-gfsrc="pc" class="muted small" data-i18n>For an app that shows the game with its own panels and buttons around it (a streaming or upscaling app): read only the game.</p>
+          <!-- a capture card: its sound on this PC's speakers (the app reads only its picture) -->
+          <div id="card-sound" data-gfsrc="card" hidden>
+            <label class="check"><input type="checkbox" id="card_sound" /> <span data-i18n>Play the card's sound on this PC</span></label>
+            <div class="row" id="card-sound-opts">
+              <select id="card_sound_input" class="grow"></select>
+              <input type="range" id="card_sound_volume" min="0" max="100" step="5" data-i18n-title title="Volume" style="width:110px" />
+            </div>
+            <div id="card-sound-status" class="muted small"></div>
+          </div>
+          <div id="source-status" data-gfsrc="pc card" class="callout"></div>
+
+          <div data-gfsrc="card">
+          <h3>OBS</h3>
+          <p class="muted small" data-i18n-html>To read OBS sources, turn on <b>Tools → WebSocket Server Settings → Enable WebSocket server</b> in OBS, then enter its port and password below and press <b>Connect</b>.</p>
+          <div class="row bottom">
+            <div class="field port"><label for="obs_port" data-i18n>Port</label><input type="number" id="obs_port" min="1" max="65535" /></div>
+            <div class="field grow"><label for="obs_password" data-i18n>Password</label><input type="password" id="obs_password" autocomplete="off" /></div>
+            <button id="obs-connect" class="btn" data-i18n>Connect</button>
+          </div>
+          <div id="obs-status" class="callout" data-i18n>Not connected yet.</div>
+          </div>
+
           <!-- Gamefa PC 0.1.21 (owner 2026-11-23): the translation's source, offline or online -->
           <div class="gamefa-box" id="gamefa-source-box">
             <h3>منبع ترجمه</h3>
@@ -437,57 +501,15 @@
             <p class="muted small">فقط جمله‌هایی که نام گوینده دارند دوبله می‌شوند (هر شخصیت یک صدا): در بازی <b>Settings › Language › Speaker Names</b> را روشن کنید. صدای انگلیسی بازی را کم کنید (Settings › Audio › Dialogue). دوبله از سرور گیمفا است و اینترنت لازم دارد؛ صدای جمله‌های بعدی از قبل روی کامپیوتر گرفته می‌شود تا بی‌درنگ پخش شود.</p>
             <p class="small" id="gamefa-dub-state"></p>
           </div>
-          <h3 data-i18n>Picture source</h3>
-          <p class="muted" data-i18n>A window (only that window is read, even when covered), a capture card, or a source in OBS.</p>
-          <div class="row">
-            <select id="window_title" class="grow"></select>
-            <button id="refresh-windows" class="btn icon" data-i18n-title title="Refresh the list"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.7-4.4M4 5v4h4"/><path d="M4 13a8 8 0 0 0 14.7 4.4M20 19v-4h-4"/></svg></button>
-          </div>
-          <!-- Xbox remote play in a window of the app (Microsoft's web player) -->
-          <div id="xbox-row" class="callout" hidden>
-            <p data-i18n>Sign in with your Microsoft account in the player's window, choose your console and play there. A controller connected to this PC plays in it.</p>
-            <button id="xbox-open" class="btn" data-i18n>Open the Xbox player</button>
-          </div>
-          <!-- Xbox remote play: the player (the app's own or Microsoft's web player) and, for the app's own,
-               sign-in with a code, the console chosen once and its settings (drawn by app.js) -->
-          <div id="xbox-panel" hidden></div>
-          <!-- PS5 remote play in the app (chiaki-ng): linked once in three steps (PSN, the PS5, its PIN),
-               then the linked PS5 with Wake, Unlink and the stream's quality (drawn by app.js) -->
-          <div id="ps5-panel" hidden></div>
-          <p id="obs-card-hint" class="muted small" data-i18n-html>Capture card already used by OBS? OBS keeps it to itself — pick the card's <b>OBS source</b> instead.</p>
-          <!-- a window that shows the game with other things around it: only its game part is read -->
-          <div id="source-part" class="part-row">
-            <div class="part-text"><b data-i18n>Part of the window</b> <span id="source-part-state" class="muted small"></span></div>
-            <button id="source-part-choose" class="btn" data-i18n>Choose the game's part</button>
-            <button id="source-part-clear" class="link" data-i18n>Whole window</button>
-          </div>
-          <p id="source-part-hint" class="muted small" data-i18n>For an app that shows the game with its own panels and buttons around it (a streaming or upscaling app): read only the game.</p>
-          <!-- a capture card: its sound on this PC's speakers (the app reads only its picture) -->
-          <div id="card-sound" hidden>
-            <label class="check"><input type="checkbox" id="card_sound" /> <span data-i18n>Play the card's sound on this PC</span></label>
-            <div class="row" id="card-sound-opts">
-              <select id="card_sound_input" class="grow"></select>
-              <input type="range" id="card_sound_volume" min="0" max="100" step="5" data-i18n-title title="Volume" style="width:110px" />
-            </div>
-            <div id="card-sound-status" class="muted small"></div>
-          </div>
-          <div id="source-status" class="callout"></div>
-
-          <h3>OBS</h3>
-          <p class="muted small" data-i18n-html>To read OBS sources, turn on <b>Tools → WebSocket Server Settings → Enable WebSocket server</b> in OBS, then enter its port and password below and press <b>Connect</b>.</p>
-          <div class="row bottom">
-            <div class="field port"><label for="obs_port" data-i18n>Port</label><input type="number" id="obs_port" min="1" max="65535" /></div>
-            <div class="field grow"><label for="obs_password" data-i18n>Password</label><input type="password" id="obs_password" autocomplete="off" /></div>
-            <button id="obs-connect" class="btn" data-i18n>Connect</button>
-          </div>
-          <div id="obs-status" class="callout" data-i18n>Not connected yet.</div>
 
           <h3 data-i18n>Timing</h3>
           <div class="form" id="timing-form"></div>
 
           <!-- Remote Play's stream (PS5 and Xbox in the app): the core's settings schema, section "streaming" -->
+          <div data-gfsrc="ps5 xbox">
           <h3 data-i18n>Streaming</h3>
           <div class="form" id="stream-form"></div>
+          </div>
         </div>
 
         <!-- where the translations are shown besides the PC: a TV, other devices, OBS -->
@@ -1014,6 +1036,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.2.2</b><ul><li>تصویر PS5 و Xbox به‌طور پیش‌فرض با کارت گرافیک باز می‌شود: بازی روان‌تر و پایدارتر.</li><li>زیرنویس فارسی دیگر یک لحظه نمی‌آید و نمی‌پرد: هر جمله دست‌کم ۰٫۴ ثانیه روی صفحه می‌ماند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.1</b><ul><li>نسخهٔ آزمایشی: زبانهٔ «Debug» (پخش یک ویدیو به‌جای تصویر بازی، برای امتحان ترجمه بدون PS5).</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.0</b><ul><li>برنامه بر پایهٔ نسخهٔ تازهٔ VI Translator (۲.۰.۵) ساخته شد: خواندن دقیق‌تر زیرنویس و منوها، و رفع چند مشکل که ترجمه را تا باز کردن دوبارهٔ برنامه متوقف می‌کرد.</li><li>ریموت PS5 حالا داخل خود برنامه است: بدون پنجرهٔ جدا و بدون دانلود برنامهٔ ریموت؛ تصویر بازی در زبانهٔ «بازی» و زیرنویس فارسی روی همان.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.78</b><ul><li>«پیدا کردن حساب» (آیدی PSN): تا یک دقیقه منتظر جواب سونی می‌ماند و اگر دیر شد، به‌جای «اینترنت را بررسی کنید» دلیل درست را می‌گوید.</li></ul></div>
