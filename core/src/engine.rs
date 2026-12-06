@@ -549,7 +549,10 @@ pub struct Presenter {
 const ENDED_KEEP: Duration = Duration::from_secs(3600);
 /// Gamefa (owner 2026-11-30, Windows 0.1.60; lost in the move to VI's core, back 2026-12-06): no flicker, every line
 /// stays up this long at the least (a walk past clouds or trees: the OCR loses the line for a moment)
-const MIN_SHOW: Duration = Duration::from_millis(400);
+const MIN_SHOW: Duration = Duration::from_millis(600);
+/// Gamefa (owner 2026-12-06: "no flicker, no blinking"; fast talk): a line whose English has gone stays this much longer
+/// when no next line is ready yet, so one line follows the next with no empty moment between them (a blink)
+const GAP_HOLD: Duration = Duration::from_millis(600);
 
 impl Presenter {
     /// A translation is ready; false (dropped) when its line was cleared by a page meanwhile.
@@ -605,6 +608,14 @@ impl Presenter {
             };
             if !done {
                 continue;
+            }
+            // (Gamefa: nothing to take its place yet: the line up stays GAP_HOLD after its English went, then goes)
+            if !self.pending.contains_key(&area) {
+                if let Some(s) = self.showing.get(&area) {
+                    if self.ended.get(&(area.clone(), s.seq)).is_some_and(|end| now < *end + GAP_HOLD) {
+                        continue;
+                    }
+                }
             }
             if let Some((seq, en_start)) = self.pending.remove(&area) {
                 self.now.remove(&area);
@@ -901,14 +912,17 @@ mod presenter_tests {
         p.ready(A, 1, t);
         assert_eq!(p.tick(t + ms(600)), vec![Act::Show { area: A.into(), seq: 1 }]); // 600 ms to translate
         p.ended(A, 1, t + ms(3000));
-        assert_eq!(p.tick(t + ms(3001)), vec![Act::Hide { area: A.into() }]); // not 600 ms later
+        // (Gamefa: GAP_HOLD after its English, no blink before a next line; not the 600 ms it took on top)
+        assert!(p.tick(t + ms(3001)).is_empty());
+        assert_eq!(p.tick(t + ms(3601)), vec![Act::Hide { area: A.into() }]);
         // stacked: a line joined at 5 s (no end told for the block up), the new block's translation
         // replaces it when ready; the new block's English gone ends the old one too if it never came
         p.ready(A, 2, t + ms(4000));
         assert_eq!(p.tick(t + ms(4100)), vec![Act::Show { area: A.into(), seq: 2 }]);
         assert!(p.tick(t + ms(5050)).is_empty()); // (seq 3 seen at 5 s: no end for 2)
         p.ended(A, 3, t + ms(5500)); // seq 3's English gone before its translation came
-        assert_eq!(p.tick(t + ms(5501)), vec![Act::Hide { area: A.into() }]);
+        assert!(p.tick(t + ms(5501)).is_empty());
+        assert_eq!(p.tick(t + ms(6101)), vec![Act::Hide { area: A.into() }]);
     }
 
     #[test]
