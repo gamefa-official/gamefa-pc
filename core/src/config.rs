@@ -312,6 +312,8 @@ pub struct Config {
     pub gamefa_lite_areas: bool,
     /// (Gamefa 2026-11-30, owner: "from now on only the game's subtitles") done once: see normalize
     pub gamefa_lite_areas2: bool,
+    /// (Gamefa 2026-12-06, owner: "by default everything that is translated ticked") done once: see normalize
+    pub gamefa_all_areas: bool,
     pub claude_key: String,
     pub claude_model: String,
     /// ChatGPT (OpenAI API)
@@ -1058,6 +1060,7 @@ impl Default for Config {
             gamefa_look: None,
             gamefa_lite_areas: false,
             gamefa_lite_areas2: false,
+            gamefa_all_areas: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
             openai_key: String::new(),
@@ -1530,6 +1533,37 @@ impl Config {
             self.phone_text = false;
             self.phone_bubble = Some(false);
         }
+        // Gamefa (owner 2026-12-06: "by default all of what is translated ticked"): once, every GTA VI area and every game
+        // page of What's-translated on, the phone's text and bubbles too (the 2026-11-30 "only the subtitles" undone);
+        // turning one off again stays the player's.
+        if !self.gamefa_all_areas {
+            self.gamefa_all_areas = true;
+            let pages: Vec<&str> = content_switches("gta6").iter().flat_map(|c| c.pages.clone()).collect();
+            let gta: Vec<(String, Vec<String>)> = self
+                .builtins
+                .iter()
+                .chain(self.profiles.iter())
+                .filter(|p| p.game == "gta6")
+                .map(|p| (p.id.clone(), p.areas.iter().map(|a| a.id.clone()).chain(gamefa_gta6_areas().into_iter().map(|a| a.id)).collect()))
+                .collect();
+            for (id, areas) in gta {
+                let e = self.shown.entry(id).or_default();
+                for a in &areas {
+                    e.areas.insert(a.clone(), true);
+                }
+                for pg in &pages {
+                    e.pages.insert(pg.to_string(), true);
+                }
+            }
+            for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
+                p.areas.iter_mut().for_each(|a| a.enabled = true);
+                for pg in &pages {
+                    p.pages.more.insert(pg.to_string(), true);
+                }
+            }
+            self.phone_text = true;
+            self.phone_bubble = Some(true);
+        }
         // the profile each game was last played with (where switching to that game goes)
         let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).map(|p| p.id.clone()).collect();
         self.game_profiles.retain(|_, p| ids.contains(p));
@@ -1805,18 +1839,18 @@ mod profile_tests {
         let dir = std::env::temp_dir().join(format!("vit-bubble-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
-        // no settings yet: (Gamefa: only the subtitles, owner 2026-11-30) off
+        // no settings yet: (Gamefa: everything on, owner 2026-12-06) on
         let c = Config::load(&dir.join("none.json"));
-        assert_eq!(c.phone_bubble, Some(false));
-        assert!(!c.phone_text);
+        assert_eq!(c.phone_bubble, Some(true));
+        assert!(c.phone_text);
         // a settings file from before the switch (and after Gamefa's once-only subtitles): the bubble as the phone was
         for (phone, bubble) in [(true, true), (false, false)] {
-            std::fs::write(&path, format!(r#"{{"phone_text": {phone}, "gamefa_lite_areas2": true}}"#)).unwrap();
+            std::fs::write(&path, format!(r#"{{"phone_text": {phone}, "gamefa_lite_areas2": true, "gamefa_all_areas": true}}"#)).unwrap();
             let c = Config::load(&path);
             assert_eq!((c.phone_text, c.phone_bubble), (phone, Some(bubble)));
         }
         // set apart from the phone: kept
-        std::fs::write(&path, r#"{"phone_text": false, "phone_bubble": true, "gamefa_lite_areas2": true}"#).unwrap();
+        std::fs::write(&path, r#"{"phone_text": false, "phone_bubble": true, "gamefa_lite_areas2": true, "gamefa_all_areas": true}"#).unwrap();
         let c = Config::load(&path);
         assert_eq!((c.phone_text, c.phone_bubble), (false, Some(true)));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2052,6 +2086,7 @@ mod profile_tests {
         let mut c = Config::default();
         // (Gamefa's once-only subtitles already done: the switches as VI Translator's)
         c.gamefa_lite_areas2 = true;
+        c.gamefa_all_areas = true;
         c.normalize();
         assert!(c.is_builtin(&c.profile));
         assert!(c.areas.iter().find(|a| a.id == "instructions").unwrap().enabled);
@@ -2524,5 +2559,29 @@ mod gamefa_look_tests {
         c.gamefa_look.as_mut().unwrap().place = "game".into();
         c.normalize();
         assert_eq!(c.areas.iter().find(|a| a.id == "subtitles").unwrap().placement, "custom");
+    }
+}
+
+#[cfg(test)]
+mod gamefa_all_areas_tests {
+    use super::*;
+
+    #[test]
+    fn everything_translated_is_on_once_and_a_switch_turned_off_stays_off() {
+        let dir = std::env::temp_dir().join(format!("vit-all-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a new install: every GTA VI area on
+        let c = Config::load(&dir.join("none.json"));
+        assert!(c.areas.iter().all(|a| a.enabled), "{:?}", c.areas.iter().filter(|a| !a.enabled).map(|a| &a.id).collect::<Vec<_>>());
+        // one from the "only the subtitles" days: on once
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"phone_text": false, "gamefa_lite_areas2": true, "gamefa_lite_areas": true}"#).unwrap();
+        let mut c = Config::load(&path);
+        assert!(c.phone_text && c.areas.iter().all(|a| a.enabled));
+        // the player turns one off: it stays
+        c.phone_text = false;
+        c.save(&path).unwrap();
+        assert!(!Config::load(&path).phone_text);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
