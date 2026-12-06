@@ -154,7 +154,9 @@
   listen("translation", (e) => {
     const ev = e.payload || {};
     if (!on() || ev.error || !ev.en || !ev.segments || !ev.segments.length) return;
-    if (ev.area === "help" || ev.area === "instructions" || ev.area === "__screen_reason") return;
+    // (0.2.10, owner 2026-12-06: "the text messages are not dubbed"): only spoken lines - never the phone's messages, the
+    // message notices, the cards or the tips (as Android's GameAreas)
+    if (["help", "instructions", "__screen_reason", "phone", "notices", "mission_card", "car_card"].includes(ev.area)) return;
     const ens = linesOf(ev.en_segments), fas = linesOf(ev.segments);
     if (ens.length > 1 && ens.length === fas.length) {
       ens.forEach((en, i) => heard(en, fas[i]));
@@ -162,9 +164,11 @@
       heard(String(ev.en), textOf(ev.segments).trim());
     }
   });
+  // (the locals, the tourists: as gtr's NO_DUB_WORDS)
+  const NO_DUB = new Set(["LOCAL", "LOCALS", "TOURIST", "TOURISTS"]);
   function locals(en) {
     const c = en.slice(0, 48).indexOf(": ");
-    return c >= 0 && en.slice(0, c).toUpperCase().split(/[^A-Z]+/).some((w) => w === "LOCAL" || w === "LOCALS");
+    return c >= 0 && en.slice(0, c).toUpperCase().split(/[^A-Z]+/).some((w) => NO_DUB.has(w));
   }
   function heard(en, fa) {
     if (!en || !/[؀-ۿ]/.test(fa)) return;
