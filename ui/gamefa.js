@@ -570,24 +570,34 @@
   };
   // 0.1.63 (owner 2026-12-04): «شروع بازی (تمام‌صفحه)» as before, «شروع بازی (صفحهٔ کوچک)» a window of the game only that
   // can be made bigger or smaller
-  const startGame = async (full) => {
-    $g("gamefa-ps5-start").disabled = true;
-    $g("gamefa-ps5-start-small").disabled = true;
+  // Gamefa Test 0.2.12 (owner 2026-12-06): mode "sep" (gamefa-chiaki full screen), "app" (in the app, full screen),
+  // "small" (gamefa-chiaki in a small window)
+  const START_BTNS = ["gamefa-ps5-start-sep", "gamefa-ps5-start", "gamefa-ps5-start-small"];
+  const startGame = async (mode) => {
+    START_BTNS.forEach((id) => ($g(id).disabled = true));
     // Gamefa PC 0.1.48: the start waits until the picture comes or the PS5 says why not (at most about a minute);
     // its error has a reason and a list to check, one item a line
     $g("gamefa-ps5-start-msg").style.whiteSpace = "pre-line";
     $g("gamefa-ps5-start-msg").textContent = "در حال وصل شدن به PS5… (اگر در حالت استراحت باشد، اول بیدار می‌شود؛ تا حدود یک دقیقه صبر کنید)";
     try {
-      await invoke("gamefa_ps5_start", { full });
-      $g("gamefa-ps5-start-msg").textContent = full
-        ? "بازی داخل همین برنامه تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. بیرون آمدن از تمام‌صفحه: Esc."
-        : "بازی داخل همین برنامه (زبانهٔ «بازی») باز شد و زیرنویس فارسی روی همان می‌آید. تمام‌صفحه: دو بار روی تصویر بزنید؛ بیرون آمدن: Esc.";
+      if (mode === "app") {
+        await invoke("gamefa_ps5_start", { full: true });
+        $g("gamefa-ps5-start-msg").textContent = "بازی داخل همین برنامه تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. بیرون آمدن از تمام‌صفحه: Esc.";
+      } else {
+        await invoke("gamefa_chiaki_start", { full: mode === "sep" });
+        $g("gamefa-ps5-start-msg").textContent = mode === "sep"
+          ? "بازی در پنجرهٔ جدا تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
+          : "بازی در یک پنجرهٔ جدای کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید. بستن بازی: Ctrl+Q.";
+      }
     } catch (e) {
       $g("gamefa-ps5-start-msg").textContent = String(e);
     }
-    $g("gamefa-ps5-start").disabled = false;
-    $g("gamefa-ps5-start-small").disabled = false;
+    START_BTNS.forEach((id) => ($g(id).disabled = false));
   };
+  // (the separate window's program, fetched the first time: its percent)
+  listen("gamefa-chiaki", (e) => {
+    $g("gamefa-ps5-start-msg").textContent = "دریافت برنامهٔ پنجرهٔ جدا (فقط بار اول، حدود ۱۰۰ مگابایت): " + Number(e.payload).toLocaleString("fa-IR") + "٪";
+  });
   // W3 (owner 2026-12-06: "the PS5 inside the app, as VI Translator"): the picture comes in the app itself: Play, full
   // screen if asked
   listen("gamefa-play", (e) => {
@@ -623,8 +633,9 @@
     setMode("play");
     setFullscreen(true);
   };
-  $g("gamefa-ps5-start").onclick = () => startGame(true);
-  $g("gamefa-ps5-start-small").onclick = () => startGame(false);
+  $g("gamefa-ps5-start-sep").onclick = () => startGame("sep");
+  $g("gamefa-ps5-start").onclick = () => startGame("app");
+  $g("gamefa-ps5-start-small").onclick = () => startGame("small");
   $g("gamefa-ps5-forget").onclick = async () => {
     await invoke("gamefa_ps5_forget");
     chosenHost = "";

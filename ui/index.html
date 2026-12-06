@@ -84,6 +84,8 @@
     .gamefa-steps li.gf-done .gf-act, .gamefa-steps .gamefa-ps5-list .btn.active { background: #1f9d55; color: #fff; border-color: #1f9d55; }
     .gf-tick { display: none; color: #1f9d55; font-weight: bold; margin-inline-start: 6px; }
     .gamefa-steps li.gf-done .gf-tick { display: inline; }
+    .gf-start-col { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .gf-start3 { width: 280px; max-width: 100%; padding: 10px 14px; font-size: 15px; }
     .gamefa-btn-mid { width: auto; padding: 10px 28px; }
     /* Gamefa PC 0.1.32 (owner 2026-11-24): the guide as buttons that open their part */
     .gf-guide-lead { margin: 0 0 10px; }
@@ -381,8 +383,11 @@
               <!-- 0.1.63 (owner 2026-12-04): full screen as before, or a small window that can be made bigger or smaller;
                    0.1.64 (owner: "one under the other, the small one smaller, «قطع اتصال» under them") -->
               <div class="gf-start-col">
-                <button id="gamefa-ps5-start" class="gamefa-btn gamefa-btn-mid">شروع بازی (تمام‌صفحه)</button>
-                <button id="gamefa-ps5-start-small" class="gamefa-btn gf-start-small">شروع بازی (صفحهٔ کوچک)</button>
+                <!-- Gamefa Test 0.2.12 (owner 2026-12-06): three buttons, one size: separate full screen (best), full screen
+                     in the app, a small separate window -->
+                <button id="gamefa-ps5-start-sep" class="gamefa-btn gf-start3">نمایش تمام‌صفحهٔ جدا (بهترین)</button>
+                <button id="gamefa-ps5-start" class="gamefa-btn gf-start3">نمایش تمام‌صفحه داخل برنامه</button>
+                <button id="gamefa-ps5-start-small" class="gamefa-btn gf-start3">نمایش در پنجرهٔ جدای کوچک</button>
                 <button id="gamefa-ps5-forget" class="link">قطع اتصال و وصل کردن دوباره</button>
               </div>
               <p class="muted small" id="gamefa-ps5-start-msg"></p>
@@ -1047,6 +1052,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.2.12</b><ul><li>سه دکمه برای PS5: «نمایش تمام‌صفحهٔ جدا (بهترین)» با روان‌ترین تصویر، «نمایش تمام‌صفحه داخل برنامه» و «نمایش در پنجرهٔ جدای کوچک»؛ زیرنویس فارسی روی هر سه.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.11</b><ul><li>پیش‌فرض همهٔ بخش‌های «چه چیزی ترجمه شود» روشن است (زیرنویس، پیامک‌ها، کارت‌ها، اعلان‌ها و منوها)؛ هر کدام را خاموش کنید خاموش می‌ماند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.10</b><ul><li>پیامک‌ها، اعلان پیام‌ها و کارت‌ها دیگر دوبله نمی‌شوند؛ فقط گفت‌وگوی زیرنویس.</li><li>صدای توریست‌ها (Tourist) هم دوبله نمی‌شود.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.9</b><ul><li>دوبلهٔ هر جمله فقط یک بار گفته می‌شود (وقتی دو نفر با هم حرف می‌زدند، جملهٔ اول دوباره گفته می‌شد).</li><li>صدای مردم محلی (Locals) دیگر دوبله نمی‌شود.</li></ul></div>

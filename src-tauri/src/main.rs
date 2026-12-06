@@ -33,6 +33,8 @@ mod gamefa_map;
 mod gamefa_start;
 mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
+// Gamefa Test 0.2.12: gamefa-chiaki again, for the separate window (full screen or small) beside the PS5 in the app
+mod gamefa_ps5;
 mod updater;
 mod vcam;
 // Xbox remote play in a window of the app (Microsoft's web player)
@@ -1020,6 +1022,55 @@ fn cover_monitor(win: &tauri::WebviewWindow, on: bool) {
     }
 }
 
+/// Gamefa Test 0.2.12 (owner 2026-12-06: "separate full screen (best), full screen in the app, a small separate window"):
+/// the game in gamefa-chiaki's own window (its GPU picture, smoother than the app's), full screen or small, the Persian
+/// over it; gamefa-chiaki fetched first if it isn't here ("gamefa-chiaki" events: the percent). The PS5 in the app
+/// stops first (one session at a time).
+#[tauri::command]
+async fn gamefa_chiaki_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, full: bool) -> Result<String, String> {
+    main_only(&webview)?;
+    if ps5::saved().console.is_none() {
+        return Err("اول PS5 را با Pair Device وصل کنید.".into());
+    }
+    let d = data_dir();
+    if !gamefa_ps5::chiaki_exe(&d).exists() {
+        let (a, d2) = (app.clone(), d.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let last = std::sync::atomic::AtomicU32::new(101);
+            gamefa_ps5::fetch_chiaki(&d2, &|p| {
+                if last.swap(p, std::sync::atomic::Ordering::Relaxed) != p {
+                    let _ = a.emit("gamefa-chiaki", p);
+                }
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+    }
+    let (res, fps, was_ps5) = {
+        let mut c = state.cfg.lock().unwrap();
+        let was = c.window_title.starts_with(ps5::PREFIX);
+        let r = (c.ps5_resolution(), c.stream_fps, was);
+        // (the source: gamefa-chiaki's window, the Persian over it; the PS5 in the app no longer the source, so it stops)
+        c.window_title = gamefa_ps5::CHIAKI_WINDOW.into();
+        c.overlays_enabled = true;
+        c.overlay_window.clear();
+        c.overlay_crop = None;
+        c.source_crop = None;
+        let _ = c.save(&config_path());
+        let _ = app.emit("config", &c.redacted());
+        r
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        if was_ps5 {
+            // (the PS5 a moment to let the app's session go)
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        gamefa_ps5::start_from_app(&d, res, fps, full)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Gamefa: the PS5's picture (1080/720, 60/30): the app's stream settings.
 #[tauri::command]
 fn gamefa_ps5_quality(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, resolution: u32, fps: u32) -> Result<(), String> {
@@ -1046,6 +1097,7 @@ fn gamefa_ps5_forget(webview: tauri::Webview) -> Result<(), String> {
     main_only(&webview)?;
     ps5::forget();
     ps5::sign_out();
+    gamefa_ps5::forget(&data_dir());
     Ok(())
 }
 
@@ -2660,7 +2712,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
         .setup(move |app| {
             gamefa_start::STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(w) = app.get_webview_window("main") {
@@ -2788,6 +2840,14 @@ fn main() {
                         }
                         std::thread::sleep(Duration::from_secs(10));
                     }
+                });
+            }
+            {
+                // (Gamefa Test 0.2.12: a new gamefa-chiaki fetched by itself, for a PC that has it, as 0.1.43)
+                std::thread::spawn(|| loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    gamefa_ps5::update_chiaki(&data_dir());
+                    std::thread::sleep(Duration::from_secs(12 * 3600 - 60));
                 });
             }
             {
