@@ -560,7 +560,7 @@
                apart with its own button: PS5, Xbox, remote, TV"): the guide as closed sections, one open at a time -->
           <!-- Gamefa PC 0.1.61 (owner 2026-12-04: "two tabs in the guide: the app (info, update, support), and the guides") -->
           <div class="gf-gtabs" role="tablist">
-            <button type="button" class="gf-gtab" data-gtab="app">برنامه<span id="gamefa-gtab-badge" class="gf-badge" hidden>1</span><small>اطلاعات، به‌روزرسانی و پشتیبانی</small></button>
+            <button type="button" class="gf-gtab" data-gtab="app">درباره برنامه<span id="gamefa-gtab-badge" class="gf-badge" hidden>1</span><small>اطلاعات، به‌روزرسانی و پشتیبانی</small></button>
             <button type="button" class="gf-gtab" data-gtab="help">راهنماها<small>شروع، PS5، دسته و رفع مشکل</small></button>
           </div>
           <div class="gf-about gf-in-app">
@@ -572,7 +572,7 @@
           <!-- Gamefa PC 0.1.67 (owner 2026-12-04, support #189-#238: "the controller guide somewhere, so no one asks again"):
                the questions players ask most, first in the guides -->
           <details class="gf-sec" id="gf-sec-faq">
-            <summary><span class="gf-ico">❓</span><b>سؤال‌های متداول</b><small>دسته خاموش می‌شود، حساب دوم، کد ۸ رقمی، CE-110032-7، هات‌اسپات، آیفون، ترجمه نمی‌آید، PS5 پیدا نمی‌شود، تلویزیون و ال‌جی، مصرف اینترنت</small></summary>
+            <summary><span class="gf-ico">❓</span><b>سؤال‌های متداول</b><small>دسته خاموش می‌شود، حساب دوم، کد ۸ رقمی، CE-110032-7، هات‌اسپات، آیفون، ترجمه نمی‌آید، PS5 پیدا نمی‌شود، تلویزیون و ال‌جی، مصرف اینترنت، vulkan-1.dll</small></summary>
             <div class="gf-body">
               <h4>۱) دستهٔ PS5 روی تلویزیون با «شروع بازی» خاموش یا قطع می‌شود</h4>
               <p>دلیل: برنامه با همان حسابی به PS5 وصل شده که با آن بازی می‌کنید، پس PS5 بازی را به کامپیوتر می‌دهد و دستهٔ شما قطع می‌شود. دو راه دارید:</p>
@@ -610,6 +610,8 @@
               <p>تصویر PS5 از داخل شبکهٔ خانه می‌آید و اینترنت مصرف نمی‌کند (کامپیوتر و PS5 به یک مودم). ترجمه فقط متن است، تقریباً یکی دو مگابایت در ساعت (با ترجمهٔ آفلاین تقریباً صفر)؛ دوبله تقریباً ۵ تا ۱۵ مگابایت در ساعت.</p>
               <h4>۱۲) آیدی PSN پیدا نمی‌شود</h4>
               <p>دقیقاً Online ID «حساب دوم» را بنویسید (نه ایمیل، نه اسم نمایشی): در PS5 عکس پروفایل › Profile. سونی تعداد جستجو در ساعت را محدود می‌کند؛ بعد از چند بار خطا یک ساعت بعد دوباره امتحان کنید.</p>
+              <h4>۱۳) خطای «vulkan-1.dll was not found» (chiaki.exe)</h4>
+              <p>درایور کارت گرافیک این کامپیوتر کامل نیست (Vulkan ندارد) و ریموت بدون آن تصویر بازی را نشان نمی‌دهد. درایور تازهٔ کارت گرافیک را از سایت سازنده‌اش نصب کنید (Intel، AMD یا NVIDIA؛ نام کارت در Device Manager › Display adapters است)، کامپیوتر را ری‌استارت کنید و دوباره «شروع بازی» را بزنید. کارت‌های خیلی قدیمی Vulkan ندارند؛ آن‌وقت از گوشی استفاده کنید.</p>
               <p class="muted small">جزئیات بیشتر: بخش‌های «دسته و حساب PSN: کدام حساب؟» و «اگر کار نکرد» در پایین.</p>
             </div>
           </details>
@@ -619,7 +621,7 @@
             <div class="gf-body">
               <ol>
                 <li><b>نصب:</b> اول برنامه را نصب کنید (بخش «نصب برنامه»).</li>
-                <li><b>ورود:</b> روی «ورود با حساب گیمفا» بزنید و در سایت وارد حساب خود شوید (راهنما › زبانهٔ «برنامه» › «حساب گیمفا»).</li>
+                <li><b>ورود:</b> روی «ورود با حساب گیمفا» بزنید و در سایت وارد حساب خود شوید (راهنما › زبانهٔ «درباره برنامه» › «حساب گیمفا»).</li>
                 <li><b>تنظیم بازی:</b> وارد تنظیمات GTA VI شوید. دو گزینهٔ <b>Subtitles</b> (زیرنویس) و <b>Speaker Names</b> (نام گوینده) را روشن کنید. برنامه همین زیرنویس انگلیسی را می‌خواند و فارسی می‌کند.</li>
                 <li><b>تصویر بازی:</b> باید تصویر بازی به کامپیوتر برسد:
                   <ul>
@@ -928,6 +930,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.1.76</b><ul><li>اگر درایور کارت گرافیک Vulkan ندارد، «شروع بازی» به‌جای خطای «vulkan-1.dll» توضیح فارسی و راه درست کردن را نشان می‌دهد (و در سؤال‌های متداول).</li><li>راهنما: زبانهٔ «برنامه» حالا «درباره برنامه» است.</li><li>نقشه: «دسته‌ها» حالا «آیتم‌ها» است؛ باز شدن یک پنل بقیه را می‌بندد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.75</b><ul><li>راهنما: سؤال‌های متداول تازه: PS5 پیدا نمی‌شود، ریموت ضعیف، زیرنویس روی تلویزیون و تلویزیون ال‌جی، مصرف اینترنت، آیدی PSN.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.74</b><ul><li>راهنما: سؤال‌های متداول تازه: خطای CE-110032-7، هات‌اسپات گوشی، و آیفون.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.73</b><ul><li>صفحهٔ «ترجمهٔ زنده روی دستگاه‌های دیگر» روی گوشی (آیفون و اندروید) درست نمایش داده می‌شود؛ یک جملهٔ تکراری دیگر صفحه را پر نمی‌کند (یک خط با تعداد).</li></ul></div>

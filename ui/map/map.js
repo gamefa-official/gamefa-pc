@@ -546,8 +546,8 @@ function search(q) {
 }
 
 $("back").onclick = () => boxes((MAPS.get(game) || {}).g?.maps ? MAPS.get(game).g : null);
-$("open-cats").onclick = () => { $("cats").hidden = false; };
-$("open-troph").onclick = () => { $("cats").hidden = true; trophies(); $("troph").hidden = false; };
+$("open-cats").onclick = () => { $("troph").hidden = true; $("dl").hidden = true; $("cats").hidden = false; };
+$("open-troph").onclick = () => { $("cats").hidden = true; $("dl").hidden = true; trophies(); $("troph").hidden = false; };
 $("close-troph").onclick = () => { $("troph").hidden = true; };
 
 // ---- (owner 2026-12-05: "the whole map downloadable by whoever wants it, for speed"): every tile of this map, its

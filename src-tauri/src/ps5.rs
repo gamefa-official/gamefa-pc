@@ -493,6 +493,22 @@ fn chiaki(data: &Path) -> Result<Command, String> {
     if !exe.exists() {
         return Err("برنامهٔ ریموت (gamefa-chiaki) هنوز روی این کامپیوتر نیست.".into());
     }
+    // F136: the remote's video (libplacebo) needs Vulkan, which the graphics card's driver installs
+    // (System32\vulkan-1.dll); without it Windows only says "vulkan-1.dll was not found"
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let sys = Path::new(&root).join("System32").join("vulkan-1.dll");
+        let near = exe.parent().map(|d| d.join("vulkan-1.dll").exists()).unwrap_or(false);
+        if !sys.exists() && !near {
+            return Err("درایور کارت گرافیک این کامپیوتر کامل نیست (Vulkan ندارد) و ریموت بدون آن تصویر بازی را نشان نمی‌دهد.\n\
+                        راه حل: درایور تازهٔ کارت گرافیک را از سایت سازنده‌اش نصب کنید (Intel، AMD یا NVIDIA؛ \
+                        نام کارت در Device Manager › Display adapters است)، بعد کامپیوتر را ری‌استارت کنید و دوباره «شروع بازی» را بزنید.\n\
+                        (کارت‌های خیلی قدیمی Vulkan ندارند؛ آن‌وقت از گوشی استفاده کنید.)\n\
+                        The graphics driver has no Vulkan (vulkan-1.dll). Install the latest Intel/AMD/NVIDIA driver and restart."
+                .into());
+        }
+    }
     #[allow(unused_mut)]
     let mut c = Command::new(exe);
     #[cfg(windows)]
