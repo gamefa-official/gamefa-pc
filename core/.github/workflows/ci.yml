@@ -1,0 +1,138 @@
+# The shared core: its tests, the checked-in Kotlin bindings checked against the code, and the phone
+# libraries (the iOS XCFramework with its Swift bindings, the Android .so files with their Kotlin
+# bindings) as build artifacts. Nothing is published or released: the apps pin a commit (core.ref,
+# the desktop's submodule) and build it themselves.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      # (SDL, which the desktop's Xbox player is built with, wants these to build its sound)
+      - name: Build tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q cmake libasound2-dev > /dev/null
+
+      - name: Test (the core with the offline translator, Xbox with the desktop's player, PSN, and the phone API)
+        run: cargo test --workspace --all-features --exclude vi-translator-ffi && cargo test -p vi-translator-ffi
+
+      - name: The checked-in Kotlin bindings match the code
+        run: |
+          cargo build -p vi-translator-ffi
+          cargo run -p vi-translator-ffi --features bindgen --bin uniffi-bindgen --             generate --library target/debug/libvi_translator_ffi.so --language kotlin --out-dir bindings/kotlin --no-format
+          git diff --exit-code -- bindings/ || {
+            echo "::error::bindings/ differs from what the code generates: regenerate them (README, Bindings) and commit"; exit 1; }
+
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # the same iOS version for Rust and the C parts (aws-lc, QuickJS): without it Rust links for
+      # iOS 10 while the C code is built for the SDK's own version, and the link fails
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build the iOS libraries
+        run: |
+          # (QuickJS's bindings are made at build time on iOS: the SDK's headers for them)
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          cargo build -p vi-translator-ffi --release --target aarch64-apple-ios
+          cargo build -p vi-translator-ffi --release --target aarch64-apple-ios-sim
+
+      # (the Xbox crate's `transport` feature isn't built for iOS: webrtc-rs 0.17's nix 0.26 doesn't
+      # build there with today's libc, sockaddr_ctl. The app streams with the system's libwebrtc)
+
+      - name: Swift bindings
+        run: |
+          cargo build -p vi-translator-ffi --release
+          cargo run -p vi-translator-ffi --release --features bindgen --bin uniffi-bindgen -- \
+            generate --library target/release/libvi_translator_ffi.dylib --language swift --out-dir out/swift
+
+      - name: XCFramework
+        run: |
+          mkdir -p out/include
+          cp out/swift/vi_translator_ffiFFI.h out/include/
+          cp out/swift/vi_translator_ffiFFI.modulemap out/include/module.modulemap
+          xcodebuild -create-xcframework \
+            -library target/aarch64-apple-ios/release/libvi_translator_ffi.a -headers out/include \
+            -library target/aarch64-apple-ios-sim/release/libvi_translator_ffi.a -headers out/include \
+            -output out/ViTranslatorCore.xcframework
+          cp out/swift/ViTranslatorCore.swift out/
+          ls -la out out/ViTranslatorCore.xcframework
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vi-translator-core-ios
+          path: |
+            out/ViTranslatorCore.xcframework
+            out/ViTranslatorCore.swift
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # (64-bit Android: ONNX Runtime's C++ library linked into the core, for PaddleOCR: build.rs)
+      ORT_CXX_STDLIB: c++_static
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      # NDK 28.2, as tested: NDK 30's headers refuse the target name without an API level that
+      # the QuickJS bindings are generated with
+      - name: NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Build the Android libraries
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o out/jniLibs build -p vi-translator-ffi --release
+
+      # webrtc-rs keeps building for Android, though the app streams with the system's libwebrtc:
+      # so the app can switch to the core's transport
+      - name: Xbox's WebRTC transport for Android
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a check -p vi-translator-xbox --features transport
+
+      - name: Kotlin bindings
+        run: |
+          cargo build -p vi-translator-ffi --release
+          cargo run -p vi-translator-ffi --release --features bindgen --bin uniffi-bindgen -- \
+            generate --library target/release/libvi_translator_ffi.so --language kotlin --out-dir out/kotlin --no-format
+          find out -type f | xargs ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vi-translator-core-android
+          path: out
+          if-no-files-found: error

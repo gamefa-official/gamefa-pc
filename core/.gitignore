@@ -1,0 +1,5 @@
+/target/
+/out/
+.idea/
+.vscode/
+/tools/legacy-tv-page/node_modules/

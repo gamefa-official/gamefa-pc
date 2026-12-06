@@ -1,0 +1,21 @@
+[package]
+name = "vi-translator-ps"
+description = "PS5 Remote Play for VI Translator: chiaki-ng's library (home network only), built from source"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+links = "chiaki"
+
+[dependencies]
+# the networks' broadcast addresses, to find the PS5
+if-addrs = "0.13"
+# the picture's decoders (OpenH264, or the graphics chip's): decode/, a crate of its own
+vi-translator-decode = { path = "../decode" }
+# the sound (Opus, decoded by libopus, built from source)
+opus = "0.4"
+# controllers (DualSense and the rest, as chiaki-ng does) and the sound out, SDL built from source
+sdl2 = { version = "0.39", features = ["bundled", "static-link"] }
+
+[build-dependencies]
+cc = "1"
+

@@ -1,0 +1,82 @@
+[workspace]
+resolver = "3"
+members = [".", "ffi", "xbox", "psn"]
+
+[workspace.package]
+# the version pages scripts' `// requires-app: X.Y.Z` compare with: the desktop app's release workflow
+# stamps its tag in here, so it is the version of the apps built on this core
+version = "1.5.1"
+
+# image scaling and the pixel loops (OCR prep) are slow unoptimised, even in tests
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev]
+opt-level = 1
+
+[package]
+name = "vi-translator-core"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "VI Translator's reading and translating (OCR post-processing, translation memory, game pages, TV protocol), for the desktop and phone apps"
+
+[features]
+default = []
+# the free offline translator (OPUS-MT on ONNX Runtime): the desktop app has it, the phone apps leave it out
+offline = ["dep:ort", "dep:tokenizers"]
+# the game's pages read with PaddleOCR (ocr_paddle.rs, on ONNX Runtime): the phones on 64-bit Android and
+# iOS, where ONNX Runtime has a ready-made build (the desktop has its own, larger models: see its app)
+paddle = ["dep:ort", "dep:oar-ocr"]
+# (Android: PaddleOCR on the phone's AI chip or GPU through NNAPI, the CPU for what it can't run)
+nnapi = ["paddle", "ort/nnapi"]
+
+[dependencies]
+aes-gcm = "0.10"
+anyhow = "1.0.104"
+base64 = "0.23.1"
+ed25519-dalek = "2"
+flate2 = "1"
+# this device's network addresses (finding TVs on every home network it is on)
+if-addrs = "0.13"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+ort = { version = "2.0.0-rc.15", optional = true }
+oar-ocr = { version = "0.11.0", optional = true }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+rquickjs = "0.15.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+rsa = "0.9"
+tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"], optional = true }
+uuid = { version = "1", features = ["v4"] }
+
+# QuickJS ships no ready-made bindings for Android and iOS: made at build time there (needs
+# libclang: LIBCLANG_PATH; see README.md)
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+rquickjs = { version = "0.15.0", features = ["bindgen"] }
+
+# Android: HTTPS checked against Mozilla's root certificates (the system's verifier needs a JNI
+# setup a UniFFI library can't do)
+[target.'cfg(target_os = "android")'.dependencies]
+webpki-root-certs = "1.0.12"
+
+[[example]]
+name = "read_pages"
+required-features = ["paddle"]
+
+[[example]]
+name = "read_help"
+required-features = ["paddle"]
+
+[[example]]
+name = "show_help"
+required-features = ["paddle"]
+
+# ONNX Runtime's Rust crate with one change: on Apple's systems its sessions prefer the CPU, not CoreML (its default
+# "efficiency" put PaddleOCR on CoreML there even when the CPU was asked for, and the iPhone app ran out of memory:
+# vendor/ort/src/session/builder/mod.rs, "VI Translator")
+[patch.crates-io]
+ort = { path = "vendor/ort" }

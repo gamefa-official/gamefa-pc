@@ -1,0 +1,57 @@
+# Gamefa on VI Translator 2.0.5 (checklist W): a Windows x64 test build on every push to vi-205, or by hand.
+# Test only: nothing here is published; the artifact goes to Gamefa Test after the owner's look.
+name: Gamefa VI (Windows test)
+
+on:
+  push:
+    branches: [vi-205]
+  workflow_dispatch:
+
+concurrency:
+  group: gamefa-vi
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gamefa-vi-win-${{ hashFiles('Cargo.lock', 'core/Cargo.lock') }}
+
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Name the executable
+        run: |
+          mkdir -p out
+          cp target/x86_64-pc-windows-msvc/release/vi-translator.exe out/gamefa-vi-test-windows-x64.exe
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamefa-vi-test-windows-x64
+          path: out/*
+          if-no-files-found: error

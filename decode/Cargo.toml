@@ -1,0 +1,27 @@
+[package]
+name = "vi-translator-decode"
+description = "The stream's picture decoders for VI Translator (PS5 and Xbox): OpenH264 on the CPU, or the graphics chip's (Media Foundation, VideoToolbox, VA-API)"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+
+# (a crate of its own so the decoders build and test without chiaki-ng and SDL: .github/workflows/ci.yml)
+
+[dependencies]
+# the picture: H.264, decoded on the CPU (Cisco's OpenH264, built from source), so its layout is known
+openh264 = "0.9"
+
+# Windows: the picture decoded on the graphics chip (Media Foundation on a D3D11 device), when the
+# player chooses it (Streaming → Video decoder); the version the app uses
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com"] }
+
+# (macOS: VideoToolbox, CoreMedia, CoreVideo and CoreFoundation are the system's own frameworks,
+# linked directly: src/vt.rs)
+
+# Linux: VA-API, with libva loaded when hardware decoding is chosen (dlopen, no link-time
+# dependency: the app still starts where libva or a graphics chip is missing). Its bindings, its
+# H.264/H.265 parsers and reference handling (cros-codecs') and its H.265 decoder are used; the
+# H.264 decoder is ours (src/vaapi.rs: a picture out as soon as it's decoded)
+[target.'cfg(target_os = "linux")'.dependencies]
+moq-vaapi = "0.2.1"

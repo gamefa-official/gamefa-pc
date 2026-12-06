@@ -1,0 +1,46 @@
+[package]
+name = "vi-translator-ffi"
+version.workspace = true
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "VI Translator's core for the phone apps: UniFFI bindings (Kotlin, Swift)"
+
+[lib]
+# libvi_translator_ffi.so (Android, through cargo-ndk), .a (iOS XCFramework), and the Rust library
+# for the bindings generator and tests
+crate-type = ["cdylib", "staticlib", "lib"]
+name = "vi_translator_ffi"
+
+[[bin]]
+# `cargo run -p vi-translator-ffi --bin uniffi-bindgen -- generate --library <lib> --language kotlin --out-dir <dir>`
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+default = []
+bindgen = ["uniffi/cli"]
+# the offline translator (ONNX Runtime): left out of the phone builds by default
+offline = ["vi-translator-core/offline"]
+
+[dependencies]
+anyhow = "1.0.104"
+uuid = { version = "1", features = ["v4"] }
+vi-translator-core = { path = ".." }
+# Xbox Remote Play's sign-in, consoles and session steps (the peer is the phone's libwebrtc), and
+# PS5 Remote Play's PSN sign-in and linking around each app's chiaki-ng
+vi-translator-xbox = { path = "../xbox" }
+vi-translator-psn = { path = "../psn" }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+serde_json = "1.0.154"
+uniffi = "0.32.2"
+
+# PaddleOCR for the game's pages where ONNX Runtime has a ready-made build (64-bit Android, iOS and
+# its Simulator on Apple chips): not 32-bit Android, whose app reads the pages with ML Kit
+[target.'cfg(all(target_os = "ios", target_arch = "aarch64"))'.dependencies]
+vi-translator-core = { path = "..", features = ["paddle"] }
+# (on Android with NNAPI: the phone's AI chip or GPU)
+# Gamefa (2026-12-04): not on Gamefa's Android for now: its ~31 MB of models (downloaded from GitHub) and ONNX Runtime
+# don't fit the phone's 60 MB the owner set; the pages read with ML Kit as before
+# [target.'cfg(all(target_os = "android", any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
+# vi-translator-core = { path = "..", features = ["paddle", "nnapi"] }
