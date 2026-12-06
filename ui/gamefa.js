@@ -808,7 +808,7 @@
   // ---- the guide's two tabs (Gamefa PC 0.1.61, owner 2026-12-04: "the first tab the app's info, update and sending a
   // report to support; the second the guides; much tidier"): each part belongs to one tab; a part opened from elsewhere
   // (a support answer, the subscription) brings its tab along
-  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
+  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-poll", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
   const gfGroup = (el) => (GF_APP_SECS.includes(el.id) || el.classList.contains("gf-in-app") ? "app" : "help");
   function gfGtab(name) {
     document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.classList.toggle("on", b.dataset.gtab === name));
@@ -1015,4 +1015,58 @@
     if (e.key !== "Escape" || document.body.dataset.tab !== "map") return;
     try { frame.contentWindow.gfBack && frame.contentWindow.gfBack(); } catch (x) {}
   });
+})();
+
+
+// Gamefa PC 0.1.77 (owner 2026-12-06: "«نظرسنجی»: which game is added to the translation next; the map's games; one vote a
+// member"): asked from the server when the section opens; the results after voting
+(() => {
+  const sec = document.getElementById("gf-sec-poll");
+  const box = document.getElementById("gamefa-poll");
+  if (!sec || !box) return;
+  const invoke = window.__TAURI__.core.invoke;
+  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  let asking = false;
+  function draw(j) {
+    const mine = j.mine || "";
+    let h = `<p style="font-weight:600;margin:0 0 8px">${esc(j.q)}</p>`;
+    if (!mine) {
+      h += `<p class="muted small">هر عضو فقط یک بار رأی می‌دهد و بعداً عوض نمی‌شود؛ بعد از رأی، نتیجه را می‌بینید.</p>`;
+      for (const o of j.options || []) h += `<button type="button" class="btn wide gf-vote" data-id="${esc(o.id)}" style="margin:6px 0">${esc(o.name)}</button>`;
+      h += `<p class="muted small" id="gf-poll-msg"></p>`;
+    } else {
+      const total = Math.max(1, j.total || 0);
+      h += `<p class="muted small">رأی شما ثبت شد ✓ ممنون! نتیجه تا الان (${j.total || 0} رأی):</p>`;
+      for (const o of j.options || []) {
+        const n = (j.counts || {})[o.id] || 0, pct = Math.round((100 * n) / total), me = o.id === mine;
+        h += `<div style="margin:8px 0"><div style="${me ? "font-weight:700" : ""}">${esc(o.name)}${me ? " (رأی شما)" : ""} · ${pct}٪</div>`
+          + `<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.1)"><div style="height:8px;border-radius:4px;width:${pct}%;background:${me ? "#e8264f" : "#8a7fa0"}"></div></div></div>`;
+      }
+    }
+    box.innerHTML = h;
+    box.querySelectorAll(".gf-vote").forEach((b) => {
+      let armed = false;
+      b.onclick = async () => {
+        // (two presses: the first asks, as the phone's «رأی می‌دهم»; no window.confirm in the app)
+        if (!armed) {
+          box.querySelectorAll(".gf-vote").forEach((x) => { x.textContent = x.textContent.replace(/ — .*$/, ""); });
+          armed = true;
+          b.textContent = b.textContent + " — دوباره بزنید تا رأی ثبت شود";
+          setTimeout(() => { armed = false; b.textContent = b.textContent.replace(/ — .*$/, ""); }, 6000);
+          return;
+        }
+        try { draw(await invoke("gamefa_poll", { vote: b.dataset.id })); }
+        catch (e) { const m = document.getElementById("gf-poll-msg"); if (m) m.textContent = String(e); }
+      };
+    });
+  }
+  async function load() {
+    if (asking) return;
+    asking = true;
+    box.innerHTML = `<p class="muted small">در حال گرفتن…</p>`;
+    try { draw(await invoke("gamefa_poll", { vote: null })); }
+    catch (e) { box.innerHTML = `<p class="muted small">${esc(e)}</p>`; }
+    asking = false;
+  }
+  sec.addEventListener("toggle", () => { if (sec.open) load(); });
 })();

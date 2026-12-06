@@ -130,6 +130,20 @@ pub fn support_history(token: &str) -> Result<serde_json::Value, String> {
     r.json::<serde_json::Value>().map_err(|e| e.to_string())
 }
 
+/// Gamefa PC 0.1.77 (owner 2026-12-06): «نظرسنجی»: gtr /poll (one vote a member; `vote` empty = only the poll).
+pub fn poll(token: &str, vote: &str) -> Result<serde_json::Value, String> {
+    let mut url = format!("{}/poll?key={}&v=pc-{}", vi_translator_core::gamefa_net::base(), token.trim(), crate::GAMEFA_VERSION.trim());
+    if !vote.is_empty() && vote.chars().all(|c| c.is_ascii_alphanumeric()) {
+        url.push_str("&vote=");
+        url.push_str(vote);
+    }
+    let r = reqwest::blocking::Client::new().get(url).timeout(Duration::from_secs(30)).send().map_err(|e| e.to_string())?;
+    if !r.status().is_success() {
+        return Err(format!("نظرسنجی نیامد (کد {})؛ دوباره امتحان کنید.", r.status().as_u16()));
+    }
+    r.json::<serde_json::Value>().map_err(|e| e.to_string())
+}
+
 pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
     let r = reqwest::blocking::Client::new()
         .get(format!("{}/replies?key={}", vi_translator_core::gamefa_net::base(), token.trim()))

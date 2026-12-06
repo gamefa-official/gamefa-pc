@@ -894,6 +894,11 @@
               </div>
             </div>
           </details>
+          <!-- Gamefa PC 0.1.77 (owner 2026-12-06): «نظرسنجی»: which game next (gtr /poll, one vote a member, the phone's too) -->
+          <details class="gf-sec" id="gf-sec-poll">
+            <summary><span class="gf-ico">🗳️</span><b>نظرسنجی</b><small>بازی بعدی ترجمه کدام باشد؟</small></summary>
+            <div class="gf-body"><div class="gamefa-box" id="gamefa-poll"><p class="muted small">در حال گرفتن…</p></div></div>
+          </details>
 
           <!-- Gamefa PC 0.1.29 (owner 2026-11-24): the subscription as gamefa.com says it -->
           <details class="gf-sec" id="gf-sec-subscription">
@@ -930,6 +935,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.1.77</b><ul><li>«درباره برنامه» › «نظرسنجی»: رأی بدهید بازی بعدی که به ترجمهٔ گیمفا اضافه می‌شود کدام باشد (هر عضو یک بار، با گوشی یا کامپیوتر؛ بعد از رأی نتیجه را می‌بینید).</li><li>«ناحیه‌های خواندن»: دو کلید ساده بالای فهرست، مثل گوشی: «هدف مأموریت و راهنمای بازی» و «پیام‌های گوشی، منوها و اعلان‌ها».</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.76</b><ul><li>اگر درایور کارت گرافیک Vulkan ندارد، «شروع بازی» به‌جای خطای «vulkan-1.dll» توضیح فارسی و راه درست کردن را نشان می‌دهد (و در سؤال‌های متداول).</li><li>راهنما: زبانهٔ «برنامه» حالا «درباره برنامه» است.</li><li>نقشه: «دسته‌ها» حالا «آیتم‌ها» است؛ باز شدن یک پنل بقیه را می‌بندد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.75</b><ul><li>راهنما: سؤال‌های متداول تازه: PS5 پیدا نمی‌شود، ریموت ضعیف، زیرنویس روی تلویزیون و تلویزیون ال‌جی، مصرف اینترنت، آیدی PSN.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.74</b><ul><li>راهنما: سؤال‌های متداول تازه: خطای CE-110032-7، هات‌اسپات گوشی، و آیفون.</li></ul></div>
@@ -1013,9 +1019,12 @@
 
         <div class="tab hidden" id="tab-areas">
           <div class="lock-note" data-lock></div>
+          <!-- Gamefa PC 0.1.77 (as the phone's 0.5.13, F129-F133): two switches that turn the same read areas on and off below -->
           <div class="gamefa-box" id="gf-more-box" style="padding-top:10px">
-            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-more" class="en" /> ترجمهٔ گوشی و منوهای بازی</label>
-            <p class="muted small" style="margin:6px 0 0">پیش‌فرض فقط زیرنویس بازی و خط مأموریت زیر آن ترجمه می‌شود. با روشن کردن این گزینه پیام‌های گوشی (پیامک)، منوی توقف، اعلان‌های بازی و «کشته شدید» هم ترجمه می‌شوند.</p>
+            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-info" class="en" /> هدف مأموریت و راهنمای بازی</label>
+            <p class="muted small" style="margin:6px 0 10px">خط هدف مأموریت زیر زیرنویس، کارت مأموریت و پیام‌های راهنمای بازی (پیش‌فرض روشن).</p>
+            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-more" class="en" /> پیام‌های گوشی، منوها و اعلان‌ها</label>
+            <p class="muted small" style="margin:6px 0 0">پیام‌های گوشی (پیامک)، اعلان‌ها، کارت ماشین، منوی توقف و «کشته شدید» (پیش‌فرض خاموش؛ ممکن است زیرنویس کمی دیرتر برسد). هر کدام را جدا هم می‌توانید در «ناحیه‌های خواندن» پایین روشن یا خاموش کنید.</p>
           </div>
           <h3 data-i18n>Read areas</h3>
           <p class="muted" data-i18n>Each area is read separately. Position and size are a percentage of the window, so they stay right if the window is resized.</p>

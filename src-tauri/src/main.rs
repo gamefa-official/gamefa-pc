@@ -629,6 +629,18 @@ async fn gamefa_support_history(webview: tauri::Webview, state: tauri::State<'_,
     tauri::async_runtime::spawn_blocking(move || gamefa::support_history(&token)).await.map_err(|e| e.to_string())?
 }
 
+/// Gamefa PC 0.1.77: the poll of «درباره برنامه» (gtr /poll), with this member's vote when `vote` is given.
+#[tauri::command]
+async fn gamefa_poll(webview: tauri::Webview, state: tauri::State<'_, AppState>, vote: Option<String>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    let vote = vote.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || gamefa::poll(&token, &vote)).await.map_err(|e| e.to_string())?
+}
+
 /// Gamefa PC 0.1.17: an answer read (kept on this PC by the page; the server stops sending it).
 #[tauri::command]
 async fn gamefa_reply_seen(webview: tauri::Webview, state: tauri::State<'_, AppState>, id: i64) -> Result<(), String> {
@@ -1962,7 +1974,7 @@ fn main() {
         })
         .plugin(hotkey::plugin())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now,
+        .invoke_handler(tauri::generate_handler![gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_pack_now,
             gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto, app_version, dev_build, has_offline, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, page_options, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear])
         .setup(move |app| {
             gamefa_start::STARTED.store(true, std::sync::atomic::Ordering::SeqCst);
