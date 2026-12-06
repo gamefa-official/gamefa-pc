@@ -1136,3 +1136,25 @@
   document.getElementById("gamefa-xbox-use")?.addEventListener("click", () => pick("xbox", true));
   document.getElementById("gamefa-sony-use")?.addEventListener("click", () => pick("ps5", true));
 })();
+
+// Gamefa Test 0.2.6 (owner 2026-12-06: "a button for the picture that puts the settings back: 1080, 30 frames, the
+// smoothest picture"): the stream's settings as recommended, in one press (the stream starts again by itself)
+(() => {
+  const b = document.getElementById("gf-pic-reset");
+  if (!b) return;
+  b.addEventListener("click", () => {
+    if (typeof cfg === "undefined" || !cfg) return;
+    Object.assign(cfg, {
+      ps5_resolution: 1080, stream_fps: 30, stream_bitrate_kbps: 0, stream_codec: "h264", stream_decoder: "hardware",
+      stream_read_fps: 0, stream_threaded: false, stream_fast_recovery: false, stream_stats: false, xbox_resolution: 1, preview_fps: 30,
+    });
+    save(false);
+    try { renderStreaming(); } catch (e) {}
+    try { renderTiming(); } catch (e) {}
+    const res = document.getElementById("gamefa-ps5-res"), fps = document.getElementById("gamefa-ps5-fps");
+    if (res) res.value = "1080";
+    if (fps) fps.value = "30";
+    const msg = document.getElementById("gf-pic-reset-msg");
+    if (msg) msg.textContent = "✓ برگشت: 1080p، ۳۰ فریم، کارت گرافیک. بازی چند ثانیه دوباره وصل می‌شود.";
+  });
+})();

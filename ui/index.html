@@ -43,6 +43,7 @@
     /* Gamefa Test 0.2.2 (owner 2026-12-06): «منبع» in four tabs, each showing only its own part */
     .gf-src-tabs { display: flex; gap: 6px; direction: rtl; margin: 0 0 14px; padding: 4px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line, #0003); }
     .gf-src-tabs button { flex: 1; white-space: nowrap; font-size: 13px; padding: 9px 4px; border-radius: 9px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: bold; cursor: pointer; }
+    .gf-reset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; direction: rtl; margin: -6px 0 14px; }
     .gf-adv > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
     .gf-adv[open] > summary { margin-bottom: 4px; }
     .gf-src-tabs button.on { background: #ec204b; color: #fff; }
@@ -423,6 +424,11 @@
           </div>
           <!-- Gamefa Test 0.2.4 (owner 2026-12-06: the stream's settings and «کیفیت تصویر» were two places for one thing): the
                stream's other settings (VI's «استریم») folded under the PS5 / Xbox box; resolution and frames only in «کیفیت تصویر» -->
+          <!-- Gamefa Test 0.2.6 (owner 2026-12-06: "a button that puts the picture back: 1080, 30 frames, the smoothest") -->
+          <div class="gf-reset-row" data-gfsrc="ps5 xbox">
+            <button id="gf-pic-reset" class="gamefa-btn gamefa-btn-mid">بازگشت به تنظیمات پیشنهادی تصویر</button>
+            <span class="muted small" id="gf-pic-reset-msg">1080p، ۳۰ فریم، کارت گرافیک: روان‌ترین حالت</span>
+          </div>
           <details class="gamefa-box gf-adv" data-gfsrc="ps5 xbox">
             <summary>تنظیمات پیشرفتهٔ تصویر</summary>
             <p class="muted small">برای بیشتر بازیکن‌ها لازم نیست. اگر تصویر می‌پرد یا کند است: «نرخ بیت استریم» را کمتر کنید و «رمزگشای ویدیو» روی «سخت‌افزاری (GPU)» باشد.</p>
@@ -1041,6 +1047,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.2.6</b><ul><li>دکمهٔ «بازگشت به تنظیمات پیشنهادی تصویر» زیر PS5 و Xbox: با یک بار زدن 1080p، ۳۰ فریم و کارت گرافیک (روان‌ترین حالت).</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.5</b><ul><li>زیرنویس فارسی دیگر چشمک نمی‌زند: بین دو جمله خالی نمی‌شود و هر جمله دست‌کم ۰٫۶ ثانیه می‌ماند.</li><li>متن نمونهٔ پیش‌نمایش ظاهر زیرنویس فارسی شد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.4</b><ul><li>«منبع» ساده‌تر: کیفیت تصویر فقط زیر ریموت PS5، و بقیهٔ تنظیم‌های تصویر در «تنظیمات پیشرفتهٔ تصویر».</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.3</b><ul><li>بازی PS5 به‌طور پیش‌فرض با ۳۰ فریم پخش می‌شود (GTA VI خودش ۳۰ فریم است): شبکه و کامپیوتر کمتر تحت فشار، تصویر پایدارتر.</li></ul></div>
