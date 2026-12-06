@@ -13,7 +13,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// The player's window title: the source's value, read by the window capture.
-pub const TITLE: &str = "Xbox — VI Translator";
+pub const TITLE: &str = "Xbox — Gamefa";
 const LABEL: &str = "xbox";
 /// Microsoft's player, at its remote play (console) page (www.xbox.com/play/consoles leads there).
 const URL: &str = "https://play.xbox.com/remoteplay";

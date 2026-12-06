@@ -1969,7 +1969,8 @@ function renderTiming() {
 // setting it starts with changes (stream.rs).
 let STREAM_ITEMS = [];
 function renderStreaming() {
-  renderItems("stream-form", STREAM_ITEMS);
+  // (Gamefa 0.2.4: the PS5's resolution and frames are in «کیفیت تصویر» under the PS5, not here a second time)
+  renderItems("stream-form", STREAM_ITEMS.filter((it) => !["ps5_resolution", "stream_fps"].includes(it.key)));
 }
 
 // Each read area's and game page's text reader, chosen on its own item (the core's settings schema: `readers`, its

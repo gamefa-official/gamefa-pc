@@ -43,6 +43,8 @@
     /* Gamefa Test 0.2.2 (owner 2026-12-06): «منبع» in four tabs, each showing only its own part */
     .gf-src-tabs { display: flex; gap: 6px; direction: rtl; margin: 0 0 14px; padding: 4px; border-radius: 12px; background: rgba(255,255,255,.04); border: 1px solid var(--line, #0003); }
     .gf-src-tabs button { flex: 1; white-space: nowrap; font-size: 13px; padding: 9px 4px; border-radius: 9px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: bold; cursor: pointer; }
+    .gf-adv > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
+    .gf-adv[open] > summary { margin-bottom: 4px; }
     .gf-src-tabs button.on { background: #ec204b; color: #fff; }
     #tab-source[data-gfsrc-on="ps5"] [data-gfsrc]:not([data-gfsrc~="ps5"]),
     #tab-source[data-gfsrc-on="xbox"] [data-gfsrc]:not([data-gfsrc~="xbox"]),
@@ -419,6 +421,13 @@
             </div>
             <p class="muted small" id="gamefa-xbox-msg"></p>
           </div>
+          <!-- Gamefa Test 0.2.4 (owner 2026-12-06: the stream's settings and «کیفیت تصویر» were two places for one thing): the
+               stream's other settings (VI's «استریم») folded under the PS5 / Xbox box; resolution and frames only in «کیفیت تصویر» -->
+          <details class="gamefa-box gf-adv" data-gfsrc="ps5 xbox">
+            <summary>تنظیمات پیشرفتهٔ تصویر</summary>
+            <p class="muted small">برای بیشتر بازیکن‌ها لازم نیست. اگر تصویر می‌پرد یا کند است: «نرخ بیت استریم» را کمتر کنید و «رمزگشای ویدیو» روی «سخت‌افزاری (GPU)» باشد.</p>
+            <div class="form" id="stream-form"></div>
+          </details>
           <div data-gfsrc="pc card">
           <h3 data-i18n>Picture source</h3>
           <p class="muted" data-i18n>A window (only that window is read, even when covered), a capture card, or a source in OBS.</p>
@@ -506,10 +515,6 @@
           <div class="form" id="timing-form"></div>
 
           <!-- Remote Play's stream (PS5 and Xbox in the app): the core's settings schema, section "streaming" -->
-          <div data-gfsrc="ps5 xbox">
-          <h3 data-i18n>Streaming</h3>
-          <div class="form" id="stream-form"></div>
-          </div>
         </div>
 
         <!-- where the translations are shown besides the PC: a TV, other devices, OBS -->
@@ -1036,10 +1041,11 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.2.4</b><ul><li>«منبع» ساده‌تر: کیفیت تصویر فقط زیر ریموت PS5، و بقیهٔ تنظیم‌های تصویر در «تنظیمات پیشرفتهٔ تصویر».</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.3</b><ul><li>بازی PS5 به‌طور پیش‌فرض با ۳۰ فریم پخش می‌شود (GTA VI خودش ۳۰ فریم است): شبکه و کامپیوتر کمتر تحت فشار، تصویر پایدارتر.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.2</b><ul><li>تصویر PS5 و Xbox به‌طور پیش‌فرض با کارت گرافیک باز می‌شود: بازی روان‌تر و پایدارتر.</li><li>زیرنویس فارسی دیگر یک لحظه نمی‌آید و نمی‌پرد: هر جمله دست‌کم ۰٫۴ ثانیه روی صفحه می‌ماند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.1</b><ul><li>نسخهٔ آزمایشی: زبانهٔ «Debug» (پخش یک ویدیو به‌جای تصویر بازی، برای امتحان ترجمه بدون PS5).</li></ul></div>
-                <div class="gf-ch"><b dir="ltr">0.2.0</b><ul><li>برنامه بر پایهٔ نسخهٔ تازهٔ VI Translator (۲.۰.۵) ساخته شد: خواندن دقیق‌تر زیرنویس و منوها، و رفع چند مشکل که ترجمه را تا باز کردن دوبارهٔ برنامه متوقف می‌کرد.</li><li>ریموت PS5 حالا داخل خود برنامه است: بدون پنجرهٔ جدا و بدون دانلود برنامهٔ ریموت؛ تصویر بازی در زبانهٔ «بازی» و زیرنویس فارسی روی همان.</li></ul></div>
+                <div class="gf-ch"><b dir="ltr">0.2.0</b><ul><li>برنامه از نو ساخته شد: خواندن دقیق‌تر زیرنویس و منوها، و رفع چند مشکل که ترجمه را تا باز کردن دوبارهٔ برنامه متوقف می‌کرد.</li><li>ریموت PS5 حالا داخل خود برنامه است: بدون پنجرهٔ جدا و بدون دانلود برنامهٔ ریموت؛ تصویر بازی در زبانهٔ «بازی» و زیرنویس فارسی روی همان.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.78</b><ul><li>«پیدا کردن حساب» (آیدی PSN): تا یک دقیقه منتظر جواب سونی می‌ماند و اگر دیر شد، به‌جای «اینترنت را بررسی کنید» دلیل درست را می‌گوید.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.77</b><ul><li>«درباره برنامه» › «نظرسنجی»: رأی بدهید بازی بعدی که به ترجمهٔ گیمفا اضافه می‌شود کدام باشد (هر عضو یک بار، با گوشی یا کامپیوتر؛ بعد از رأی نتیجه را می‌بینید).</li><li>«ناحیه‌های خواندن»: دو کلید ساده بالای فهرست، مثل گوشی: «هدف مأموریت و راهنمای بازی» و «پیام‌های گوشی، منوها و اعلان‌ها».</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.1.76</b><ul><li>اگر درایور کارت گرافیک Vulkan ندارد، «شروع بازی» به‌جای خطای «vulkan-1.dll» توضیح فارسی و راه درست کردن را نشان می‌دهد (و در سؤال‌های متداول).</li><li>راهنما: زبانهٔ «برنامه» حالا «درباره برنامه» است.</li><li>نقشه: «دسته‌ها» حالا «آیتم‌ها» است؛ باز شدن یک پنل بقیه را می‌بندد.</li></ul></div>
