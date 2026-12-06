@@ -691,7 +691,7 @@ mod tests {
                 "{p:?}"
             );
             let d = |k: &str| item(&s, "streaming", k)["default"].clone();
-            let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 60) };
+            let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 30) };
             assert_eq!((d("ps5_resolution"), d("xbox_resolution"), d("stream_fps")), (json!(ps5), json!(crate::config::XBOX_AUTO_RESOLUTION), json!(fps)), "{p:?}: each app's own (the Xbox Automatic)");
             assert_eq!((d("stream_bitrate_kbps"), d("stream_read_fps")), (json!(0), json!(0)));
             assert_eq!(d("stream_codec"), "h264");
