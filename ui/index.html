@@ -12,7 +12,7 @@
        stylesheets and the theme (the window itself is dark too: backgroundColor in tauri.conf.json) */
     html, body { background: #0f1115; }
     /* Gamefa: Persian only, gamefa's server only */
-    .gamefa-hidden, #ui-lang, .glance button[data-go="translator"] { display: none !important; }
+    .gamefa-hidden, #ui-lang, #ps5-panel, .glance button[data-go="translator"] { display: none !important; }
     .gamefa-gate { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: #0f1115; direction: rtl; }
     .gamefa-gate[hidden] { display: none; }
     .gamefa-gate-card { width: min(440px, 92vw); background: #181b22; border: 1px solid #262b35; border-radius: 18px; padding: 28px 24px; text-align: center; color: #e9ecf1; }
@@ -395,6 +395,16 @@
               <select id="gamefa-ps5-res"><option value="1080">1080p (بهترین)</option><option value="720">720p (شبکهٔ ضعیف)</option></select>
               <select id="gamefa-ps5-fps"><option value="30">۳۰ فریم (GTA VI)</option><option value="60">۶۰ فریم</option></select>
             </div>
+          </div>
+          <!-- W4 (owner 2026-12-06): Xbox inside the app (the app's own player, sign-in with a code; no window of its own) -->
+          <div class="gamefa-box" id="gamefa-xbox">
+            <b>🎮 اتصال به Xbox</b>
+            <p class="muted small">بازی Xbox داخل خود گیمفا: یک بار با کد کوتاه وارد حساب مایکروسافت شوید (بدون رمز در برنامه) و Xbox خود را انتخاب کنید؛ بعد هر بار فقط «شروع بازی Xbox». دسته را به همین کامپیوتر وصل کنید.</p>
+            <div class="row">
+              <button id="gamefa-xbox-use" class="gamefa-btn gamefa-btn-mid">ریموت Xbox داخل گیمفا</button>
+              <button id="gamefa-xbox-play" class="btn">شروع بازی Xbox</button>
+            </div>
+            <p class="muted small" id="gamefa-xbox-msg"></p>
           </div>
           <!-- Gamefa PC 0.1.21 (owner 2026-11-23): the translation's source, offline or online -->
           <div class="gamefa-box" id="gamefa-source-box">
@@ -801,15 +811,17 @@
           </details>
 
           <details class="gf-sec" id="gf-sec-xbox">
-            <summary><span class="gf-ico">❎</span><b>Xbox</b><small>بازی Xbox روی کامپیوتر، با برنامهٔ Xbox یا کارت کپچر</small></summary>
+            <summary><span class="gf-ico">❎</span><b>Xbox</b><small>بازی Xbox داخل گیمفا با ورود با کد، یا کارت کپچر</small></summary>
             <div class="gf-body">
               <ol>
-                <li>برنامهٔ <b>Xbox</b> را در ویندوز باز کنید. با همان حساب مایکروسافت وارد شوید. کنسول را انتخاب کنید و روی <b>Remote play</b> بزنید. روی کنسول به این مسیر بروید: Settings › Devices &amp; connections › Remote features › <b>Enable remote features</b>.</li>
-                <li>در گیمفا به مسیر «راه‌اندازی» › «منبع» › «منبع تصویر» بروید و پنجرهٔ <b>Xbox</b> را انتخاب کنید.</li>
-                <li>دستهٔ Xbox را با کابل یا بلوتوث به کامپیوتر وصل کنید.</li>
+                <li>روی Xbox یک بار: Settings › Devices &amp; connections › Remote features › <b>Enable remote features</b>، و در Settings › General › Power options حالت <b>Sleep</b> را انتخاب کنید (تا برنامه بتواند Xbox را بیدار کند).</li>
+                <li>در گیمفا «راه‌اندازی» › «منبع» › بخش <b>«اتصال به Xbox»</b> روی <b>«ریموت Xbox داخل گیمفا»</b> بزنید.</li>
+                <li>«دریافت کد» را بزنید، صفحهٔ مایکروسافت را (روی همین کامپیوتر یا گوشی) باز کنید و کد را بنویسید. رمز حساب در گیمفا نوشته نمی‌شود.</li>
+                <li>Xbox خود را از فهرست انتخاب کنید. با همان حساب مایکروسافت روی Xbox وارد شده باشید.</li>
+                <li>دستهٔ Xbox را با کابل یا بلوتوث به کامپیوتر وصل کنید و «شروع بازی Xbox» را بزنید: تصویر در زبانهٔ «بازی» می‌آید و زیرنویس فارسی روی همان.</li>
               </ol>
-              <p>راه دیگر: استفاده از کارت کپچر (بخش «کارت کپچر و OBS»).</p>
-              <p class="muted small">اگر برنامهٔ Xbox وصل نشد: ممکن است ریموت پلی ایکس‌باکس از ایران بسته باشد. همان راهی که برای بازی آنلاین ایکس‌باکس دارید (DNS یا VPN روی مودم) را روشن کنید.</p>
+              <p>راه‌های دیگر: پخش‌کنندهٔ وب مایکروسافت (در همان بخش)، یا کارت کپچر (بخش «کارت کپچر و OBS»؛ برای Xbox بدون اینترنت هم همین راه است).</p>
+              <p class="muted small">اگر وصل نشد: ممکن است ریموت پلی ایکس‌باکس از ایران بسته باشد. همان راهی که برای بازی آنلاین ایکس‌باکس دارید (DNS یا VPN روی مودم) را روشن کنید.</p>
             </div>
           </details>
 

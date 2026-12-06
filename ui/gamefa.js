@@ -594,6 +594,35 @@
     setMode("play");
     if (e.payload) setFullscreen(true);
   });
+  // W4 (owner 2026-12-06): Xbox inside the app: the source becomes the app's own Xbox player, whose panel (sign-in with
+  // a code, the console) shows under it; «شروع بازی Xbox»: Play, full screen
+  const xboxSource = async () => {
+    const src = await invoke("list_sources").catch(() => null);
+    if (!src || !src.xbox_native) { $g("gamefa-xbox-msg").textContent = "ریموت Xbox روی این کامپیوتر در دسترس نیست."; return false; }
+    const sel = document.getElementById("window_title");
+    if (sel.value !== src.xbox_native) {
+      if (![...sel.options].some((o) => o.value === src.xbox_native)) sel.add(new Option("Xbox", src.xbox_native));
+      sel.value = src.xbox_native;
+      sel.dispatchEvent(new Event("change"));
+    }
+    return true;
+  };
+  $g("gamefa-xbox-use").onclick = async () => {
+    if (await xboxSource()) {
+      $g("gamefa-xbox-msg").textContent = "زیر بخش «منبع» قدم‌ها آمد: «دریافت کد» را بزنید و بعد Xbox را انتخاب کنید.";
+      document.getElementById("xbox-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  };
+  $g("gamefa-xbox-play").onclick = async () => {
+    if (!(await xboxSource())) return;
+    const st = await invoke("xbox_status").catch(() => null);
+    if (!st || !st.signed_in || !st.console) {
+      $g("gamefa-xbox-msg").textContent = "اول «ریموت Xbox داخل گیمفا» را بزنید، با کد وارد شوید و Xbox را انتخاب کنید.";
+      return;
+    }
+    setMode("play");
+    setFullscreen(true);
+  };
   $g("gamefa-ps5-start").onclick = () => startGame(true);
   $g("gamefa-ps5-start-small").onclick = () => startGame(false);
   $g("gamefa-ps5-forget").onclick = async () => {
