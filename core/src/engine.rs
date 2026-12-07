@@ -552,7 +552,8 @@ const ENDED_KEEP: Duration = Duration::from_secs(3600);
 const MIN_SHOW: Duration = Duration::from_millis(600);
 /// Gamefa (owner 2026-12-06: "no flicker, no blinking"; fast talk): a line whose English has gone stays this much longer
 /// when no next line is ready yet, so one line follows the next with no empty moment between them (a blink)
-const GAP_HOLD: Duration = Duration::from_millis(600);
+// (2026-12-07, owner: "it still blinks": 1 s, with the drop-out floor at 500 ms)
+const GAP_HOLD: Duration = Duration::from_millis(1000);
 
 impl Presenter {
     /// A translation is ready; false (dropped) when its line was cleared by a page meanwhile.
@@ -632,6 +633,10 @@ impl Presenter {
 
 /// The shortest time between two readings (ms): about a frame of a 60 fps capture.
 pub const MIN_INTERVAL_MS: u64 = 16;
+
+/// Gamefa: the areas other than the subtitles are read once every this many rounds (see the read loop)
+const AREA_EVERY: u64 = 3;
+static AREA_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// An area whose lines stack up, read in parts from the bottom (`grown`: its whole height,
 /// `stack_grown`): the area itself first, where line 1 and the next two are, then a band of about
@@ -802,7 +807,8 @@ mod presenter_tests {
         p.ended(A, 1, t + ms(3000)); // English was up 3 s
         assert_eq!(p.tick(t + ms(3100)), vec![]); // Arabic only up 2.5 s: stays
         assert_eq!(p.tick(t + ms(3590)), vec![]);
-        assert_eq!(p.tick(t + ms(3600)), vec![Act::Hide { area: A.into() }]); // 3 s after it appeared
+        assert_eq!(p.tick(t + ms(3600)), vec![]); // (Gamefa: GAP_HOLD after its English, 1 s)
+        assert_eq!(p.tick(t + ms(4000)), vec![Act::Hide { area: A.into() }]);
     }
 
     #[test]
@@ -914,7 +920,7 @@ mod presenter_tests {
         p.ended(A, 1, t + ms(3000));
         // (Gamefa: GAP_HOLD after its English, no blink before a next line; not the 600 ms it took on top)
         assert!(p.tick(t + ms(3001)).is_empty());
-        assert_eq!(p.tick(t + ms(3601)), vec![Act::Hide { area: A.into() }]);
+        assert_eq!(p.tick(t + ms(4001)), vec![Act::Hide { area: A.into() }]);
         // stacked: a line joined at 5 s (no end told for the block up), the new block's translation
         // replaces it when ready; the new block's English gone ends the old one too if it never came
         p.ready(A, 2, t + ms(4000));
@@ -922,7 +928,7 @@ mod presenter_tests {
         assert!(p.tick(t + ms(5050)).is_empty()); // (seq 3 seen at 5 s: no end for 2)
         p.ended(A, 3, t + ms(5500)); // seq 3's English gone before its translation came
         assert!(p.tick(t + ms(5501)).is_empty());
-        assert_eq!(p.tick(t + ms(6101)), vec![Act::Hide { area: A.into() }]);
+        assert_eq!(p.tick(t + ms(6501)), vec![Act::Hide { area: A.into() }]);
     }
 
     #[test]
@@ -2111,7 +2117,15 @@ impl Reader {
             let sub_band: Option<(f64, String)> = c.areas.iter().find(|a| a.enabled && a.centered_only).and_then(|a| {
                 states.get(&a.id).map(|s| (a.y.clamp(0.0, 1.0), format!("{} {}", s.current, s.candidate).to_lowercase()))
             });
+            // (Gamefa, owner 2026-12-07: "15-20% CPU on a strong PC"; every enabled area is read one after another each
+            // round, so a dozen areas made every round, and the subtitles, slower: the subtitles every round, every other
+            // area (phone, cards, notices…) every AREA_EVERY rounds: they stay up for seconds. A page keeps its own areas.)
+            let round = AREA_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let other_now = kept.is_some() || round % AREA_EVERY == 0;
             for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
+                if !other_now && !(area_cfg.centered_only || area_cfg.id == "subtitles") {
+                    continue;
+                }
                 // (GTA VI's help box: read and drawn above, as the bubble is)
                 if area_cfg.id == "help" && c.game() == "gta6" {
                     continue;
@@ -3985,7 +3999,8 @@ fn hide_screen(sink: &dyn Sink, shared: &Live, latest: &Mutex<HashMap<String, u6
 /// now and then (bright ground behind it, the text fading, a frame the stream dropped); ended after
 /// 100 ms, it came back as a new line that had to settle again, and a short subtitle could be gone
 /// before its translation, which the memory had, was shown.
-pub(crate) const DROPOUT_FLOOR_MS: u64 = 250;
+// (Gamefa 2026-12-07, owner: "the blinking"): 500 ms, a subtitle missed a moment no longer ends and comes back
+pub(crate) const DROPOUT_FLOOR_MS: u64 = 500;
 
 /// When an area's English counts as gone: lines that stack up after the dropout floor at least; an
 /// instruction stays up and is read over every kind of ground: 350 ms at least.
@@ -3999,7 +4014,7 @@ mod english_color_tests {
     fn a_short_dropout_never_ends_a_line() {
         // the old default, 100 ms: a subtitle missed for a moment stays up
         assert_eq!(super::clear_ms_for(true, 100), super::DROPOUT_FLOOR_MS);
-        assert_eq!(super::clear_ms_for(true, 300), 300);
+        assert_eq!(super::clear_ms_for(true, 300), super::DROPOUT_FLOOR_MS);
         assert_eq!(super::clear_ms_for(false, 100), 350);
         assert_eq!(super::clear_ms_for(false, 900), 900);
     }

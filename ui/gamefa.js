@@ -1169,3 +1169,59 @@
     if (msg) msg.textContent = "✓ برگشت: 1080p، ۳۰ فریم، کارت گرافیک. بازی چند ثانیه دوباره وصل می‌شود.";
   });
 })();
+
+// Gamefa (owner 2026-12-07: "a button in every part of the settings, that puts it back to the default: whoever changed
+// something can go back"): at the bottom of each settings tab; pressed twice (no dialog), then the window reloads with
+// the app's own settings for that part (gamefa_reset). Keys, the account and the console stay.
+(() => {
+  const tabs = { source: "source", show: "show", profile: "areas", areas: "areas", pages: "areas" };
+  const what = {
+    source: "تصویر، استریم و سرعت خواندن",
+    show: "جا، اندازه و ظاهر زیرنویس فارسی",
+    areas: "پروفایل بازی، ناحیه‌های خواندن و صفحه‌های بازی (همه روشن)",
+  };
+  for (const [tab, part] of Object.entries(tabs)) {
+    const el = document.getElementById("tab-" + tab);
+    if (!el) continue;
+    const box = document.createElement("div");
+    box.className = "gf-reset";
+    box.style.cssText = "margin:22px 0 8px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08)";
+    const b = document.createElement("button");
+    b.className = "gamefa-btn gamefa-btn-mid";
+    b.type = "button";
+    b.textContent = "بازگشت این بخش به تنظیمات پیش‌فرض";
+    const msg = document.createElement("p");
+    msg.className = "muted small";
+    msg.textContent = "فقط این بخش برمی‌گردد: " + what[part] + ".";
+    let armed = 0;
+    b.addEventListener("click", async () => {
+      if (Date.now() - armed > 5000) {
+        armed = Date.now();
+        b.textContent = "مطمئنید؟ برای برگرداندن دوباره بزنید";
+        setTimeout(() => { if (Date.now() - armed >= 5000) b.textContent = "بازگشت این بخش به تنظیمات پیش‌فرض"; }, 5100);
+        return;
+      }
+      b.disabled = true;
+      try {
+        await window.__TAURI__.core.invoke("gamefa_reset", { section: part });
+        sessionStorage.setItem("gf-reset-done", tab);
+        location.reload();
+      } catch (e) {
+        b.disabled = false;
+        msg.textContent = "برنگشت: " + e;
+      }
+    });
+    box.append(b, msg);
+    el.append(box);
+  }
+  // (after the reload: back on the same tab, with a word that it worked)
+  const done = sessionStorage.getItem("gf-reset-done");
+  if (done) {
+    sessionStorage.removeItem("gf-reset-done");
+    setTimeout(() => {
+      document.querySelector(`.tabs button[data-tab="${done}"]`)?.click();
+      const m = document.querySelector("#tab-" + done + " .gf-reset p");
+      if (m) m.textContent = "✓ این بخش به تنظیمات پیش‌فرض برگشت.";
+    }, 600);
+  }
+})();
