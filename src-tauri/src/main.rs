@@ -75,7 +75,7 @@ const FOLDER: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
 /// Gamefa PC's own version (GAMEFA_VERSION; the workspace's stays vi-translator's, for its server's layout updates)
 pub(crate) const GAMEFA_VERSION: &str = include_str!("../../GAMEFA_VERSION");
 /// gamefa's translation and dub server (gtr)
-const GAMEFA_SERVER: &str = "https://app.gamefa.com";
+const GAMEFA_SERVER: &str = "https://app.diginoy.com";
 /// Where earlier versions kept their files (newest first): moved over on first start.
 const OLD_NAMES: [(&str, &str); 2] = [("com.gta6translator.app", "GTA 6 Translator"), ("com.arabicsubs.app", "Arabic Subs")];
 
@@ -657,7 +657,7 @@ async fn gamefa_update_check(app: AppHandle, webview: tauri::Webview, state: tau
             return Ok(serde_json::json!({ "latest": true, "version": GAMEFA_VERSION.trim() }));
         };
         *found.lock().unwrap() = Some(u.clone());
-        updater::download(&u, &data).map_err(|_| "دانلود نسخهٔ تازه انجام نشد (یا امضای گیمفا را نداشت)؛ دوباره بزنید یا فایل نصب را از app.gamefa.com بگیرید.".to_string())?;
+        updater::download(&u, &data).map_err(|_| "دانلود نسخهٔ تازه انجام نشد (یا امضای گیمفا را نداشت)؛ دوباره بزنید یا فایل نصب را از gamefa.net/app بگیرید.".to_string())?;
         let _ = app.emit("gamefa-update", serde_json::json!({ "version": u.version, "ready": true }));
         Ok(serde_json::json!({ "version": u.version, "ready": true }))
     })

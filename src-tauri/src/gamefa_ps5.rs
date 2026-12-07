@@ -101,7 +101,7 @@ pub fn chiaki_exe(data: &Path) -> PathBuf {
 }
 
 /// gamefa's description of the current gamefa-chiaki build: {version, url, sha256, size, sig}
-const CHIAKI_JSON: &str = "https://play.gamefa.com/gtr/dl/chiaki.json";
+const CHIAKI_JSON: &str = "https://app.diginoy.com/dl/chiaki.json";
 
 /// gamefa-chiaki's description on gamefa's server (chiaki.json).
 fn chiaki_json(c: &reqwest::blocking::Client) -> Result<serde_json::Value, String> {

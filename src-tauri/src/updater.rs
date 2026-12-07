@@ -21,7 +21,7 @@ use crate::config::Config;
 const RELEASES: &str = "https://api.github.com/repos/vi-translator/vi-translator-desktop/releases/latest";
 /// Gamefa (owner 2026-11-22: "the Windows app updates itself too"): the newest Gamefa PC is described on gamefa's
 /// game server (~/.gamefa-translator/send-pc.sh writes it): {"version","url","mirror","sig","sha256","notes"}
-const GAMEFA_PC_JSON: &str = "https://play.gamefa.com/gtr/dl/pc.json";
+const GAMEFA_PC_JSON: &str = "https://app.diginoy.com/dl/pc.json";
 /// The Ed25519 key Gamefa PC's files are signed with (its private half only in ~/.gamefa-translator/pc-update-key.pem)
 const GAMEFA_KEY: &str = "zupP7gF0zYAKcTrbNXFzi3+6MZzGfgjX1KWhcjKplrc=";
 /// Ed25519 public key that release files are signed with, and the check (in the core: page
@@ -134,7 +134,7 @@ pub fn gamefa_newer(j: &serde_json::Value, current: &str) -> Option<Update> {
     Some(Update {
         version: v.to_string(),
         notes: j["notes"].as_str().unwrap_or("").chars().take(2000).collect(),
-        page: "https://app.gamefa.com/".into(),
+        page: "https://gamefa.net/app/".into(),
         app_bundle: false,
         url: j["url"].as_str()?.to_string(),
         sig_url: j["mirror"].as_str().unwrap_or("").to_string(),

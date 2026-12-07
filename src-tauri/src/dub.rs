@@ -16,7 +16,7 @@ use sha1::{Digest, Sha1};
 /// where the voices are: the game server first (nearer the players), then gamefa's server as it is now (app.gamefa.com,
 /// or app.diginoy.com while the first does not answer: Gamefa PC 0.1.39)
 fn audio_bases() -> [String; 2] {
-    ["https://play.gamefa.com/gtr/audio/".to_string(), format!("{}/audio/", vi_translator_core::gamefa_net::base())]
+    [format!("{}/audio/", vi_translator_core::gamefa_net::base()), "https://play.gamefa.com/gtr/audio/".to_string()]
 }
 /// gtr 0.30.2's VOICE_REV: the voices without their silence, under the same names (a new address past any cache)
 const VOICE_REV: u32 = 4;

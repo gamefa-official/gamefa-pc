@@ -98,7 +98,7 @@ pub fn auto_update(data: &Path) -> bool {
 /// support apart in the guide, its answer there; a number or a message at the top when it is answered"): gtr's own
 /// support, as the phone's: /report (kind support, platform pc), /replies (the answers not seen yet), /reply-seen.
 #[allow(dead_code)]
-pub const GTR: &str = "https://app.gamefa.com";
+pub const GTR: &str = "https://app.diginoy.com";
 
 pub fn support_send(token: &str, message: &str, version: &str, diag: serde_json::Value) -> Result<(), String> {
     let device = format!("Windows {}", std::env::consts::ARCH);

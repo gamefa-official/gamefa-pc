@@ -24,7 +24,7 @@ const GAMEFA_NO_PACKS: bool = true;
 /// line was asked of the server, ~0.5 s, a new one 1-3 s): Gamefa's own translations, all of them, kept on this PC and
 /// used at once, as the phone does (gtr 0.26.1 `/pack?fmt=en`: [[en, fa], ...], gzip); asked every hour (unchanged:
 /// a 304), kept in gamefa-pack-<game>.json for a start without internet. Only what gtr has: still only gtr.
-const GAMEFA_PACK: &str = "https://app.gamefa.com/pack";
+const GAMEFA_PACK: &str = "https://app.diginoy.com/pack";
 
 /// Gamefa PC 0.1.24 (owner 2026-11-23: "on Android and Windows alike, the player must see the pack downloading"): a pack
 /// download now, its bytes so far and in all (gzip), and the lines the server said it has (X-Pack-Lines, gtr 0.29.11)

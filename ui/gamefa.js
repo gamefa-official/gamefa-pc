@@ -378,7 +378,7 @@
     try {
       await invoke("gamefa_update_install");
     } catch (e) {
-      barText.textContent = "نصب نشد: " + e + " — «دانلود دوباره» را بزنید، یا فایل نصب را از app.gamefa.com بگیرید.";
+      barText.textContent = "نصب نشد: " + e + " — «دانلود دوباره» را بزنید، یا فایل نصب را از gamefa.net/app بگیرید.";
       barBtn.disabled = false;
       againBtn.hidden = false;
     }

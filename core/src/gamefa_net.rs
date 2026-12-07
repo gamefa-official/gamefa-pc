@@ -5,8 +5,9 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
-pub const MAIN: &str = "https://app.gamefa.com";
-pub const BACKUP: &str = "https://app.diginoy.com";
+// (owner 2026-12-07: "the app's data from app.diginoy.com, gamefa.com out of it")
+pub const MAIN: &str = "https://app.diginoy.com";
+pub const BACKUP: &str = "https://app.gamefa.com";
 const HOLD_SECS: u64 = 3600;
 
 static BACKUP_UNTIL: AtomicU64 = AtomicU64::new(0);
@@ -25,7 +26,7 @@ pub fn base() -> &'static str {
 
 /// an app.gamefa.com address as it is now (a mirror)
 pub fn swap(u: &str) -> String {
-    if base() == BACKUP { u.replace(MAIN, BACKUP) } else { u.to_string() }
+    if base() == BACKUP { u.replace(MAIN, BACKUP) } else { u.replace(BACKUP, MAIN) }
 }
 
 /// is this gamefa's server's answer saying the CDN could not reach it
