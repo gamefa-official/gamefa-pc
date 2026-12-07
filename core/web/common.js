@@ -2146,7 +2146,7 @@ window.AS = (() => {
     f.fade_ms = Math.min(Math.max(Number(f.fade_ms) || 0, 0), 2000);
     if (typeof f.stack_up !== "boolean") f.stack_up = id === "subtitles";
     if (typeof f.ride !== "boolean") f.ride = id === "subtitles" || id === "instructions";
-    if (typeof f.accent !== "boolean") f.accent = id === "instructions";
+    if (typeof f.accent !== "boolean") f.accent = false; // (Gamefa 2026-12-07, F144: the mission like the game, no coloured border)
     if (typeof f.reviewed_only !== "boolean") f.reviewed_only = id === "instructions";
     return f;
   }

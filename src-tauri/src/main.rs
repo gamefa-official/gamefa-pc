@@ -1249,6 +1249,16 @@ fn save_config(app: AppHandle, webview: tauri::Webview, state: tauri::State<AppS
     saved
 }
 
+/// Gamefa (owner 2026-12-07, F143: in «ناحیه‌های خواندن» "Window \"chiaki-ng:gamefa\" not found"): the source window
+/// that isn't open, in Persian and what to do; gamefa-chiaki's window by its name (the game isn't started).
+pub fn gamefa_window_missing(title: &str) -> String {
+    if title == gamefa_ps5::CHIAKI_WINDOW {
+        "بازی هنوز شروع نشده است: اول در «منبع» یکی از دکمه‌های «نمایش» PS5 را بزنید تا تصویر بازی بیاید؛ بعد ناحیه‌ها را روی تصویر تنظیم کنید.".into()
+    } else {
+        format!("پنجرهٔ «{title}» باز نیست. آن را باز کنید یا در «منبع» منبع دیگری انتخاب کنید.")
+    }
+}
+
 /// Gamefa (owner 2026-12-07: "a button in every part of the settings that puts it back to the default"): one tab's
 /// settings back to the app's own (Config::gamefa_reset); "source" also the reading speed and Gamefa's picture
 /// (1080p, 30 frames, the graphics card: as «بازگشت به تنظیمات پیشنهادی تصویر»). The window reloads after it.

@@ -152,7 +152,7 @@ fn border_settings() -> [DrawBorderSettings; 2] {
 
 /// Start capturing the window titled `title`; returns the capture and the window's handle.
 pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowCapture, isize)> {
-    let win = find(title).ok_or_else(|| anyhow::anyhow!("Window \"{title}\" not found. Open it, or pick another window."))?;
+    let win = find(title).ok_or_else(|| anyhow::anyhow!("{}", crate::gamefa_window_missing(title)))?;
     let hwnd = win.as_raw_hwnd() as isize;
     // on an HDR screen: its frames in HDR, for the game's colours (see `hdr_white`)
     let hdr = window_screen(hwnd).and_then(|d| hdr_white(&d));

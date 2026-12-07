@@ -176,9 +176,33 @@ function setup() {
   $("map").style.background = v.bg || "#2890b0";
   // (owner F089: "the last zoom out must show the whole map"): on a narrow phone the whole map is smaller than the
   // tiles' lowest zoom (RDR2: z2), so with its own colour round it the map zooms out below it, the lowest tiles drawn smaller
-  const fit = () => { const z = v.bg ? map.getBoundsZoom(area, false) : Math.max(v.min, map.getBoundsZoom(area, true)); map.setMinZoom(z); if (map.getZoom() < z) map.setZoom(z); };
+  // (owner 2026-12-07, Windows: "the map went into a corner, you can't tell what happened; zoom out only so far"): the
+  // page in a hidden pane has no size: a fit then (or a window resize while hidden) put the map in a corner. Nothing is
+  // measured at size 0; when the page gets its size back the map is measured again, kept inside its area and, when the
+  // whole of it is smaller than the screen, in the middle. Zoom out never past "the whole map on the screen" (F089); a size of 0 never sets it (it went to no limit).
+  const fit = () => {
+    const s = map.getSize();
+    if (s.x < 50 || s.y < 50) return;
+    const cover = map.getBoundsZoom(area, true);
+    const z = v.bg ? map.getBoundsZoom(area, false) : Math.max(v.min, cover);
+    map.setMinZoom(z);
+    if (map.getZoom() < z) map.setZoom(z, { animate: false });
+    if (!area.contains(map.getCenter())) map.setView(area.getCenter(), Math.max(map.getZoom(), z), { animate: false });
+    map.panInsideBounds(area, { animate: false });
+  };
   fit();
   map.on("resize", fit);
+  if (window.ResizeObserver) {
+    let was = "";
+    new ResizeObserver(() => {
+      const el = document.getElementById("map");
+      const now = el.clientWidth + "x" + el.clientHeight;
+      if (now === was || el.clientWidth < 50 || el.clientHeight < 50) return;
+      was = now;
+      map.invalidateSize({ pan: false });
+      fit();
+    }).observe(document.getElementById("map"));
+  }
   // (owner 2026-11-27: "moving the map shows a lot of black; it must be much smoother"): tiles asked while the map
   // moves (not only once it stops), a margin round the screen asked ahead, more kept, and four names for the host so
   // more come at once; the sea's colour behind (map.css) where one is still on its way

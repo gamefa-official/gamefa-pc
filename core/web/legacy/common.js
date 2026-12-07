@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 0d937fed626ff0cc88130414b86386e6fa4a19eaf8aba7cfcc1b1b8477df8dc1): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 536f95d20acf73f4cb0101bda49f6e542b8883f55d6c569f6e93a02b16f77f10): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -2854,7 +2854,7 @@ window.AS = function () {
     f.fade_ms = Math.min(Math.max(Number(f.fade_ms) || 0, 0), 2000);
     if (typeof f.stack_up !== "boolean") f.stack_up = id === "subtitles";
     if (typeof f.ride !== "boolean") f.ride = id === "subtitles" || id === "instructions";
-    if (typeof f.accent !== "boolean") f.accent = id === "instructions";
+    if (typeof f.accent !== "boolean") f.accent = false;
     if (typeof f.reviewed_only !== "boolean") f.reviewed_only = id === "instructions";
     return f;
   }

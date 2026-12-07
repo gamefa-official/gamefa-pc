@@ -76,7 +76,7 @@ fn by_id(id: isize) -> Option<Window> {
 #[cfg(not(target_os = "macos"))]
 /// Start capturing the window titled `title`; returns the capture and the window's id.
 pub fn start_window(title: &str, shared: Arc<Shared>) -> Result<(WindowCapture, isize)> {
-    let win = find(title).ok_or_else(|| anyhow!("Window \"{title}\" not found. Open it, or pick another window."))?;
+    let win = find(title).ok_or_else(|| anyhow!("{}", crate::gamefa_window_missing(title)))?;
     let id = win.id().map_err(|e| anyhow!("Capture failed: {e}"))? as isize;
     // one frame now: fails fast when capture isn't allowed (macOS Screen Recording permission)
     win.capture_image().map_err(|e| anyhow!("Capture failed: {e}"))?;
@@ -368,7 +368,7 @@ mod mac {
     }
 
     pub fn start_window(title: &str, shared: Arc<Shared>) -> Result<(WindowCapture, isize)> {
-        let win = find(title).ok_or_else(|| anyhow!("Window \"{title}\" not found. Open it, or pick another window."))?;
+        let win = find(title).ok_or_else(|| anyhow!("{}", crate::gamefa_window_missing(title)))?;
         if !win.shareable {
             return Err(anyhow!(
                 "\"{}\" keeps its window out of screen captures, so it can't be read. Use a capture card or an OBS source instead.",

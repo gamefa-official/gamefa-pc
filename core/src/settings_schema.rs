@@ -163,7 +163,7 @@ fn fx() -> Value {
         { "key": "ride", "kind": "check", "label": "Right above the stacked lines, moving up with them (with the subtitles and the bottom instructions as one block)",
           "default": false, "default_on": on_for(crate::config::ride_default), "look": "above",
           "off_note": "Moving above the lines is for the look \"Above the game's text\" (Game profile)." },
-        { "key": "accent", "kind": "check", "label": "A border in Vice City colours, to tell it apart", "default": false, "default_on": ["instructions"] },
+        { "key": "accent", "kind": "check", "label": "A border in Vice City colours, to tell it apart", "default": false },
         { "key": "reviewed_only", "kind": "check", "label": "Only reviewed translations: a reading that matches none isn't shown",
           "default": false, "default_on": on_for(|a| crate::config::AreaFx::default().reviewed_only(a)) },
         { "key": "fade_ms", "kind": "select", "label": "Fade in", "default": 0, "options": fades },
