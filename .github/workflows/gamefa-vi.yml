@@ -7,6 +7,11 @@ on:
   push:
     branches: [vi-205]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Gamefa itself (com.gamefa.pc, for send-pc.sh), not Gamefa Test"
+        type: boolean
+        default: false
 
 concurrency:
   group: gamefa-vi
@@ -44,9 +49,13 @@ jobs:
 
       # (the installer shows Gamefa PC's own version)
       - name: Version and test app
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
+          # (owner 2026-12-07: "once done, published": the release build is Gamefa itself, as gamefa-pc.yml made it)
+          if [ -n "$RELEASE" ]; then grep -E '"(version|productName|mainBinaryName|identifier)"' src-tauri/tauri.conf.json; exit 0; fi
           perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"mainBinaryName": "Gamefa"/"mainBinaryName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/; s#icons/icon.ico#icons/icon-test.ico#; s#icons/icon.png#icons/icon-test.png#' src-tauri/tauri.conf.json
           cp src-tauri/icons/icon-test.ico src-tauri/icons/icon.ico
           cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
@@ -85,19 +94,28 @@ jobs:
       - name: Build
         working-directory: src-tauri
         env:
-          GAMEFA_PC_TEST: "1"
+          GAMEFA_PC_TEST: ${{ !inputs.release && '1' || '' }}
           GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
         run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.bundle.json
 
       - name: Name the files
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           mkdir -p out
+          if [ -n "$RELEASE" ]; then
+            # (the names send-pc.sh takes: the program for the in-app update, the installer for the site)
+            cp target/x86_64-pc-windows-msvc/release/Gamefa.exe "out/gamefa-pc-$V-windows-x64.exe"
+            cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
+            ls -l out
+            exit 0
+          fi
           cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-test-vi-$V-setup.exe"
           ls -l out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: gamefa-pc-test-vi-windows-x64
+          name: ${{ inputs.release && 'gamefa-pc-windows-x64' || 'gamefa-pc-test-vi-windows-x64' }}
           path: out/*
           if-no-files-found: error

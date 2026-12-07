@@ -65,7 +65,8 @@ use crate::translate::Translator;
 /// Gamefa PC Test (owner 2026-12-04: "the test version removed the real one; can I have both side by side?"): built with
 /// GAMEFA_PC_TEST set (the workflow's `test` input), the app has its own name, settings, folders and install, never
 /// touches Gamefa's, and never updates itself from Gamefa's pc.json.
-pub const TEST: bool = option_env!("GAMEFA_PC_TEST").is_some();
+// (an empty GAMEFA_PC_TEST, the release build of gamefa-vi.yml, is not a test)
+pub const TEST: bool = matches!(option_env!("GAMEFA_PC_TEST"), Some(v) if !v.is_empty());
 pub const APP_TITLE: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
 // Gamefa (2026-11-22): its own settings and folders, apart from an installed VI Translator
 const IDENTIFIER: &str = if TEST { "com.gamefa.pc.test" } else { "com.gamefa.pc" };
