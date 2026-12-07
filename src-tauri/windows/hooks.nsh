@@ -18,3 +18,9 @@
     DeleteRegKey /ifempty HKCU "${MANUKEY}"
   ${EndIf}
 !macroend
+
+; F141 (2026-12-07): gamefa-chiaki is in the installer ($INSTDIR\chiaki): one still running from here is closed first,
+; else its files can't be replaced by an update. Only this install's own, never another chiaki-ng.
+!macro NSIS_HOOK_PREINSTALL
+  nsExec::Exec `powershell -NoProfile -NonInteractive -Command "Get-Process chiaki -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$INSTDIR\chiaki\*' } | Stop-Process -Force"`
+!macroend

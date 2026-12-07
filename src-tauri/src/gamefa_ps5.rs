@@ -66,8 +66,25 @@ pub fn forget(data: &Path) {
     let _ = std::fs::remove_file(paired_path(data));
 }
 
-/// Where gamefa-chiaki is: <settings>/chiaki/…/chiaki.exe (the portable build's folder, as unpacked)
+/// F141 (owner 2026-12-07: "everything of the app in the package, only subtitles and maps downloaded"): gamefa-chiaki
+/// in the installer, beside the app (`<install>/chiaki/…/chiaki.exe`, the workflow's "Bundled files"); a new build
+/// comes with the app's own update. None for a build without it (then fetched as before).
+fn bundled_exe() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "chiaki.exe" } else { "chiaki" };
+    let root = std::env::current_exe().ok()?.parent()?.join("chiaki");
+    let direct = root.join(name);
+    if direct.exists() {
+        return Some(direct);
+    }
+    std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path().join(name)).find(|p| p.exists())
+}
+
+/// Where gamefa-chiaki is: the installer's (F141), else <settings>/chiaki/…/chiaki.exe (the portable build's folder,
+/// as unpacked)
 pub fn chiaki_exe(data: &Path) -> PathBuf {
+    if let Some(b) = bundled_exe() {
+        return b;
+    }
     let name = if cfg!(windows) { "chiaki.exe" } else { "chiaki" };
     let root = data.join("chiaki");
     let direct = root.join(name);
@@ -108,6 +125,20 @@ fn chiaki_version_path(data: &Path) -> PathBuf {
 /// server is fetched by itself (at start and every 12 hours), unpacked beside the old one and swapped in only when the
 /// remote isn't running (else tried again later). Only for a PC that has it already.
 pub fn update_chiaki(data: &Path) {
+    // (F141: the installer's one is used: nothing fetched; one downloaded before (~113 MB) deleted, unless running)
+    if bundled_exe().is_some() {
+        if data.join("chiaki").exists() {
+            #[cfg(windows)]
+            if crate::capture::find_window(CHIAKI_WINDOW).is_some_and(|h| h != 0) {
+                return;
+            }
+            for d in ["chiaki", "chiaki.new", "chiaki.old"] {
+                let _ = std::fs::remove_dir_all(data.join(d));
+            }
+            let _ = std::fs::remove_file(chiaki_version_path(data));
+        }
+        return;
+    }
     if !chiaki_exe(data).exists() {
         return;
     }

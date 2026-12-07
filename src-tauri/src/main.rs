@@ -1602,9 +1602,19 @@ impl vi_translator_core::Sink for TauriSink {
 /// translation (the core's reader: vi_translator_core::engine).
 fn ocr_loop(app: AppHandle, ctx: engine::Context, shared: Arc<Shared>) {
     Ocr::init_thread();
-    // (the game pages' reader: its models downloaded once, in the background)
+    // (the game pages' reader: its models in the installer (F141, owner 2026-12-07: nothing of the app downloaded);
+    // a build without them downloads them once, in the background, as before. A copy downloaded before goes.)
     let app2 = app.clone();
-    ocr_paddle::start(data_dir().join("ocr-models").join("pp-ocrv6-medium"), move |m| {
+    let own = data_dir().join("ocr-models").join("pp-ocrv6-medium");
+    let bundled = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("ocr-models").join("pp-ocrv6-medium")));
+    let models = match bundled.filter(|b| b.join("pp-ocrv6_medium_rec.onnx").exists()) {
+        Some(b) => {
+            let _ = std::fs::remove_dir_all(&own);
+            b
+        }
+        None => own,
+    };
+    ocr_paddle::start(models, move |m| {
         let _ = app2.emit("status-msg", m);
     });
     let ocr = match Ocr::new() {

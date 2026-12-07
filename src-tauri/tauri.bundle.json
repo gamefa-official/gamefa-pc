@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "resources": {
+      "bundled/chiaki/": "chiaki/",
+      "bundled/ocr/": "ocr-models/pp-ocrv6-medium/"
+    }
+  }
+}

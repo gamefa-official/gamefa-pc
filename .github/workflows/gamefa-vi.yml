@@ -52,13 +52,42 @@ jobs:
           cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
           grep -E '"(version|productName|mainBinaryName|identifier|title)"' src-tauri/tauri.conf.json
 
+      # F141 (owner 2026-12-07: "everything of the app in the package; only subtitles and maps downloaded"): gamefa-chiaki
+      # (the separate full screen, ~113 MB) and the game pages' reader (PaddleOCR models, ~133 MB) go in the installer,
+      # each checked against its SHA-256; the app then never downloads them (gamefa_ps5::bundled_root, main.rs ocr dir).
+      - name: Bundled files (gamefa-chiaki, page reader)
+        run: |
+          set -eu
+          B=src-tauri/bundled
+          mkdir -p "$B/chiaki" "$B/ocr"
+          J=$(curl -fsSL --retry 5 "https://play.gamefa.com/gtr/dl/chiaki.json?t=$(date +%s)" || curl -fsSL --retry 5 "https://app.gamefa.com/dl/chiaki.json?t=$(date +%s)")
+          URL=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
+          SUM=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['sha256'])")
+          VER=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['version'])")
+          curl -fsSL --retry 5 -o chiaki.zip "$URL"
+          echo "$SUM  chiaki.zip" | sha256sum -c -
+          python -m zipfile -e chiaki.zip "$B/chiaki"
+          rm chiaki.zip
+          printf '%s' "$VER" > "$B/chiaki/gamefa-chiaki-version.txt"
+          find "$B/chiaki" -iname chiaki.exe | grep -q . || { echo "no chiaki.exe in the zip"; exit 1; }
+          O=https://github.com/GreatV/oar-ocr/releases/download/v0.7.0
+          while read -r f s; do
+            curl -fsSL --retry 5 -o "$B/ocr/$f" "$O/$f"
+            echo "$s  $B/ocr/$f" | sha256sum -c -
+          done <<'LIST'
+          pp-ocrv6_medium_det.onnx eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1
+          pp-ocrv6_medium_rec.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba
+          ppocrv6_dict.txt b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d
+          LIST
+          du -sh "$B"/*
+
       # Tauri's own build: the program and its installer (NSIS, per user); the CLI is the tauri crate's version
       - name: Build
         working-directory: src-tauri
         env:
           GAMEFA_PC_TEST: "1"
           GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
-        run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis
+        run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.bundle.json
 
       - name: Name the files
         run: |
