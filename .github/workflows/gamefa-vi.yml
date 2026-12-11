@@ -88,6 +88,14 @@ jobs:
           pp-ocrv6_medium_rec.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba
           ppocrv6_dict.txt b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d
           LIST
+          # 0.2.16 ("no message, it does not run"): the Visual C++ runtime beside the program: a PC with none, or with an old
+          # one left by a game, ended the program before its first line. Microsoft's own files, from this machine's
+          # Visual Studio (its redistributable folder).
+          mkdir -p "$B/crt"
+          VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath | tr -d '\r')
+          C=$(ls -d "$(cygpath -u "$VS")"/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT | sort -V | tail -1)
+          for f in msvcp140 msvcp140_1 vcruntime140 vcruntime140_1; do cp "$C/$f.dll" "$B/crt/"; done
+          ls -l "$B/crt"; echo "from $C"
           du -sh "$B"/*
 
       # Tauri's own build: the program and its installer (NSIS, per user); the CLI is the tauri crate's version
@@ -97,6 +105,48 @@ jobs:
           GAMEFA_PC_TEST: ${{ !inputs.release && '1' || '' }}
           GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
         run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.bundle.json
+
+      # The installed program really opens: its state file says the page came up, the runtime lies beside it, none of the
+      # libraries some PCs lack is asked for before main, and a failure in native code is written down.
+      - name: Start check
+        shell: pwsh
+        env:
+          GAMEFA_NO_REPORT: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Gamefa*/Gamefa*.exe" | Select-Object -First 1
+          if (-not $exe) { throw 'not installed' }
+          "installed: $($exe.FullName)"
+          Get-ChildItem $exe.Directory -Filter *.dll | Select-Object Name, Length | Out-String
+          if (-not (Test-Path (Join-Path $exe.Directory 'msvcp140.dll'))) { throw 'no runtime beside the program' }
+          $id = if ('${{ inputs.release }}' -eq 'true') { 'com.gamefa.pc' } else { 'com.gamefa.pc.test' }
+          $d = "$env:APPDATA/$id"
+          $p = Start-Process $exe.FullName -PassThru
+          $ok = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue
+            if ($s -like 'shown*') { $ok = $true; break }
+            if ($p.HasExited) { break }
+          }
+          "state: $s, exited: $($p.HasExited), after $($i * 2) s"
+          Get-Content "$d/start-error.txt", "$d/panics.log" -ErrorAction SilentlyContinue
+          if (-not $ok) { throw 'the window did not come up' }
+          Start-Sleep 20
+          if ($p.HasExited) { throw "closed by itself: $($p.ExitCode)" }
+          $p.Modules | Where-Object { $_.ModuleName -match 'msvcp140|vcruntime140|DirectML|mfplat' } | ForEach-Object { "$($_.ModuleName): $($_.FileName)" }
+          Stop-Process $p -Force
+          Start-Sleep 2
+          $q = Start-Process $exe.FullName -ArgumentList '--test-start-crash' -PassThru
+          foreach ($i in 1..15) { Start-Sleep 1; if (Test-Path "$d/start-error.txt") { break } }
+          Start-Sleep 2
+          $e = Get-Content "$d/start-error.txt" -Raw
+          "crash check: $e"
+          if ($e -notmatch 'NativeError: access violation') { throw 'a native failure was not written down' }
+          "box: " + (Get-Process Gamefa* | ForEach-Object { $_.MainWindowTitle }) -join ', '
+          Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Name the files
         env:

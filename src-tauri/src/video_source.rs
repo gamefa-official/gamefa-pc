@@ -167,6 +167,9 @@ mod mf {
     impl Video {
         pub fn open(path: &Path) -> Result<Self> {
             unsafe {
+                if !crate::gamefa_start::has_media() {
+                    return Err(anyhow!("This Windows has no Media Foundation (a Windows \"N\" edition): add Microsoft's free Media Feature Pack in Settings › Apps › Optional features, then restart"));
+                }
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 MFStartup(MF_VERSION, MFSTARTUP_FULL).context("Media Foundation")?;
                 let mut attrs = None;

@@ -30,6 +30,9 @@ fn init() {
 }
 
 fn devices() -> Result<Vec<(String, IMFActivate)>> {
+    if !crate::gamefa_start::has_media() {
+        anyhow::bail!("This Windows has no Media Foundation (a Windows \"N\" edition): add Microsoft's free Media Feature Pack in Settings › Apps › Optional features, then restart");
+    }
     init();
     unsafe {
         let mut attrs: Option<IMFAttributes> = None;

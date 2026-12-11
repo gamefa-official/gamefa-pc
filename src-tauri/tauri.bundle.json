@@ -2,7 +2,11 @@
   "bundle": {
     "resources": {
       "bundled/chiaki/": "chiaki/",
-      "bundled/ocr/": "ocr-models/pp-ocrv6-medium/"
+      "bundled/ocr/": "ocr-models/pp-ocrv6-medium/",
+      "bundled/crt/msvcp140.dll": "msvcp140.dll",
+      "bundled/crt/msvcp140_1.dll": "msvcp140_1.dll",
+      "bundled/crt/vcruntime140.dll": "vcruntime140.dll",
+      "bundled/crt/vcruntime140_1.dll": "vcruntime140_1.dll"
     }
   }
 }
