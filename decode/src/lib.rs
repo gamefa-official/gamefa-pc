@@ -179,7 +179,15 @@ mod mf {
     }
 
     fn startup() -> Result<(), String> {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn LoadLibraryA(name: *const u8) -> *mut std::ffi::c_void;
+        }
         static STARTED: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+        // (Gamefa 0.2.16: loaded when first used, and not there on Windows' "N" editions: then the processor decodes)
+        if unsafe { LoadLibraryA(b"mfplat.dll\0".as_ptr()) }.is_null() {
+            return Err("no Media Foundation on this Windows".into());
+        }
         STARTED.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).map_err(e("MFStartup")) }).clone()
     }
 
