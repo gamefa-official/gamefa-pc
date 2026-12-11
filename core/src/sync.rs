@@ -150,7 +150,9 @@ fn gamefa_fetch(http: &reqwest::blocking::Client, url: &str, path: &PathBuf, k: 
     let total = r.content_length().unwrap_or(0);
     PACK_TOTAL.store(total, Relaxed);
     PACK_GOT.store(0, Relaxed);
-    PACK_BUSY.store(true, Relaxed);
+    // (0.2.15, owner 2026-12-11: "the offline pack's download message comes again and again": only the whole pack, which
+    // comes once for each version, shows the bar; gtr's own new lines come in silence)
+    PACK_BUSY.store(url.contains("&part=vi"), Relaxed);
     let mut raw = Vec::with_capacity(total as usize);
     let mut buf = vec![0u8; 64 * 1024];
     let read_ok = loop {
@@ -301,7 +303,10 @@ fn gamefa_pack(http: &reqwest::blocking::Client, cfg: &Arc<Mutex<Config>>, memor
     // (0.1.20, owner 2026-11-23 "finish the offline pack once": all=1, also VI Translator's Arabic made Persian by gtr 0.29.0,
     // ~458,000 lines in all; its ETag moves only every 50,000 lines, so it is fetched again a few times while it is made)
     let vi = gamefa_fetch(http, &format!("{base}&part=vi&all=1"), &gamefa_vi_path(paths, game), &format!("gamefa-pack-vi/{game}"), st);
-    let own = gamefa_fetch(http, &base, &gamefa_pack_path(paths, game), &format!("gamefa-pack/{game}"), st);
+    // (0.2.15: gtr's own lines change all day: once a day is enough, a line not here yet is asked of the server anyway)
+    let own_path = gamefa_pack_path(paths, game);
+    let fresh = std::fs::metadata(&own_path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d < Duration::from_secs(24 * 3600));
+    let own = (!fresh || PACK_AGAIN.load(std::sync::atomic::Ordering::Relaxed)) && gamefa_fetch(http, &base, &own_path, &format!("gamefa-pack/{game}"), st);
     if vi || own {
         let all = gamefa_all(paths, game);
         if !all.is_empty() {
@@ -454,6 +459,8 @@ fn download(
     if GAMEFA_NO_PACKS {
         drop_pack(memory, paths, game, lang);
         gamefa_pack(http, cfg, memory, paths, &mut st, game, lang);
+        // (0.2.15: at once: closed during the rest, the app forgot which pack it had and took all of it again)
+        save_state(paths, &st);
     } else if let Some(entries) = download_pack(http, url, paths, &mut st, game, lang) {
         memory.lock().unwrap().set_shared(lang, entries);
     }
