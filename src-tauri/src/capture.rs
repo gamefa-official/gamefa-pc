@@ -379,8 +379,29 @@ impl Shared {
         *self.preview_jpeg.lock().unwrap() = Some((seq, Arc::new(jpeg)));
     }
     pub fn set_status(&self, s: impl Into<String>) {
-        *self.status.lock().unwrap() = s.into();
+        let s = s.into();
+        let changed = std::mem::replace(&mut *self.status.lock().unwrap(), s.clone()) != s;
+        if changed {
+            say(&s);
+        }
     }
+}
+
+/// Gamefa 0.2.16: the last lines the app said about its source (status changes, the PS5's log), for the support report.
+static SAID: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collections::VecDeque::new());
+
+pub fn say(text: &str) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if said.len() >= 400 {
+        said.pop_front();
+    }
+    // (UTC; a line never longer than a screen's worth)
+    said.push_back(format!("{:02}:{:02}:{:02} {}", secs / 3600 % 24, secs / 60 % 60, secs % 60, text.chars().take(400).collect::<String>()));
+}
+
+pub fn said() -> String {
+    SAID.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|l| crate::gamefa::clean_log(l)).collect::<Vec<_>>().join("\n")
 }
 
 /// A part (x, y, w, h fractions) of a rectangle of `w` × `h` pixels, in whole pixels: (x, y, w, h).

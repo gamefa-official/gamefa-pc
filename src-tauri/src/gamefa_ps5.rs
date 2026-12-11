@@ -749,6 +749,12 @@ fn start_failed(why: &str, found: bool) -> String {
     m
 }
 
+/// gamefa-chiaki's last session log of the past day, for the support report.
+pub fn last_session_log() -> Option<String> {
+    let since = std::time::SystemTime::now().checked_sub(Duration::from_secs(86_400))?;
+    std::fs::read(newest_session_log(since)?).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// gamefa-chiaki's newest session log written since `since` (Qt AppDataLocation: %APPDATA%\Chiaki\Chiaki\log,
 /// chiaki_session_<time>.log, sessionlog.cpp), or None.
 fn newest_session_log(since: std::time::SystemTime) -> Option<PathBuf> {

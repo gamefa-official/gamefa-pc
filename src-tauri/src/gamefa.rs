@@ -100,12 +100,52 @@ pub fn auto_update(data: &Path) -> bool {
 #[allow(dead_code)]
 pub const GTR: &str = "https://app.diginoy.com";
 
-pub fn support_send(token: &str, message: &str, version: &str, diag: serde_json::Value) -> Result<(), String> {
+/// The end of a text, at most `max` bytes, from the start of a line.
+pub fn tail_of(t: &str, max: usize) -> String {
+    if t.len() <= max {
+        return t.to_string();
+    }
+    let mut from = t.len() - max;
+    while !t.is_char_boundary(from) {
+        from += 1;
+    }
+    let part = &t[from..];
+    part.split_once('\n').map_or(part, |(_, rest)| rest).to_string()
+}
+
+/// A log without what could be a key: the rest of a line after a key's or an account's name, and any run of 16 or more
+/// hex digits (the PS5's registration and session keys).
+pub fn clean_log(t: &str) -> String {
+    const NAMES: [&str; 7] = ["regist", "morning", "rp-key", "account", "token", "nonce", "auth"];
+    let mut out = String::with_capacity(t.len());
+    for line in t.lines() {
+        let low = line.to_ascii_lowercase();
+        let keyed = NAMES.iter().any(|n| low.contains(n)) && low.contains([':', '=']);
+        let mut run = String::new();
+        let mut flush = |run: &mut String, out: &mut String| {
+            if run.len() >= 16 || (keyed && run.len() >= 8) { out.push_str("***") } else { out.push_str(run) }
+            run.clear();
+        };
+        for ch in line.chars() {
+            if ch.is_ascii_hexdigit() || (keyed && (ch.is_ascii_alphanumeric() || "+/=".contains(ch)) && !run.is_empty()) {
+                run.push(ch);
+            } else {
+                flush(&mut run, &mut out);
+                out.push(ch);
+            }
+        }
+        flush(&mut run, &mut out);
+        out.push('\n');
+    }
+    out
+}
+
+pub fn support_send(token: &str, message: &str, version: &str, log: &str, diag: serde_json::Value) -> Result<(), String> {
     let device = format!("Windows {}", std::env::consts::ARCH);
     let r = reqwest::blocking::Client::new()
         .post(format!("{}/report", vi_translator_core::gamefa_net::base()))
         .timeout(Duration::from_secs(30))
-        .json(&serde_json::json!({ "key": token, "kind": "support", "message": message, "v": version, "device": device, "platform": "pc", "text": "Gamefa PC support message", "diag": diag }))
+        .json(&serde_json::json!({ "key": token, "kind": "support", "message": message, "v": version, "device": device, "platform": "pc", "text": log, "diag": diag }))
         .send()
         .map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
     if r.status().is_success() {

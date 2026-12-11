@@ -2881,6 +2881,18 @@ listen("config", (e) => {
     renderProfile();
   }
 });
+// Gamefa 0.2.16: the app chose the source itself (a PS5 button, Sony's window): this window's settings follow, or their
+// next save put the old source back and the picture was gone
+listen("gamefa-source", (e) => {
+  if (!cfg) return;
+  Object.assign(cfg, e.payload);
+  $("overlays_enabled").checked = cfg.overlays_enabled;
+  const q = $("ps5-quality");
+  if (q) q.value = String(cfg.ps5_resolution === 720 ? 720 : 1080);
+  renderOutputs();
+  updateGlance();
+  loadWindows().then(updateGlance).catch(() => {}); // (the list, the Xbox's and the PS5's panels)
+});
 // GTA VI's phone held up: its translations beside it, on the picture here too
 let phoneNow = null;
 let helpNow = null;

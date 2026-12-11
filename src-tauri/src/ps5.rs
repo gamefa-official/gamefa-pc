@@ -406,6 +406,7 @@ impl ps::play::Screen for ToShared {
     fn log(&self, level: i32, text: &str) {
         if level <= 2 || std::env::var_os("VI_TRANSLATOR_DEBUG").is_some() {
             eprintln!("[ps5] {text}");
+            crate::capture::say(&format!("[ps5] {text}"));
         }
     }
 }
@@ -465,7 +466,10 @@ pub fn start(shared: Arc<Shared>) -> Ps5Capture {
         // the Streaming settings: the picture asked for, its decoder, where it's converted, recovery
         let opts = shared.stream_opts.lock().unwrap().clone();
         let meter = Arc::new(StreamMeter::new());
-        let (decoder, h265) = match crate::stream::decoder(&opts, true, meter.clone(), &|t| eprintln!("[ps5] {t}")) {
+        let (decoder, h265) = match crate::stream::decoder(&opts, true, meter.clone(), &|t| {
+            eprintln!("[ps5] {t}");
+            crate::capture::say(&format!("[ps5] {t}"));
+        }) {
             Ok(d) => d,
             Err(e) => {
                 set(format!("PS5: {e}"));

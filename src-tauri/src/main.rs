@@ -828,6 +828,21 @@ fn gamefa_ps5_app(webview: tauri::Webview, app: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Gamefa 0.2.16 (support #1108: "I change a setting and the picture is gone until I restart"): the window keeps its own
+/// source when the settings come from here (see app.js "config"), so a source chosen here is told by itself; without it
+/// the window's next save wrote the old source back.
+fn emit_source(app: &AppHandle, c: &Config) {
+    let _ = app.emit_to("main", "gamefa-source", serde_json::json!({
+        "window_title": c.window_title,
+        "overlays_enabled": c.overlays_enabled,
+        "overlay_window": c.overlay_window,
+        "overlay_crop": c.overlay_crop,
+        "source_crop": c.source_crop,
+        "ps5_resolution": c.ps5_resolution,
+        "stream_fps": c.stream_fps,
+    }));
+}
+
 /// Gamefa PC 0.1.17 (owner 2026-11-23: "Sony's own Remote Play too"): the source is Sony's PS Remote Play window (under
 /// any title Windows gives it), the Persian over it, no crop left from another window.
 #[tauri::command]
@@ -841,7 +856,37 @@ fn gamefa_use_sony(app: AppHandle, webview: tauri::Webview, state: tauri::State<
     c.source_crop = None;
     let _ = c.save(&config_path());
     let _ = app.emit("config", &c.redacted());
+    emit_source(&app, &c);
     Ok(())
+}
+
+/// Windows' version and build, for the support report.
+fn sysinfo_line() -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // (CREATE_NO_WINDOW)
+        if let Ok(o) = std::process::Command::new("cmd").args(["/c", "ver"]).creation_flags(0x0800_0000).output() {
+            return String::from_utf8_lossy(&o.stdout).trim().to_string();
+        }
+    }
+    std::env::consts::OS.to_string()
+}
+
+/// The support report's log: the app's status lines, the PS5's, gamefa-chiaki's last session and the last failures.
+/// No keys: names and values that could be one are taken out (`clean_log`).
+fn support_log() -> String {
+    let mut s = String::from("Gamefa PC support message\n== app\n");
+    s.push_str(&capture::said());
+    if let Some(t) = gamefa_ps5::last_session_log() {
+        s.push_str("\n== gamefa-chiaki, the last session\n");
+        s.push_str(&gamefa::clean_log(&gamefa::tail_of(&t, 40_000)));
+    }
+    if let Ok(b) = std::fs::read(data_dir().join("panics.log")) {
+        s.push_str("\n== panics\n");
+        s.push_str(&gamefa::tail_of(&String::from_utf8_lossy(&b), 12_000));
+    }
+    s
 }
 
 /// Gamefa PC 0.1.17: a message to support (gtr's support page and the owner's Telegram, as the phone's).
@@ -867,9 +912,16 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "on_screen": state.shared.on_screen.lock().unwrap().clone(),
             // (a game page up pauses the read areas)
             "page": state.shared.screen.lock().unwrap().as_ref().and_then(|l| l.get("id").cloned()),
+            "outputs": { "overlay": c.overlays_enabled, "overlay_window": c.overlay_window, "source_crop": c.source_crop },
+            "stream": { "ps5_resolution": c.ps5_resolution, "fps": c.stream_fps },
+            "status": state.shared.status.lock().unwrap().clone(),
+            "perf": vi_translator_core::perf::perf_status(),
+            "os": sysinfo_line(),
         })
     };
-    tauri::async_runtime::spawn_blocking(move || gamefa::support_send(&token, &msg, GAMEFA_VERSION.trim(), diag)).await.map_err(|e| e.to_string())?
+    // 0.2.16 (owner 2026-12-07: "every log, so support can find the problem"): what the app said and the streams' logs
+    let log = support_log();
+    tauri::async_runtime::spawn_blocking(move || gamefa::support_send(&token, &msg, GAMEFA_VERSION.trim(), &log, diag)).await.map_err(|e| e.to_string())?
 }
 
 /// Gamefa PC 0.1.17: support's answers not seen yet ({"replies": [{id, at, text, question}]}).
@@ -963,6 +1015,7 @@ async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri:
         c.source_crop = None;
         let _ = c.save(&config_path());
         let _ = app.emit("config", &c.redacted());
+        emit_source(&app, &c);
     }
     let _ = app.emit_to("main", "gamefa-play", full.unwrap_or(true));
     Ok(console.host)
@@ -1059,6 +1112,7 @@ async fn gamefa_chiaki_start(app: AppHandle, webview: tauri::Webview, state: tau
         c.source_crop = None;
         let _ = c.save(&config_path());
         let _ = app.emit("config", &c.redacted());
+        emit_source(&app, &c);
         r
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -1082,6 +1136,7 @@ fn gamefa_ps5_quality(app: AppHandle, webview: tauri::Webview, state: tauri::Sta
     c.normalize();
     let _ = c.save(&config_path());
     let _ = app.emit("config", &c.redacted());
+    emit_source(&app, &c);
     Ok(())
 }
 
