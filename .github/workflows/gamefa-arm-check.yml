@@ -1,0 +1,46 @@
+# Owner 2026-12-11 ("Windows on ARM64 too"): does the published installer (x64) install and open on Windows 11 ARM64,
+# under Windows' own x64 emulation? The same start check as gamefa-vi.yml, on GitHub's ARM runner. Run by hand.
+name: Gamefa Windows ARM64 check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - name: Start check (published installer)
+        shell: pwsh
+        env:
+          GAMEFA_NO_REPORT: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "machine: $env:PROCESSOR_ARCHITECTURE, $((Get-CimInstance Win32_OperatingSystem).Caption) $((Get-CimInstance Win32_OperatingSystem).Version)"
+          Invoke-WebRequest https://app.gamefa.com/dl/Gamefa-PC-Setup.exe -OutFile setup.exe
+          Start-Process ./setup.exe -ArgumentList '/S' -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Gamefa*/Gamefa*.exe" | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if (-not $exe) { throw 'not installed' }
+          "installed: $($exe.FullName)"
+          $d = "$env:APPDATA/com.gamefa.pc"
+          $p = Start-Process $exe.FullName -PassThru
+          $ok = $false
+          foreach ($i in 1..60) {
+            Start-Sleep 2
+            $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue
+            if ($s -like 'shown*') { $ok = $true; break }
+            if ($p.HasExited) { break }
+          }
+          "state: $s, exited: $($p.HasExited), after $($i * 2) s"
+          Get-Content "$d/start-error.txt", "$d/panics.log" -ErrorAction SilentlyContinue
+          if (-not $ok) { throw 'the window did not come up' }
+          Start-Sleep 20
+          if ($p.HasExited) { throw "closed by itself: $($p.ExitCode)" }
+          $p.Modules | Where-Object { $_.ModuleName -match 'msvcp140|vcruntime140|DirectML|mfplat|onnx|WebView' } | ForEach-Object { "$($_.ModuleName): $($_.FileName)" }
+          $c = Get-ChildItem "$($exe.Directory)/chiaki" -Filter *.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($c) { $q = Start-Process $c.FullName -ArgumentList '--help' -PassThru; Start-Sleep 8; "chiaki: $($c.Name) running=$(-not $q.HasExited) exit=$($q.ExitCode)"; if (-not $q.HasExited) { Stop-Process $q -Force } }
+          Stop-Process $p -Force
+          "OK: x64 Gamefa opens on ARM64"
