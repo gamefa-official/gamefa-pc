@@ -4,6 +4,10 @@ name: Gamefa Windows ARM64 check
 
 on:
   workflow_dispatch:
+  # (a dispatch needs the file on main: started by a change to this file on vi-205)
+  push:
+    branches: [vi-205]
+    paths: ['.github/workflows/gamefa-arm-check.yml']
 
 permissions:
   contents: read

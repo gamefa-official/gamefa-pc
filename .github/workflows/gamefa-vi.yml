@@ -6,6 +6,7 @@ name: Gamefa VI (Windows test)
 on:
   push:
     branches: [vi-205]
+    paths-ignore: ['.github/workflows/gamefa-arm-check.yml']
   workflow_dispatch:
     inputs:
       release:
