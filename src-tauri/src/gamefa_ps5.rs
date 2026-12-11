@@ -715,8 +715,11 @@ fn failure_reason(log: &str) -> String {
         "نسخهٔ ریموت پلی PS5 با برنامه جور نیست. PS5 را به‌روز کنید (Settings › System › System Software).".into()
     } else if l.contains("0x80108b15") || l.contains("has crashed") {
         "ریموت پلی روی PS5 خطا داد. PS5 را یک بار کامل خاموش و روشن کنید (Power › Restart PS5).".into()
-    } else if l.contains("connect failed") || l.contains("connection refused") {
-        "به PS5 نرسیدیم.".into()
+    } else if l.contains("connection refused") {
+        "PS5 پیدا شد ولی ریموت پلی را قبول نکرد: در PS5 Settings › System › Remote Play › Enable Remote Play روشن باشد؛ اگر PS5 را تازه روشن کرده‌اید یک دقیقه صبر کنید.".into()
+    } else if l.contains("connect failed") {
+        // (0.2.15: the modem may have given the PS5 a new address)
+        "PS5 در آدرس قبلی‌اش جواب نداد. PS5 روشن و روی همین مودم باشد؛ اگر مودم عوض یا ری‌استارت شده، در «منبع» › PS5 دوباره PS5 را پیدا کنید.".into()
     } else if l.contains("reported application reason") || l.contains("session request error") {
         "PS5 شروع ریموت پلی را قبول نکرد.".into()
     } else {

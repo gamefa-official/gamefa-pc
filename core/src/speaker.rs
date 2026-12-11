@@ -166,7 +166,7 @@ fn known_ar(low: &str) -> Option<&'static str> {
 /// the rest). The caller takes it only for a name it knows (the game's people, a reviewed name, or a
 /// sentence it knows without it), so a white "Tip:" stays part of the text. Never a language tag.
 pub fn plain_name(en: &str) -> Option<(String, &str)> {
-    if language_tag(en).is_some() {
+    if any_language_tag(en).is_some() {
         return None;
     }
     let (tagged, rest) = crate::ocr::split_name(en)?;
@@ -256,8 +256,17 @@ pub fn gamefa_color(name: &str, seen: &str) -> String {
 
 /// The line without a "Name:" in front (colour not known yet: for the memory check only).
 pub fn without_name(en: &str) -> Option<&str> {
-    let rest = crate::ocr::split_name(en).map(|(_, rest)| rest).or_else(|| split_lost_marks(en, &[]).map(|(_, _, rest)| rest)).unwrap_or(en);
-    let rest = language_tag(rest).map(|(_, s)| s).unwrap_or(rest);
+    // (a garbled tag first: "Elli Italian:" also reads as a name)
+    if let Some((_, s)) = any_language_tag(en) {
+        return Some(s);
+    }
+    let rest = crate::ocr::split_name(en)
+        .map(|(_, rest)| rest)
+        .or_else(|| split_lost_marks(en, &[]).map(|(_, _, rest)| rest))
+        // (a garbled name of one of the game's people: "|ason:", "lucia:", "Lucia :")
+        .or_else(|| loose_known(en).map(|(_, rest)| rest))
+        .unwrap_or(en);
+    let rest = any_language_tag(rest).map(|(_, s)| s).unwrap_or(rest);
     (rest.len() < en.len()).then_some(rest)
 }
 
@@ -809,12 +818,22 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("Patois", "بالباتوا"),
     ("Jamaican Patois", "بالباتوا الجامايكية"),
     ("Swahili", "بالسواحيلية"),
+    ("Filipino", "بالفلبينية"),
+    ("Albanian", "بالألبانية"),
+    (UNKNOWN_LANGUAGE, ""),
 ];
+
+/// The game's tag for a language nobody knows ("Unknown Language: …"): in Arabic only the speech
+/// is shown, no tag (as the reviewed lines do).
+pub const UNKNOWN_LANGUAGE: &str = "Unknown Language";
 
 /// "In Spanish: Bro, I'm telling you…" -> ("Spanish", "Bro, I'm telling you…"): the language the line
 /// is spoken in, kept apart so the sentence is translated (and remembered) on its own. A misread
 /// language ("Spahiyh") is matched to the nearest known one.
 pub fn language_tag(en: &str) -> Option<(String, &str)> {
+    if let Some(sentence) = en.strip_prefix("Unknown Language:").map(str::trim_start) {
+        return (sentence.chars().filter(|c| c.is_alphabetic()).count() >= 2).then(|| (UNKNOWN_LANGUAGE.to_string(), sentence));
+    }
     let rest = en.strip_prefix("In ")?;
     let colon = rest.find(':')?;
     let lang = &rest[..colon];
@@ -839,14 +858,133 @@ pub fn language_in(lang: &str, language: &str) -> Option<String> {
     if lang != "ar" {
         return None;
     }
-    LANGUAGES.iter().find(|(en, _)| *en == language).map(|(_, ar)| format!("{ar}:"))
+    LANGUAGES.iter().find(|(en, _)| *en == language).map(|(_, ar)| if ar.is_empty() { String::new() } else { format!("{ar}:") })
 }
 
-/// The tag in front of the translated sentence (plain text, like the game's).
+/// The tag in front of the translated sentence (plain text, like the game's); an empty tag (an
+/// unknown language, in Arabic): the sentence alone.
 pub fn with_language(tag_shown: &str, mut segs: Segments) -> Segments {
+    if tag_shown.trim().is_empty() {
+        return segs;
+    }
     let mut out: Segments = vec![(format!("{} ", tag_shown.trim()), None)];
     out.append(&mut segs);
     out
+}
+
+// ------------------------------------------------------------------- names and tags read loosely
+
+/// A "Name:" in front however the OCR read it ("San4San:", "|ason:", "lucia:", "Lucia :",
+/// "Jason:Hey"): one to three words before a colon, 24 characters at most, something after it.
+/// (the name as read, the rest). Taken only for a name the app knows (`loose_known`) or a rest it
+/// knows (the caller's memory, as `plain_name`): "Listen up: we go now." is a sentence.
+pub fn loose_name(line: &str) -> Option<(&str, &str)> {
+    let colon = line.find(':')?;
+    let (name, rest) = (line[..colon].trim(), line[colon + 1..].trim_start());
+    let words = name.split_whitespace().count();
+    // (not a sentence going on before the colon)
+    let sentence = name.contains(['?', '"']) || name.contains(". ") || name.contains("! ");
+    (colon <= 24 && (1..=3).contains(&words) && !sentence && rest.chars().filter(|c| c.is_alphabetic()).count() >= 2).then_some((name, rest))
+}
+
+/// A name as the OCR misreads it, made plain: lower case, 4→a, 0→o, 1 | !→l, 5→s, rn→m; only
+/// letters, spaces, apostrophes and hyphens kept.
+fn unconfused(name: &str) -> String {
+    crate::ocr::plain_marks(name)
+        .to_lowercase()
+        .replace("rn", "m")
+        .chars()
+        .map(|c| match c {
+            '4' => 'a',
+            '0' => 'o',
+            '1' | '|' | '!' => 'l',
+            '5' => 's',
+            c => c,
+        })
+        .filter(|c| c.is_alphabetic() || matches!(c, ' ' | '\'' | '-'))
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One of the game's speakers (KNOWN, the list), a garbled reading matched to the nearest at 75 % or
+/// more: the name as the list has it, each word capitalised ("|ason" -> "Jason").
+pub fn known_name(read: &str) -> Option<String> {
+    let low = unconfused(read);
+    if low.chars().filter(|c| c.is_alphabetic()).count() < 3 {
+        return None;
+    }
+    let fold = |s: &str| s.replace("rn", "m");
+    let names = KNOWN.iter().map(|(en, _)| *en).chain(NAMES_AR.keys().map(String::as_str));
+    // (the first of the best: the main people, then the list)
+    let (score, best) = names.map(|en| (closeness(&fold(en), &low), en)).fold(None, |b: Option<(f64, &str)>, x| if b.is_none_or(|b| x.0 > b.0) { Some(x) } else { b })?;
+    (score >= 0.75).then(|| {
+        best.split(' ')
+            .map(|w| {
+                let mut cs = w.chars();
+                cs.next().map(|f| f.to_uppercase().chain(cs).collect::<String>()).unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The letters of a name the app doesn't know, its misread digits and marks made letters ("San4San"
+/// -> "Sanasan"): what's written in front when nothing better is known.
+pub fn letters_only(read: &str) -> Option<String> {
+    let low = unconfused(read);
+    let mut cs = low.chars().filter(|c| c.is_alphabetic() || *c == ' ');
+    let first = cs.next()?;
+    let name: String = first.to_uppercase().chain(cs).collect();
+    (name.chars().filter(|c| c.is_alphabetic()).count() >= 2).then_some(name)
+}
+
+/// What a loose prefix is, when the app knows it: a language tag or one of the game's speakers.
+#[derive(Debug, PartialEq)]
+pub enum Tag {
+    Name(String),
+    Language(String),
+}
+
+/// A garbled "In Italian:" ("Elli Italian:", "In ltalian:", "Unknown Langu4ge:"): the language.
+fn loose_language(read: &str) -> Option<String> {
+    let low = unconfused(read);
+    let words: Vec<&str> = low.split(' ').collect();
+    let mut best: Option<(f64, &str)> = None;
+    for (en, _) in LANGUAGES {
+        let lang = en.to_lowercase();
+        let mut s = closeness(&low, &format!("in {lang}"));
+        if *en == UNKNOWN_LANGUAGE {
+            s = s.max(closeness(&low, &lang));
+        }
+        // ("In" misread, the language whole: "Elli Italian")
+        let n = lang.split(' ').count();
+        if words.len() == n + 1 && words[0].chars().count() <= 4 && closeness(&words[1..].join(" "), &lang) >= 0.85 {
+            s = s.max(0.9);
+        }
+        if s >= 0.75 && best.is_none_or(|(b, _)| s > b) {
+            best = Some((s, en));
+        }
+    }
+    best.map(|(_, en)| en.to_string())
+}
+
+/// A loose prefix the app knows (see `loose_name`): the language of a tag, or the speaker.
+pub fn loose_known(line: &str) -> Option<(Tag, &str)> {
+    let (name, rest) = loose_name(line)?;
+    if let Some(l) = loose_language(name) {
+        return Some((Tag::Language(l), rest));
+    }
+    known_name(name).map(|n| (Tag::Name(n), rest))
+}
+
+/// "In Spanish: …" as `language_tag` reads it, or garbled ("Elli Italian: …", "Unknown Language: …").
+pub fn any_language_tag(en: &str) -> Option<(String, &str)> {
+    language_tag(en).or_else(|| match loose_known(en)? {
+        (Tag::Language(l), rest) => Some((l, rest)),
+        _ => None,
+    })
 }
 
 /// 0..1 likeness of two words (1 - edit distance / longer length), case-insensitive.
@@ -934,6 +1072,37 @@ mod tests {
         assert_eq!(without_name("In Spanish: Hola."), Some("Hola."));
         let segs = with_language("بالإيطالية:", vec![("هيا، هيا، هيا.".into(), None)]);
         assert_eq!(segs[0].0, "بالإيطالية: ");
+    }
+
+    #[test]
+    fn a_garbled_name_or_tag_in_front_is_read_loosely() {
+        assert_eq!(loose_name("San4San: Where you at?"), Some(("San4San", "Where you at?")));
+        assert_eq!(loose_name("Jason:Hey, wait."), Some(("Jason", "Hey, wait.")));
+        assert_eq!(loose_name("Lucia : Get in."), Some(("Lucia", "Get in.")));
+        assert!(loose_name("Okay. So what I need is: this.").is_none());
+        assert!(loose_name("A very long sentence before a colon: no.").is_none());
+        // one of the game's people, misread
+        assert_eq!(loose_known("|ason: Get in the car."), Some((Tag::Name("Jason".into()), "Get in the car.")));
+        assert_eq!(loose_known("lucia: Get in the car."), Some((Tag::Name("Lucia".into()), "Get in the car.")));
+        assert_eq!(without_name("|ason: Get in the car."), Some("Get in the car."));
+        assert_eq!(without_name("Lucia : Get in the car."), Some("Get in the car."));
+        assert_eq!(sentence_of("lucia: Get in the car."), "Get in the car.");
+        // not a name it knows: left to the caller (its memory knowing the rest)
+        assert!(loose_known("San4San: Where you at?").is_none());
+        assert_eq!(letters_only("San4San").as_deref(), Some("Sanasan"));
+        assert!(without_name("Listen up: we go now.").is_none());
+        // a garbled language tag: the language, shown as the app writes it
+        assert_eq!(any_language_tag("Elli Italian: Are you cra- It's a pet!"), Some(("Italian".to_string(), "Are you cra- It's a pet!")));
+        assert_eq!(any_language_tag("In ltalian: Go."), Some(("Italian".to_string(), "Go.")));
+        assert_eq!(any_language_tag("Unknown Language: Hey."), Some((UNKNOWN_LANGUAGE.to_string(), "Hey.")));
+        assert_eq!(any_language_tag("Unkn0wn Languaqe: Hey."), Some((UNKNOWN_LANGUAGE.to_string(), "Hey.")));
+        assert_eq!(without_name("Elli Italian: Are you crazy?"), Some("Are you crazy?"));
+        assert!(plain_name("Elli Italian: Are you crazy?").is_none(), "a tag is not a name");
+        assert_eq!(language_in("ar", "Spanish").as_deref(), Some("بالإسبانية:"));
+        assert_eq!(language_in("ar", "Filipino").as_deref(), Some("بالفلبينية:"));
+        // an unknown language: only the speech
+        let tag = language_in("ar", UNKNOWN_LANGUAGE).unwrap();
+        assert_eq!(with_language(&tag, vec![("مرحبًا.".into(), None)]), vec![("مرحبًا.".to_string(), None)]);
     }
 
     #[test]

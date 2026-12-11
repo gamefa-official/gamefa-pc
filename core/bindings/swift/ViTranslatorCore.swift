@@ -952,6 +952,12 @@ public protocol EngineProtocol: AnyObject, Sendable {
     func memoryClear() 
     
     /**
+     * Forget only the lines the machine translators made (the reviewed and hand-written ones stay):
+     * a misreading translated once no longer comes back ahead of the reviewed line.
+     */
+    func memoryClearMachine() 
+    
+    /**
      * The translation memory: {"entries", "reviewed", "hits", "misses", …}.
      */
     func memoryStatsJson()  -> String
@@ -1283,6 +1289,18 @@ open func localViewerUrl() -> String?  {
 open func memoryClear()  {try! rustCall() {
         uniffiCallStatus in
     uniffi_vi_translator_ffi_fn_method_engine_memory_clear(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Forget only the lines the machine translators made (the reviewed and hand-written ones stay):
+     * a misreading translated once no longer comes back ahead of the reviewed line.
+     */
+open func memoryClearMachine()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_vi_translator_ffi_fn_method_engine_memory_clear_machine(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 }
@@ -6584,6 +6602,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_engine_memory_clear() != 11906) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vi_translator_ffi_checksum_method_engine_memory_clear_machine() != 25214) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vi_translator_ffi_checksum_method_engine_memory_stats_json() != 37603) {

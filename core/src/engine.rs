@@ -206,23 +206,90 @@ fn slots_for(keeper: &mut LineSlots, ev: &TranslationEvent, now: Instant) -> (Ve
     }
 }
 
-// ------------------------------------------------------------------------------------- size lock
+/// ------------------------------------------------------------------------------------- size lock
 //
 // The game draws each kind of text (subtitles, instructions, the Mission Failed reason) in one fixed
 // font size, but the measured height of a line changes with its letters ("we are" vs "Back off!").
-// So the size is measured on the first few lines, then locked to their median — every Arabic line of
-// that kind has the same size. Locked sizes are kept in text-sizes.json for the next sessions, with
-// the picture's resolution: a picture of another resolution (another capture card or source, the
-// card set to another mode) has its text at other sizes, so they're measured again. So are they
-// when the player picks another subtitle size in the game (Small, Medium, Large): several lines in
-// a row that are all clearly bigger, or all clearly smaller, than the locked size.
+// So the size is measured on the first few lines (robustly: see `text_height`), then locked for the
+// session: every Arabic line of that kind has the same size. Locked sizes are kept in text-sizes.json
+// for the next sessions, with the picture's resolution: a picture of another resolution (another
+// capture card or source, the card set to another mode) has its text at other sizes, so they're
+// measured again. A size kept from before is used only while this session's lines agree with it (it
+// may come from another source at the same resolution). The player picking another subtitle size in
+// the game (Small, Medium, Large) shows GTA VI's settings sample line, which sets it at once (`set`);
+// otherwise only most of the last lines clearly bigger, or clearly smaller, lock another size (five
+// short, all-caps or misread lines in a row moved it, and back: the Arabic grew and shrank).
 
 const SIZE_SAMPLES: usize = 5;
-/// Lines in a row, all this much off the locked size on the same side, that lock a new size.
-/// (A single line can be ~30% off by its letters alone: "we are" has no tall ones. Five in a row
-/// aren't; GTA's subtitle sizes are ~20% apart.)
-const SIZE_DRIFT_LINES: usize = 5;
+/// The settings sample line read again this much off its size: sent again at the new size.
 const SIZE_DRIFT: f64 = 0.15;
+/// After the lock: the last SIZE_WINDOW lines' median this much off the locked size, and SIZE_DRIFT_LINES
+/// of them off on that side, lock a new size (GTA's subtitle sizes are ~20% apart).
+const SIZE_RELOCK: f64 = 0.20;
+const SIZE_DRIFT_LINES: usize = 8;
+const SIZE_WINDOW: usize = 15;
+/// The size the first lines had (one kept from before, or the first line's), within this of the median
+/// of the session's first lines: kept when it locks (nothing changes on screen).
+const SIZE_KEEP: f64 = 0.12;
+/// Pictures this many pixels apart (a phone's capture cropped a line or two) are the same resolution.
+const RES_SLACK: u32 = 4;
+
+/// A kind of text's size this session.
+#[derive(Default)]
+struct SizeNow {
+    /// lines measured before the lock
+    samples: Vec<f64>,
+    /// the size given so far (every line before the lock has it too)
+    given: Option<f64>,
+    /// locked for the session
+    locked: bool,
+    /// the last SIZE_WINDOW lines measured since the lock
+    recent: std::collections::VecDeque<f64>,
+}
+
+fn median(v: &[f64]) -> f64 {
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    s[s.len() / 2]
+}
+
+/// A text's letter height as a fraction of the frame, measured so its own letters don't change it: the
+/// median height of its words of three letters or more (the median, as the words of any reading were
+/// measured before: the sizes the pages draw at are matched to it), from the lines that have
+/// `min_words` such words or more (a short reply, "OK.", "we are", measured a size smaller). None
+/// when no line has.
+fn text_height(words: &[Word], fh: u32, min_words: usize) -> Option<f64> {
+    if fh == 0 {
+        return None;
+    }
+    let long = |w: &&Word| w.text.chars().filter(|c| c.is_alphabetic()).count() >= 3;
+    let mut lines: Vec<u32> = words.iter().map(|w| w.line).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    let mut hs: Vec<u32> = Vec::new();
+    for l in lines {
+        let ws: Vec<&Word> = words.iter().filter(|w| w.line == l).filter(long).collect();
+        if ws.len() >= min_words.max(1) {
+            hs.extend(ws.iter().map(|w| w.rect.3));
+        }
+    }
+    if hs.is_empty() {
+        return None;
+    }
+    hs.sort_unstable();
+    Some(hs[hs.len() / 2] as f64 / fh as f64)
+}
+
+/// The words' median height as a fraction of the frame (0 when none): a reading's size when nothing
+/// better is known.
+fn median_height(words: &[Word], fh: u32) -> f64 {
+    let mut hs: Vec<u32> = words.iter().map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    match hs.get(hs.len() / 2) {
+        Some(&h) if fh > 0 => h as f64 / fh as f64,
+        _ => 0.0,
+    }
+}
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct SizeLock {
@@ -231,10 +298,7 @@ pub struct SizeLock {
     #[serde(default)]
     res: Option<(u32, u32)>,
     #[serde(skip)]
-    samples: HashMap<String, Vec<f64>>,
-    /// Lines since the last one at the locked size, all off it on the same side
-    #[serde(skip)]
-    drift: HashMap<String, Vec<f64>>,
+    now: HashMap<String, SizeNow>,
     /// where they are kept (None: nowhere)
     #[serde(skip)]
     path: Option<PathBuf>,
@@ -254,67 +318,112 @@ impl SizeLock {
         v > 0.0 && v <= 0.5
     }
 
-    /// The size to use for this kind of text, given this line's measured height (fractions of the frame).
+    /// The size to use for this kind of text, given this line's measured height (fractions of the frame):
+    /// a page's text, measured by its script.
     fn size(&mut self, kind: &str, measured: f64) -> f64 {
-        if !Self::plausible(measured) {
-            return self.locked.get(kind).copied().unwrap_or(0.0);
-        }
-        if let Some(&v) = self.locked.get(kind) {
-            let off = measured / v - 1.0;
-            let d = self.drift.entry(kind.into()).or_default();
-            if off.abs() < SIZE_DRIFT || d.last().is_some_and(|&p| (p / v - 1.0).signum() != off.signum()) {
-                d.clear();
+        self.size_read(kind, Some(measured), measured)
+    }
+
+    /// The size to use for this kind of text, given this reading's height measured robustly (`text_height`;
+    /// None: not measured well — a short line, two speakers' lines, a reading not sure) and its words' median
+    /// height (`raw`: only while nothing better is known). Never 0 once a size is known.
+    fn size_read(&mut self, kind: &str, measured: Option<f64>, raw: f64) -> f64 {
+        let stored = self.locked.get(kind).copied();
+        let s = self.now.entry(kind.into()).or_default();
+        let m = measured.filter(|v| Self::plausible(*v));
+        if s.locked {
+            let v = s.given.unwrap_or_default();
+            let Some(m) = m else { return v };
+            s.recent.push_back(m);
+            if s.recent.len() > SIZE_WINDOW {
+                s.recent.pop_front();
             }
-            if off.abs() >= SIZE_DRIFT {
-                d.push(measured);
-            }
-            if d.len() < SIZE_DRIFT_LINES {
+            // the game's subtitle size changed: most of the last lines clearly off, on one side
+            let recent: Vec<f64> = s.recent.iter().copied().collect();
+            let off = median(&recent) / v - 1.0;
+            let far = |x: f64, sign: f64| (x / v - 1.0).abs() >= SIZE_RELOCK && (x / v - 1.0).signum() == sign;
+            let side: Vec<f64> = recent.iter().copied().filter(|&x| far(x, off.signum())).collect();
+            // (and hardly any off on the other side: misreadings both ways aren't a new size)
+            let other = recent.iter().filter(|&&x| far(x, -off.signum())).count();
+            if off.abs() < SIZE_RELOCK || side.len() < SIZE_DRIFT_LINES || other * 4 > side.len() {
                 return v;
             }
-            // the game's subtitle size changed: lock the new one
-            let mut sorted = std::mem::take(d);
-            sorted.sort_by(|a, b| a.total_cmp(b));
-            let median = sorted[sorted.len() / 2];
-            self.locked.insert(kind.into(), median);
+            let new = median(&side);
+            s.given = Some(new);
+            s.recent.clear();
+            self.locked.insert(kind.into(), new);
             self.store();
-            return median;
+            return new;
         }
-        let v = self.samples.entry(kind.into()).or_default();
-        v.push(measured);
-        let mut sorted = v.clone();
-        sorted.sort_by(|a, b| a.total_cmp(b));
-        let median = sorted[sorted.len() / 2];
-        if sorted.len() >= SIZE_SAMPLES {
-            self.locked.insert(kind.into(), median);
-            self.store();
+        if let Some(m) = m {
+            s.samples.push(m);
+            if s.given.is_none() {
+                // (a size kept from before: only when this line agrees with it — it may be another source's)
+                s.given = Some(match stored {
+                    Some(v) if (m / v - 1.0).abs() < SIZE_RELOCK => v,
+                    _ => m,
+                });
+            }
+            if s.samples.len() >= SIZE_SAMPLES {
+                let med = median(&s.samples);
+                let g = s.given.unwrap_or(med);
+                // (the size the first lines had, when the median agrees with it: nothing changes on screen)
+                let v = if (med / g - 1.0).abs() < SIZE_KEEP { g } else { med };
+                s.given = Some(v);
+                s.locked = true;
+                s.samples.clear();
+                self.locked.insert(kind.into(), v);
+                self.store();
+                return v;
+            }
+            return s.given.unwrap_or(m);
         }
-        median
+        // (not measured well: the size given so far, the one kept from before, else this reading's own — once)
+        if s.given.is_none() && stored.is_none() && Self::plausible(raw) {
+            s.given = Some(raw);
+        }
+        s.given.or(stored).unwrap_or(0.0)
+    }
+
+    /// The size this kind of text has now, the reading `measured` (as for `size_read`) not counted: the one given
+    /// so far this session, else as its first line would have it (a black box drawn before its line is sent: the
+    /// size its translation gets).
+    fn current(&self, kind: &str, measured: Option<f64>) -> Option<f64> {
+        if let Some(v) = self.now.get(kind).and_then(|s| s.given) {
+            return Some(v);
+        }
+        let stored = self.locked.get(kind).copied();
+        match (stored, measured.filter(|v| Self::plausible(*v))) {
+            (Some(v), Some(m)) if (m / v - 1.0).abs() >= SIZE_RELOCK => Some(m),
+            (Some(v), _) => Some(v),
+            (None, m) => m,
+        }
     }
 
     /// This kind of text is `measured` tall now, locked at once: GTA VI's settings show "This is a subtitle." at
-    /// the size just picked (five lines in a row, the usual way, took minutes of a slow conversation).
+    /// the size just picked (many lines, the usual way, took minutes of a slow conversation).
     fn set(&mut self, kind: &str, measured: f64) -> f64 {
         if !Self::plausible(measured) {
-            return self.size(kind, measured);
+            return self.size_read(kind, None, 0.0);
         }
-        self.drift.remove(kind);
+        self.now.insert(kind.into(), SizeNow { given: Some(measured), locked: true, ..SizeNow::default() });
         self.locked.insert(kind.into(), measured);
         self.store();
         measured
     }
 
     /// The picture now being read is `w`×`h`: sizes measured on a picture of another resolution are
-    /// forgotten, and measured again on the next lines. True when they were.
+    /// forgotten, and measured again on the next lines. True when they were. (A picture a few pixels
+    /// smaller or bigger — a phone's capture cropped — is the same.)
     fn at_resolution(&mut self, w: u32, h: u32) -> bool {
-        if w == 0 || h == 0 || self.res == Some((w, h)) {
+        if w == 0 || h == 0 || self.res.is_some_and(|(rw, rh)| rw.abs_diff(w) <= RES_SLACK && rh.abs_diff(h) <= RES_SLACK) {
             return false;
         }
         // (sizes saved before the resolution was kept: taken as measured on this picture)
         let other = self.res.is_some();
         if other {
             self.locked.clear();
-            self.samples.clear();
-            self.drift.clear();
+            self.now.clear();
         }
         self.res = Some((w, h));
         self.store();
@@ -334,6 +443,7 @@ impl SizeLock {
     }
 }
 
+#[derive(Clone)]
 struct Job {
     area: String,
     seq: u64,
@@ -352,6 +462,13 @@ struct Job {
     game_box: Option<[f64; 4]>,
     /// Two speakers' lines (see ocr::speaker_lines): each part with its brightness; empty = one line
     parts: Vec<(String, f64)>,
+    /// What's looked up in the memory for the line (or each part), when not the text read: the line
+    /// expected next that a poor reading was taken for (empty: as read)
+    look: Vec<String>,
+    /// Shown already from the memory without the game's coloured words: the translator only finds the
+    /// Arabic of the highlighted words and the line is sent again coloured (`PMsg::Recolored`), if it
+    /// is still up. A remembered line is shown at once, not after the translator.
+    recolor: bool,
 }
 
 #[derive(Default)]
@@ -398,6 +515,8 @@ fn stack_parts(cr: &Crop, words: &[ocr::Word]) -> Vec<(String, f64)> {
     // (a name of its own: "Name:", or one of the game's speakers with its colon misread — "Tourist.")
     let named = |t: &str| {
         ocr::split_name(t).is_some()
+            // (or misread, "|ason:", "lucia:": one of the game's people, or a language tag)
+            || speaker::loose_known(t).is_some()
             || t.split_whitespace().next().is_some_and(|w| {
                 let n = w.trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | '•' | '\'' | '?'));
                 n.len() < w.len() && n.chars().next().is_some_and(|c| c.is_uppercase()) && speaker::is_known(n)
@@ -417,6 +536,13 @@ fn stack_parts(cr: &Crop, words: &[ocr::Word]) -> Vec<(String, f64)> {
         }
     }
     if out.len() < 2 { Vec::new() } else { out }
+}
+
+/// A HUD notice the game shows where its subtitles are ("COLLECTION GONE FISHIN'", "MISSION PASSED"),
+/// or junk read in capitals ("!IOOKER"): five letters or more, none of them lower case.
+fn hud_notice(line: &str) -> bool {
+    let letters = line.chars().filter(|c| c.is_alphabetic()).count();
+    letters >= 5 && !line.chars().any(|c| c.is_lowercase())
 }
 
 /// Levenshtein distance between two texts (characters).
@@ -509,6 +635,9 @@ enum PMsg {
     /// `now`: it replaces the area's translation at once (stacked lines: see Presenter::ready_now).
     /// `keep`: its lines keep their places (LineSlots: the translation follows the game's lines).
     Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: bool },
+    /// The line with this seq again, its highlighted words now coloured (see `Job::recolor`): it
+    /// takes the place of the one waiting or up, nothing else changing (its time, its lines' places).
+    Recolored { seq: u64, ev: TranslationEvent },
     /// The English line with this seq left the screen at `at` (gone, or replaced by the next line).
     Ended { area: String, seq: u64, at: Instant },
     /// A full-screen page took over (or the language changed): hide every area now, and drop the
@@ -716,10 +845,53 @@ fn set_cover(sink: &dyn Sink, live: &Live, area: &str, cover: Option<serde_json:
     }
 }
 
+/// The box around words (crop pixels: x, y, w, h), None for none.
+fn words_box(words: &[Word]) -> Option<(u32, u32, u32, u32)> {
+    let x0 = words.iter().map(|w| w.rect.0).min()?;
+    let y0 = words.iter().map(|w| w.rect.1).min()?;
+    let x1 = words.iter().map(|w| w.rect.0 + w.rect.2).max()?;
+    let y1 = words.iter().map(|w| w.rect.1 + w.rect.3).max()?;
+    Some((x0, y0, x1 - x0, y1 - y0))
+}
+
+/// Two boxes ([x, y, w, h]) as one around both.
+fn union_box(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    let (x0, y0) = (a[0].min(b[0]), a[1].min(b[1]));
+    [x0, y0, (a[0] + a[2]).max(b[0] + b[2]) - x0, (a[1] + a[3]).max(b[1] + b[3]) - y0]
+}
+
+/// A cover (see `Live::covers`) over `block` too, when the English block reaches out of its text box (by more
+/// than a pixel or two): its text box grown to hold both. None when it holds it already.
+fn cover_grown(cover: &serde_json::Value, block: [f64; 4]) -> Option<serde_json::Value> {
+    let tb: [f64; 4] = serde_json::from_value(cover.get("text_box")?.clone()).ok()?;
+    const SLACK: f64 = 0.002;
+    let out = block[0] < tb[0] - SLACK || block[1] < tb[1] - SLACK || block[0] + block[2] > tb[0] + tb[2] + SLACK || block[1] + block[3] > tb[1] + tb[3] + SLACK;
+    if !out {
+        return None;
+    }
+    let mut v = cover.clone();
+    v["text_box"] = serde_json::json!(union_box(tb, block));
+    Some(v)
+}
+
+/// A line's translation `ev` (seq `seq`) up in `area`: stored for the pages, and the black box over the text
+/// seen there taken down when that text is this line or one before it, in one step — a page reading the
+/// state between the two (the TV page asks every 20 ms) drew neither, the English bare (`overlay_state`
+/// reads them under the same lock). True when the box was taken down.
+fn hand_over(live: &Live, area: &str, seq: u64, ev: serde_json::Value) -> bool {
+    let mut shown = live.shown.lock().unwrap();
+    shown.insert(area.to_string(), ev);
+    let mut covers = live.covers.lock().unwrap();
+    let cover_seq = covers.get(area).map(|c| c["seq"].as_u64().unwrap_or(0));
+    cover_seq.is_some_and(|s| s != 0 && s <= seq) && covers.remove(area).is_some()
+}
+
 fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) {
     let mut p = Presenter { follow: true, ..Presenter::default() };
     let mut events: HashMap<(String, u64), (TranslationEvent, bool)> = HashMap::new();
     let mut keepers: HashMap<String, LineSlots> = HashMap::new();
+    // each area's line up now (its seq and what was sent for it): a recoloured line takes its place
+    let mut up: HashMap<String, (u64, TranslationEvent)> = HashMap::new();
     loop {
         let mut msgs = Vec::new();
         match rx.recv_timeout(Duration::from_millis(40)) {
@@ -737,9 +909,25 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                         events.insert((ev.area.clone(), seq), (ev, keep));
                     }
                 }
+                PMsg::Recolored { seq, mut ev } => {
+                    let area = ev.area.clone();
+                    if let Some(waiting) = events.get_mut(&(area.clone(), seq)) {
+                        // (not up yet: it goes up coloured)
+                        waiting.0.segments = ev.segments;
+                    } else if let Some((_, shown)) = up.get_mut(&area).filter(|(s, _)| *s == seq) {
+                        // (up: drawn again coloured, its lines where they are)
+                        (ev.slots, ev.slot_run) = (shown.slots.clone(), shown.slot_run);
+                        let v = serde_json::to_value(&ev).unwrap_or_default();
+                        live.shown.lock().unwrap().insert(area.clone(), v.clone());
+                        crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
+                        sink.emit("translation", v);
+                        *shown = ev;
+                    }
+                }
                 PMsg::Ended { area, seq, at } => p.ended(&area, seq, at),
                 PMsg::ClearAll { upto } => {
                     events.clear();
+                    up.clear(); // (a colouring right behind it draws nothing)
                     let areas: Vec<String> = live.covers.lock().unwrap().keys().cloned().collect();
                     for a in areas {
                         set_cover(&*sink, &live, &a, None);
@@ -759,21 +947,22 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                         } else {
                             keepers.remove(&area);
                         }
-                        // (the text seen there is this line, or one before it: its translation is up now)
                         gamefa_tidy(&mut ev.segments);
-                        let cover_seq = live.covers.lock().unwrap().get(&area).map(|c| c["seq"].as_u64().unwrap_or(0));
-                        if cover_seq.is_some_and(|s| s != 0 && s <= seq) {
-                            set_cover(&*sink, &live, &area, None);
-                        }
                         let ar: String = ev
                             .segments
                             .iter()
                             .map(|(t, c)| if c.as_deref().is_some_and(|c| c.starts_with("icon:")) { "🎮" } else { t.as_str() })
                             .collect();
                         live.on_screen.lock().unwrap().insert(area.clone(), serde_json::json!({ "en": ev.en, "ar": ar.trim() }));
-                        live.shown.lock().unwrap().insert(area.clone(), serde_json::to_value(&ev).unwrap_or_default());
+                        let took_down = hand_over(&live, &area, seq, serde_json::to_value(&ev).unwrap_or_default());
                         crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
+                        // (the translation first, then its black box down: an overlay drawing between the two draws
+                        // the translation over the box, never the English bare)
                         sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default());
+                        up.insert(area.clone(), (seq, ev));
+                        if took_down {
+                            sink.emit("cover", serde_json::json!({ "area": area, "cover": null }));
+                        }
                     }
                 }
                 Act::Hide { area } => {
@@ -782,11 +971,161 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                     }
                     live.on_screen.lock().unwrap().remove(&area);
                     live.shown.lock().unwrap().remove(&area);
+                    up.remove(&area);
                     let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0 };
                     sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default());
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    struct Record(Mutex<Vec<(String, serde_json::Value)>>);
+    impl crate::Sink for Record {
+        fn emit(&self, event: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap().push((event.to_string(), payload));
+        }
+    }
+
+    fn line(area: &str, text: &str) -> TranslationEvent {
+        TranslationEvent {
+            area: area.into(),
+            en: text.into(),
+            en_segments: vec![(text.into(), None)],
+            segments: vec![(text.into(), None)],
+            stats: String::new(),
+            error: None,
+            line_h: 0.03,
+            text_box: Some([0.3, 0.88, 0.4, 0.03]),
+            game_box: None,
+            cached: true,
+            at: 0,
+            slots: Vec::new(),
+            slot_run: 0,
+        }
+    }
+
+    #[test]
+    fn the_box_grows_with_the_english_never_smaller() {
+        let cover = serde_json::json!({ "seq": 7, "text_box": [0.3, 0.88, 0.4, 0.03], "game_box": null, "line_h": 0.03, "at": 5 });
+        // inside it, or a pixel out: as it is
+        assert_eq!(cover_grown(&cover, [0.32, 0.881, 0.3, 0.028]), None);
+        assert_eq!(cover_grown(&cover, [0.299, 0.88, 0.401, 0.03]), None);
+        // a word more at the right, and a line under it: both, the rest kept
+        let v = cover_grown(&cover, [0.25, 0.88, 0.3, 0.06]).unwrap();
+        let tb: Vec<f64> = serde_json::from_value(v["text_box"].clone()).unwrap();
+        let want = [0.25, 0.88, 0.45, 0.06];
+        assert!(tb.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{tb:?}");
+        assert_eq!((v["seq"].as_u64(), v["at"].as_u64(), v["line_h"].as_f64()), (Some(7), Some(5), Some(0.03)));
+        assert_eq!(union_box([0.1, 0.1, 0.1, 0.1], [0.15, 0.05, 0.1, 0.1]).map(|v| (v * 100.0).round()), [10.0, 5.0, 15.0, 15.0]);
+        assert_eq!(words_box(&[Word { text: "Hey".into(), rect: (10, 20, 30, 12), line: 0 }, Word { text: "you".into(), rect: (50, 18, 30, 12), line: 0 }]), Some((10, 18, 70, 14)));
+        assert_eq!(words_box(&[]), None);
+    }
+
+    #[test]
+    fn the_translation_is_stored_before_its_box_goes() {
+        let live = Live::default();
+        // (a box over text not sent yet stays; one over this line or one before goes)
+        live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": 0 }));
+        assert!(!hand_over(&live, "subtitles", 3, serde_json::json!({ "en": "a" })));
+        assert!(live.covers.lock().unwrap().contains_key("subtitles"));
+        live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": 4 }));
+        assert!(!hand_over(&live, "subtitles", 3, serde_json::json!({ "en": "a" })), "a later line's box");
+        assert!(hand_over(&live, "subtitles", 4, serde_json::json!({ "en": "b" })));
+        assert!(live.covers.lock().unwrap().is_empty());
+        assert_eq!(live.shown.lock().unwrap()["subtitles"]["en"], "b");
+    }
+
+    #[test]
+    fn a_page_never_sees_neither_the_box_nor_the_translation() {
+        // the presenter showing lines one after another, each with its black box up first; a page reading the
+        // state all the while (as overlay_state does): the box or the translation, every time
+        let live = Arc::new(Live::default());
+        let sink = Arc::new(Record(Mutex::new(Vec::new())));
+        let (tx, rx) = mpsc::channel();
+        {
+            let (sink, live): (Arc<dyn crate::Sink>, _) = (sink.clone(), live.clone());
+            std::thread::spawn(move || present_loop(sink, rx, live));
+        }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (live, stop) = (live.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut neither = 0;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let (shown, covers) = {
+                        let shown = live.shown.lock().unwrap();
+                        (shown.clone(), live.covers.lock().unwrap().clone())
+                    };
+                    if !shown.contains_key("subtitles") && !covers.contains_key("subtitles") {
+                        neither += 1;
+                    }
+                }
+                neither
+            })
+        };
+        let t0 = Instant::now();
+        for seq in 1..=30u64 {
+            live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": seq }));
+            tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: false }).unwrap();
+            let until = Instant::now() + Duration::from_secs(2);
+            while live.covers.lock().unwrap().contains_key("subtitles") && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(reader.join().unwrap(), 0);
+        assert_eq!(live.shown.lock().unwrap()["subtitles"]["en"], "line 30");
+        // and the overlays told in that order: each translation, then its box down
+        let evs = sink.0.lock().unwrap();
+        let order: Vec<&str> = evs.iter().filter(|(_, p)| p["area"] == "subtitles").map(|(e, _)| e.as_str()).collect();
+        assert!(order.len() >= 2 && order.chunks(2).all(|c| c == ["translation", "cover"]), "{order:?}");
+    }
+
+    #[test]
+    fn a_line_up_plain_is_drawn_again_coloured() {
+        // a reviewed instruction up at once without its highlighted word's colour; the translator's colours
+        // come after: the same line drawn again, coloured — not one of another line, nor after it went
+        let live = Arc::new(Live::default());
+        let sink = Arc::new(Record(Mutex::new(Vec::new())));
+        let (tx, rx) = mpsc::channel();
+        {
+            let (sink, live): (Arc<dyn crate::Sink>, _) = (sink.clone(), live.clone());
+            std::thread::spawn(move || present_loop(sink, rx, live));
+        }
+        let coloured = |seq: u64| {
+            let mut ev = line("instructions", "اذهب إلى المركب السكني");
+            ev.segments = vec![("اذهب إلى ".into(), None), ("المركب السكني".into(), Some("#ff7da7".into()))];
+            PMsg::Recolored { seq, ev }
+        };
+        let drawn = |sink: &Record| -> Vec<serde_json::Value> {
+            sink.0.lock().unwrap().iter().filter(|(e, p)| e == "translation" && p["area"] == "instructions").map(|(_, p)| p["segments"].clone()).collect()
+        };
+        let wait = |n: usize| {
+            let until = Instant::now() + Duration::from_secs(2);
+            while drawn(&sink).len() < n && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        tx.send(PMsg::Ready { seq: 5, en_start: Instant::now(), ev: line("instructions", "اذهب إلى المركب السكني"), now: true, keep: false }).unwrap();
+        wait(1);
+        tx.send(coloured(4)).unwrap(); // (another line's: nothing)
+        tx.send(coloured(5)).unwrap();
+        wait(2);
+        std::thread::sleep(Duration::from_millis(100));
+        let d = drawn(&sink);
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert!(d[0][0][1].is_null() && d[1][1][1] == "#ff7da7", "{d:?}");
+        assert_eq!(live.shown.lock().unwrap()["instructions"]["segments"][1][1], "#ff7da7");
+        // gone: a late colouring draws nothing
+        tx.send(PMsg::ClearAll { upto: 5 }).unwrap();
+        tx.send(coloured(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(drawn(&sink).iter().skip(2).all(|s| s.as_array().is_none_or(|a| a.is_empty())));
     }
 }
 
@@ -1458,7 +1797,7 @@ impl Reader {
                             None => {
                                 if !menu_asked.contains(&m.en) && !menu_asked.iter().any(|a| ocr::similar(a, &m.en)) && menu_asked.insert(m.en.clone()) {
                                     seq_counter += 1;
-                                    let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: m.en.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                                    let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: m.en.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                                 }
                             }
                         }
@@ -1534,7 +1873,7 @@ impl Reader {
                     let mut ask = |en: &str| {
                         if menu_asked.insert(en.to_string()) {
                             seq_counter += 1;
-                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                         }
                     };
                     // (the translation memory, with VI Translator's ready translations, before the translator: a
@@ -1599,7 +1938,7 @@ impl Reader {
                             if !layout.reason_en.is_empty() {
                                 seq_counter += 1;
                                 latest.lock().unwrap().insert(SCREEN_REASON.into(), seq_counter);
-                                let _ = jobs.send(Job { area: SCREEN_REASON.into(), seq: seq_counter, en: layout.reason_en.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                                let _ = jobs.send(Job { area: SCREEN_REASON.into(), seq: seq_counter, en: layout.reason_en.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                             }
                         }
                         // (dev builds: which page, read off what — a page taken for one wrongly is found by this)
@@ -1634,7 +1973,7 @@ impl Reader {
                     let mut ask = |en: &str| {
                         if menu_asked.insert(en.to_string()) {
                             seq_counter += 1;
-                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                         }
                     };
                     alongside_pages(ctx, &c, pages.as_ref(), frame, ocr, own, &cache, &mut ask);
@@ -1877,7 +2216,7 @@ impl Reader {
                                     let ask = if gave_up { cut_en.clone() } else { p.en.clone() };
                                     if !ask.is_empty() && !menu_asked.contains(&ask) && !menu_asked.iter().any(|a| ocr::similar(a, &ask)) && menu_asked.insert(ask.clone()) {
                                         seq_counter += 1;
-                                        let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: ask, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new() });
+                                        let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: ask, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                                     }
                                 }
                                 match ar {
@@ -1958,7 +2297,7 @@ impl Reader {
                             .or_else(|| cache.map.get(&plain).cloned());
                             if ar.is_none() && menu_asked.insert(plain.clone()) {
                                 seq_counter += 1;
-                                let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: plain.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new() });
+                                let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: plain.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                             }
                             // (a translation without its slots: the emojis after it, as they come)
                             let ar = ar.map(|a| {
@@ -2066,7 +2405,7 @@ impl Reader {
                         let got = got.or_else(|| cache.map.get(en).cloned());
                         if got.is_none() && menu_asked.insert(en.to_string()) {
                             seq_counter += 1;
-                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new() });
+                            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                         }
                         got
                     })?;
@@ -2312,6 +2651,17 @@ impl Reader {
                     text = ocr::clean(&words);
                     let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
                     lines_now = (0..n).map(|l| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>())).collect();
+                    // (a HUD notice read where the subtitles are — "COLLECTION GONE FISHIN'", "!IOOKER" — in capitals
+                    // and no line of the memory's: not a subtitle; it went to the translator as another speaker's line)
+                    let hud: Vec<u32> = {
+                        let m = ctx.memory.lock().unwrap();
+                        (0..n).filter(|&l| hud_notice(&lines_now[l as usize]) && !m.knows(&lines_now[l as usize])).collect()
+                    };
+                    if !hud.is_empty() {
+                        words.retain(|w| !hud.contains(&w.line));
+                        text = ocr::clean(&words);
+                        lines_now = (0..n).filter(|l| !hud.contains(l)).map(|l| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>())).collect();
+                    }
                 }
                 if area.bubbles && !words.is_empty() {
                     if let Some((sy, sub)) = sub_band.as_ref() {
@@ -2502,26 +2852,39 @@ impl Reader {
                             let m = ctx.memory.lock().unwrap();
                             if reviewed_only {
                                 let reviewed = |l: &str| m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed");
-                                return reviewed(&text) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&text).is_some_and(|r| reviewed(r));
+                                return reviewed(&text) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&text).is_some_and(|r| reviewed(r)) || m.reviewed_like(&text).is_some();
                             }
-                            let knows = |l: &str| m.knows(l) || speaker::without_name(l).is_some_and(|rest| m.knows(rest)) || m.knows(&speaker::sentence_of(l));
+                            let knows = |l: &str| known_reading(&m, &area.id, l);
                             knows(&text) || crop.as_ref().is_some_and(|cr| {
-                                let parts = stack_parts(cr, &words);
+                                let (_, parts) = block_parts(&knows, &text, stack_parts(cr, &words));
                                 parts.len() > 1 && parts.iter().all(|(p, _)| knows(p))
                             })
                         };
-                        if tell && !same_text(&text, &lines_now, &st.current, &st.current_lines) && (!c.cover_look() || at_hand()) {
+                        // (a line the memory doesn't know, while a box is up for the line before: the box stays, over
+                        // the new English too, empty until its translation comes — the English showed bare meanwhile.
+                        // Not where only reviewed lines go: nothing may ever come to fill it)
+                        let box_up = || {
+                            if reviewed_only {
+                                return false;
+                            }
+                            // (one lock at a time: the presenter takes the shown lines', then the covers')
+                            let covered = ctx.live.covers.lock().unwrap().contains_key(&area.id);
+                            covered || ctx.live.shown.lock().unwrap().get(&area.id).is_some_and(|e| e["segments"].as_array().is_some_and(|s| !s.is_empty()))
+                        };
+                        if tell && !same_text(&text, &lines_now, &st.current, &st.current_lines) && (!c.cover_look() || at_hand() || box_up()) {
                             if let Some((cr, b)) = crop.as_ref().zip(ocr::text_with_icons_block(crop.as_ref(), &words)) {
                                 let (cx0, cy0) = ((area.x.clamp(0.0, 1.0) * fw as f64) as u32, (area.y.clamp(0.0, 1.0) * fh as f64) as u32);
                                 let to_frame = |(x, y, w, h): (u32, u32, u32, u32)| {
                                     let (fw, fh) = (fw as f64, fh as f64);
                                     [(cx0 + x) as f64 / fw, (cy0 + y) as f64 / fh, w as f64 / fw, h as f64 / fh]
                                 };
-                                let mut hs: Vec<u32> = words.iter().map(|w| w.rect.3).collect();
-                                hs.sort_unstable();
-                                let mh = hs.get(hs.len() / 2).copied().unwrap_or(20);
-                                let game_box = if fx.cover_min { ocr::box_around(cr, b, mh).map(to_frame) } else { None };
-                                let v = serde_json::json!({ "seq": 0, "text_box": to_frame(b), "game_box": game_box, "line_h": mh as f64 / fh as f64 });
+                                let raw = median_height(&words, fh);
+                                let game_box = if fx.cover_min { ocr::box_around(cr, b, ((raw * fh as f64).round() as u32).max(1)).map(to_frame) } else { None };
+                                // (at the size its translation will have: the locked one, not this reading's own height — the box
+                                // changed size when the translation came)
+                                let line_h = sizes.current(&area.id, text_height(&words, fh, 3).filter(|_| sure)).unwrap_or(raw);
+                                // (`at`: the line's start, as its translation will have it — the same line's box, for the pages)
+                                let v = serde_json::json!({ "seq": 0, "text_box": to_frame(b), "game_box": game_box, "line_h": line_h, "at": unix_ms(now) });
                                 set_cover(&*ctx.sink, &ctx.live, &area.id, Some(v));
                             }
                         }
@@ -2529,6 +2892,26 @@ impl Reader {
                         st.candidate_lines = lines_now.clone();
                         st.candidate_since = Some(now);
                         is_new = true;
+                    }
+                    // (the English grown since its box went up — a word missed in the first readings, a line come under
+                    // it: the box grows with it, never smaller, for as long as the line is up; also once its translation
+                    // is up, the box it was sent with)
+                    if !is_new && c.cover_look() && c.fx(&area.id).cover_early && area.placement != "under_text" {
+                        if let Some(b) = words_box(&words) {
+                            let (cx0, cy0) = ((area.x.clamp(0.0, 1.0) * fw as f64) as u32, (area.y.clamp(0.0, 1.0) * fh as f64) as u32);
+                            let block = [(cx0 + b.0) as f64 / fw as f64, (cy0 + b.1) as f64 / fh as f64, b.2 as f64 / fw as f64, b.3 as f64 / fh as f64];
+                            let up = ctx.live.covers.lock().unwrap().get(&area.id).cloned();
+                            let base = up.or_else(|| {
+                                // (the line's translation up, its cover down: the box it was sent with)
+                                let on = st.current_seq != 0 && !st.current_ended && same_text(&st.candidate, &st.candidate_lines, &st.current, &st.current_lines);
+                                let (tb, gb) = st.line_boxes.filter(|_| on)?;
+                                let line_h = sizes.current(&area.id, None)?;
+                                Some(serde_json::json!({ "seq": st.current_seq, "text_box": tb?, "game_box": gb, "line_h": line_h, "at": unix_ms(st.current_start?) }))
+                            });
+                            if let Some(v) = base.and_then(|v| cover_grown(&v, block)) {
+                                set_cover(&*ctx.sink, &ctx.live, &area.id, Some(v));
+                            }
+                        }
                     }
                     // A line the translation memory already knows needn't wait to settle: show it on
                     // first sight. Other lines wait `stable_ms` so a half-faded frame isn't translated.
@@ -2540,14 +2923,16 @@ impl Reader {
                             let line = if icons.is_empty() || stacks { &st.candidate } else { &t };
                             let m = ctx.memory.lock().unwrap();
                             // (a speaker name in front is not part of what's remembered)
-                            let knows = |l: &str| m.knows(l) || speaker::without_name(l).is_some_and(|rest| m.knows(rest)) || m.knows(&speaker::sentence_of(l));
+                            // (or the line expected next, from a poor or partial reading: see Memory::expect_match)
+                            let knows = |l: &str| known_reading(&m, &area.id, l);
                             // (stacked lines: each line known, the block new — a line came or went)
                             // (and as read without the icons: a small word the reader took for a button icon —
                             // "Get in 🎮 vehicle" for "Get in a vehicle" — missed the line the memory has)
+                            // (a glowing instruction: a reviewed one it's a start or a near reading of)
                             knows(line) || knows(&st.candidate) || (stacks && {
-                                let parts = stack_parts(cr, &words);
+                                let (_, parts) = block_parts(&knows, &st.candidate, stack_parts(cr, &words));
                                 parts.len() > 1 && parts.iter().all(|(p, _)| knows(p))
-                            })
+                            }) || (c.reviewed_only(&area.id) && m.reviewed_like(&st.candidate).is_some())
                         });
                     // A reading the app isn't sure of (text still animating in: GTA VI's instructions
                     // fade in with a glow) waits three times as long: by then the real text has
@@ -2601,7 +2986,7 @@ impl Reader {
                         let iconed = crop.as_ref().map(|cr| ocr::text_with_icons(cr, &words).0).unwrap_or_default();
                         let m = ctx.memory.lock().unwrap();
                         let reviewed = |l: &str| m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed");
-                        reviewed(&st.candidate) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&st.candidate).is_some_and(|r| reviewed(r))
+                        reviewed(&st.candidate) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&st.candidate).is_some_and(|r| reviewed(r)) || m.reviewed_like(&st.candidate).is_some()
                     };
                     // (a line not let through with its black box up — it went up for a reading that was: no empty box stays)
                     if !allowed && is_new && c.cover_look() {
@@ -2675,6 +3060,27 @@ impl Reader {
                             Some(_) if area.bubbles => ocr::bubbles(&words).into_iter().filter(|(t, _)| !ocr::garbled(t)).collect(),
                             _ => Vec::new(),
                         };
+                        // (the whole block before its parts, parts joined, a junk last part left out: see block_parts;
+                        // and what's looked up for a poor reading: the line expected next, a glowing instruction's
+                        // reviewed line)
+                        let (en, parts, look) = {
+                            let m = ctx.memory.lock().unwrap();
+                            let knows = |l: &str| known_reading(&m, &area.id, l);
+                            let (en, parts) = if parts.len() > 1 { block_parts(&knows, &en, parts) } else { (en, parts) };
+                            let look_for = |l: &str| {
+                                if m.knows(l) || speaker::without_name(l).is_some_and(|r| m.knows(r)) || m.knows(&speaker::sentence_of(l)) {
+                                    return String::new();
+                                }
+                                if reviewed_only {
+                                    if let Some(k) = m.reviewed_like(l) {
+                                        return k;
+                                    }
+                                }
+                                expected_line(&m, &area.id, l).unwrap_or_default()
+                            };
+                            let look: Vec<String> = if parts.len() > 1 { parts.iter().map(|(p, _)| look_for(p)).collect() } else { vec![look_for(&en)] };
+                            (en, parts, look)
+                        };
                         // the block in frame fractions (the crop starts at the area's top-left)
                         let (cx0, cy0) = ((area.x.clamp(0.0, 1.0) * fw as f64) as u32, (area.y.clamp(0.0, 1.0) * fh as f64) as u32);
                         let to_frame = |(x, y, w, h): (u32, u32, u32, u32)| {
@@ -2707,12 +3113,17 @@ impl Reader {
                             let _ = present.send(PMsg::Ended { area: area.id.clone(), seq: st.current_seq, at: if recolor { now } else { en_start } });
                         }
                         st.current_seq = seq_counter;
-                        // typical English word height (median) -> the Arabic is sized to match
-                        let mut hs: Vec<u32> = words.iter().map(|w| w.rect.3).collect();
-                        hs.sort_unstable();
-                        let measured = hs.get(hs.len() / 2).map(|&h| h as f64 / fh as f64).unwrap_or(0.0);
+                        // the English letters' height -> the Arabic is sized to match: measured on full lines only (see
+                        // text_height), not on two speakers' lines or a block of more than two, nor a reading not sure
+                        let raw = median_height(&words, fh);
+                        let one_block = parts.len() < 2 && (!stacks || st.current_lines.len() <= 2);
+                        let measured = if sure && one_block { text_height(&words, fh, 3) } else { None };
                         // same size for every line of this area (the game's settings' sample line: its new size at once)
-                        let line_h = if settings_sample(&en) { sizes.set(&area.id, measured) } else { sizes.size(&area.id, measured) };
+                        let line_h = if settings_sample(&en) {
+                            sizes.set(&area.id, text_height(&words, fh, 1).unwrap_or(raw))
+                        } else {
+                            sizes.size_read(&area.id, measured, raw)
+                        };
                         st.current_start = Some(en_start);
                         // (the text seen there now has its seq: its translation takes its black box down)
                         {
@@ -2727,7 +3138,7 @@ impl Reader {
                             _ => (text_box, game_box),
                         };
                         st.line_boxes = Some((text_box, game_box));
-                        let _ = jobs.send(Job { area: area.id.clone(), seq: seq_counter, en, phrases, icons, line_h, en_start, text_box, game_box, parts });
+                        send_line(ctx, &c, present, jobs, Job { area: area.id.clone(), seq: seq_counter, en, phrases, icons, line_h, en_start, text_box, game_box, parts, look, recolor: false });
                     }
                 } else if !st.current.is_empty()
                     && st.last_seen.is_some_and(|s| now - s > Duration::from_millis(clear_ms))
@@ -2807,7 +3218,7 @@ fn phone_button_words(ctx: &Context, f: &FrameData, read_btns: &[((u32, u32, u32
             None => {
                 if menu_asked.insert(title.clone()) {
                     *seq_counter += 1;
-                    let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: *seq_counter, en: title, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new() });
+                    let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: *seq_counter, en: title, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                 }
             }
         }
@@ -2836,7 +3247,7 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
         };
         match whole {
             Some((_, ar, _)) => Ok(ar),
-            None => translate_spoken(tr, c, memory, en, &[], &[], &|_| {}).0.map(|segs| segs.iter().map(|s| s.0.as_str()).collect::<String>()),
+            None => translate_spoken(&mut Via { tr: Some(tr), wanted: &always, hits: Vec::new(), recolor: false }, c, memory, en, &[], &[], &|_| {}).0.map(|segs| segs.iter().map(|s| s.0.as_str()).collect::<String>()),
         }
     };
     // (a card is a place's or a contact's name, as the game writes it — but a map pin's own words are words: "Map Pin
@@ -3252,6 +3663,258 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     true
 }
 
+/// How a line is translated, and what was found for it on the way.
+struct Via<'a> {
+    /// the translator, for what the memory doesn't know (None: the memory alone — the reading thread)
+    tr: Option<&'a mut Translator>,
+    /// the line is still wanted (not replaced on screen meanwhile): a machine translation is kept in the
+    /// memory only then
+    wanted: &'a dyn Fn() -> bool,
+    /// the memory's keys of the lines found (told to the memory when shown: `Memory::seen`)
+    hits: Vec<String>,
+    /// a remembered line with no colours of its own is coloured by the translator, a reviewed one too
+    /// (a line shown already, sent again coloured: `Job::recolor`)
+    recolor: bool,
+}
+
+impl Via<'_> {
+    /// The memory alone (on the reading thread).
+    fn memory() -> Via<'static> {
+        Via { tr: None, wanted: &always, hits: Vec::new(), recolor: false }
+    }
+}
+
+fn always() -> bool {
+    true
+}
+
+/// What the memory-alone translation answers for a line it doesn't have.
+const NOT_REMEMBERED: &str = "not in the translation memory";
+
+/// The memory knows this reading: as read, without a speaker's name or a tag in front (read loosely
+/// too: "|ason:", "San4San:", "Elli Italian:"), or it is the line expected next in the area.
+fn known_reading(m: &memory::Memory, area: &str, l: &str) -> bool {
+    m.knows(l)
+        || speaker::without_name(l).is_some_and(|rest| m.knows(rest))
+        || m.knows(&speaker::sentence_of(l))
+        || speaker::loose_name(l).is_some_and(|(_, rest)| m.knows(rest) || m.knows(&speaker::sentence_of(rest)))
+        || expected_line(m, area, l).is_some()
+}
+
+/// The line expected next in the area (`Memory::expect_match`) a reading is, when the memory doesn't
+/// know it as read: the text to look up in its place — the expected line, the reading's name or tag
+/// still in front.
+fn expected_line(m: &memory::Memory, area: &str, l: &str) -> Option<String> {
+    let with = |whole: &str, sentence: &str, key: String| match whole.rfind(sentence).filter(|_| !sentence.is_empty()) {
+        Some(at) => format!("{}{key}", &whole[..at]),
+        None => key,
+    };
+    let sentence = speaker::sentence_of(l);
+    if let Some(k) = m.expect_match(area, &sentence) {
+        return Some(with(l, &sentence, k));
+    }
+    let (_, rest) = speaker::loose_name(l)?;
+    let sentence = speaker::sentence_of(rest);
+    m.expect_match(area, &sentence).map(|k| with(l, &sentence, k))
+}
+
+/// A block's parts as they're translated: the whole block when the memory knows it as one line (a
+/// two-sentence line split at its line end, looked up in halves); two parts next to each other
+/// joined when the memory knows them together, not each (two lines joined, the upper's full stop
+/// not read); a last part of two words or fewer that matches nothing (a misread last word read as
+/// another speaker's line, "Nient", "Alen I"; a HUD word, "LOOT") left out. The block's English and its
+/// parts (none: one line).
+fn block_parts(knows: &dyn Fn(&str) -> bool, en: &str, parts: Vec<(String, f64)>) -> (String, Vec<(String, f64)>) {
+    if parts.len() < 2 {
+        return (en.to_string(), parts);
+    }
+    if knows(en) {
+        return (en.to_string(), Vec::new());
+    }
+    let mut out: Vec<(String, f64, bool)> = Vec::new();
+    for (p, b) in parts {
+        let k = knows(&p);
+        if let Some(last) = out.last_mut() {
+            let joined = format!("{} {p}", last.0);
+            if (!last.2 || !k) && knows(&joined) {
+                *last = (joined, last.1, true);
+                continue;
+            }
+        }
+        out.push((p, b, k));
+    }
+    let changed = |out: &[(String, f64, bool)]| out.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" ");
+    let mut dropped = false;
+    if out.len() > 1 && out.last().is_some_and(|(p, _, k)| !k && p.split_whitespace().count() <= 2) {
+        out.pop();
+        dropped = true;
+    }
+    let en = if dropped { changed(&out) } else { en.to_string() };
+    if out.len() < 2 {
+        return (out.pop().map_or(en, |p| p.0), Vec::new());
+    }
+    (en, out.into_iter().map(|(p, b, _)| (p, b)).collect())
+}
+
+/// The English of a job as the live translations show it (a block: its parts in lines).
+fn job_en_segments(job: &Job) -> Segments {
+    if job.parts.len() > 1 {
+        let mut s: Segments = Vec::new();
+        for (i, p) in job.parts.iter().enumerate() {
+            if i > 0 {
+                s.push(("\n".into(), None));
+            }
+            s.push((p.0.clone(), None));
+        }
+        with_phrase_colors(s, &job.phrases)
+    } else {
+        with_phrase_colors(english_segments(&job.en, &job.icons), &job.phrases)
+    }
+}
+
+/// What's looked up for a job's line (or its i-th part): the expected line found for it, else as read.
+fn job_text(job: &Job, i: usize) -> &str {
+    match job.look.get(i).filter(|l| !l.is_empty()) {
+        Some(l) => l,
+        None if job.parts.len() > 1 => &job.parts[i].0,
+        None => &job.en,
+    }
+}
+
+/// A job translated: the whole line, or a block part by part (each part in its line, the other
+/// speaker's in grey like the game's). Each part's translation (None: the memory alone, and it
+/// hasn't got it), and whether they all came from the memory.
+fn translate_job(via: &mut Via, c: &Config, memory: &Arc<Mutex<memory::Memory>>, job: &Job, status: &dyn Fn(String)) -> (Vec<Option<anyhow::Result<Segments>>>, bool) {
+    // Two speakers' lines (white and grey) are translated one by one: as one sentence the translator
+    // merges or drops one ("… so... What?" lost the "What?").
+    let n = job.parts.len().max(1);
+    let mut out = Vec::with_capacity(n);
+    let mut hits = true;
+    for i in 0..n {
+        let icons: &[String] = if job.parts.len() > 1 { &[] } else { &job.icons };
+        let (r, h) = translate_spoken(via, c, memory, job_text(job, i), icons, &job.phrases, status);
+        hits &= h;
+        let missing = via.tr.is_none() && r.as_ref().is_err_and(|e| e.to_string() == NOT_REMEMBERED);
+        out.push(if missing { None } else { Some(r) });
+    }
+    (out, hits)
+}
+
+/// The parts' translations as one (a block: "\n" between its parts, the other speaker's grey; a
+/// part not translated yet: an empty line in its place).
+fn joined_parts(job: &Job, parts: Vec<Option<anyhow::Result<Segments>>>) -> anyhow::Result<Segments> {
+    if job.parts.len() <= 1 {
+        return parts.into_iter().next().flatten().unwrap_or_else(|| Err(anyhow::anyhow!(NOT_REMEMBERED)));
+    }
+    let mut all: Segments = Vec::new();
+    let mut err = None;
+    for (i, (r, (_, rel))) in parts.into_iter().zip(&job.parts).enumerate() {
+        if i > 0 {
+            all.push(("\n".into(), None));
+        }
+        match r {
+            Some(Ok(segs)) => {
+                // the game's grey, on the plain parts (a highlighted word keeps its colour); the pages
+                // draw "dim" grey whatever the colour setting
+                let grey = (*rel < 0.95).then(|| "dim".to_string());
+                all.extend(segs.into_iter().map(|(t, col)| (t, col.or_else(|| grey.clone()))));
+            }
+            Some(Err(e)) => err = Some(e),
+            None => {}
+        }
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(all),
+    }
+}
+
+/// A job's translation as the event the presenter shows.
+fn line_event(job: &Job, en_segments: Segments, result: anyhow::Result<Segments>, hit: bool, stats: String) -> TranslationEvent {
+    let ok = result.is_ok();
+    let (segments, error) = match result {
+        Ok(s) => (s, None),
+        Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+    };
+    TranslationEvent {
+        area: job.area.clone(),
+        en: strip_icon_tokens(&job.en),
+        en_segments,
+        segments,
+        stats,
+        error,
+        line_h: job.line_h,
+        text_box: job.text_box,
+        game_box: job.game_box,
+        cached: hit && ok,
+        at: unix_ms(job.en_start),
+        slots: Vec::new(),
+        slot_run: 0,
+    }
+}
+
+/// A translation has a coloured word (a highlighted word's colour: not a button icon, nor the other
+/// speaker's grey).
+fn has_colors(segs: &Segments) -> bool {
+    segs.iter().any(|(_, c)| c.as_deref().is_some_and(|c| !c.starts_with("icon:") && c != "dim"))
+}
+
+/// The lines found told to the memory (the alternative translations' context, what's expected next);
+/// a line none of whose parts it had: not expected.
+fn tell_seen(memory: &Arc<Mutex<memory::Memory>>, c: &Config, area: &str, hits: &[String]) {
+    let mut m = memory.lock().unwrap();
+    if m.lang() != c.target_lang {
+        return;
+    }
+    if hits.is_empty() {
+        m.unexpected(area);
+    }
+    for k in hits {
+        m.seen(area, k);
+    }
+}
+
+/// A line read, translated from the memory here, on the reading thread, and sent straight to the
+/// presenter when the memory has it all: a line known no longer waits behind the translator busy with
+/// another (the offline one takes a second). What the memory hasn't got goes to the translator's
+/// thread; a block's parts the memory has are shown meanwhile, each in its line.
+fn send_line(ctx: &Context, c: &Config, present: &mpsc::Sender<PMsg>, jobs: &mpsc::Sender<Job>, job: Job) {
+    let mut via = Via::memory();
+    let t = Instant::now();
+    let (parts, hit) = translate_job(&mut via, c, &ctx.memory, &job, &|_| {});
+    perf_note(PerfKind::Translate, t.elapsed().as_secs_f64() * 1000.0);
+    let any = parts.iter().any(|p| p.as_ref().is_some_and(|r| r.is_ok()));
+    // (stacked lines: the new block replaces the one up at once; riding above them, each line keeps its place)
+    let now = c.fx(&job.area).stacks(&job.area);
+    let keep = now && c.rides(&job.area);
+    if hit {
+        let ready_ms = job.en_start.elapsed().as_secs_f64() * 1000.0;
+        perf_note(PerfKind::Ready, ready_ms);
+        {
+            let mut m = ctx.memory.lock().unwrap();
+            if m.lang() == c.target_lang {
+                m.record(true, ready_ms);
+            }
+        }
+        tell_seen(&ctx.memory, c, &job.area, &via.hits);
+        let ev = line_event(&job, job_en_segments(&job), joined_parts(&job, parts), true, format!("memory hit · ready {ready_ms:.0} ms after the English"));
+        // (the game highlights words the remembered line has no colours for: up now, plain; the translator
+        // finds the highlighted words' Arabic and it's sent again coloured)
+        let plain = ev.error.is_none() && !job.phrases.is_empty() && !has_colors(&ev.segments);
+        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now, keep });
+        if plain {
+            let _ = jobs.send(Job { recolor: true, ..job });
+        }
+        return;
+    }
+    // (a block: what the memory has, now; the rest when the translator has it)
+    if job.parts.len() > 1 && any {
+        let ev = line_event(&job, job_en_segments(&job), joined_parts(&job, parts), false, "memory hit (in part) · the rest translating".into());
+        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now: true, keep });
+    }
+    let _ = jobs.send(job);
+}
+
 fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: mpsc::Receiver<Job>, present: mpsc::Sender<PMsg>) {
     let Context { cfg, live: shared, memory, sink, paths } = ctx;
     let mut tr = Translator::new(paths.model_dir());
@@ -3277,7 +3940,8 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         let Some(job) = lines_q.pop_front().or_else(|| menu_q.pop_back()) else { continue };
         // Skip text that was already replaced on screen while we were busy. (Pause-menu lines
         // aren't an area: each is translated once and kept, so never skip those.)
-        if job.area != MENU_TEXT && latest.lock().unwrap().get(&job.area).copied() != Some(job.seq) {
+        let current = |job: &Job| job.area == MENU_TEXT || latest.lock().unwrap().get(&job.area).copied() == Some(job.seq);
+        if !current(&job) {
             continue;
         }
         let c = cfg.lock().unwrap().clone();
@@ -3289,34 +3953,25 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         // (the Mission Failed reason too: same game text, same reuse)
         // (from the memory of the job's language only: just after a language switch the memory may
         // not have followed yet, and its lines would be in the other language)
-        // Two speakers' lines (white and grey) are translated one by one: as one sentence the
-        // translator merges or drops one ("… so... What?" lost the "What?"). Each comes back in its own
-        // line, the other speaker's in grey like the game's.
         let t_translate = Instant::now();
-        let (result, hit) = if job.parts.len() > 1 {
-            let mut all: translate::Segments = Vec::new();
-            let mut hits = true;
-            let mut err = None;
-            for (i, (en, rel)) in job.parts.iter().enumerate() {
-                let (r, h) = translate_spoken(&mut tr, &c, &memory, en, &[], &job.phrases, &status);
-                hits &= h;
-                match r {
-                    Ok(segs) => {
-                        if i > 0 {
-                            all.push(("\n".into(), None));
-                        }
-                        // the game's grey, on the plain parts (a highlighted word keeps its colour); the
-                        // pages draw "dim" grey whatever the colour setting
-                        let grey = (*rel < 0.95).then(|| "dim".to_string());
-                        all.extend(segs.into_iter().map(|(t, col)| (t, col.or_else(|| grey.clone()))));
-                    }
-                    Err(e) => err = Some(e),
+        // (a line replaced on screen while it was translated: its translation isn't kept)
+        let wanted = || current(&job);
+        let mut via = Via { tr: Some(&mut tr), wanted: &wanted, hits: Vec::new(), recolor: job.recolor };
+        let (parts, hit) = translate_job(&mut via, &c, &memory, &job, &status);
+        if job.recolor {
+            // (shown already, plain: only sent again, coloured, while it's still up)
+            drop(via);
+            if let Ok(segs) = joined_parts(&job, parts) {
+                if has_colors(&segs) && current(&job) {
+                    let ev = line_event(&job, job_en_segments(&job), Ok(segs), true, "memory hit · coloured".into());
+                    let _ = present.send(PMsg::Recolored { seq: job.seq, ev });
                 }
             }
-            (match err { Some(e) => Err(e), None => Ok(all) }, hits)
-        } else {
-            translate_spoken(&mut tr, &c, &memory, &job.en, &job.icons, &job.phrases, &status)
-        };
+            continue;
+        }
+        let found = std::mem::take(&mut via.hits);
+        drop(via);
+        let result = joined_parts(&job, parts);
         perf_note(PerfKind::Translate, t_translate.elapsed().as_secs_f64() * 1000.0);
         let hit_from = if hit { "memory" } else { "" };
         // time from the English line appearing to its Arabic being ready
@@ -3329,7 +3984,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
             if m.lang() == c.target_lang {
                 m.record(hit, ready_ms);
             }
-            Some(if hit { format!("{hit_from} hit · ready {ready_ms:.0} ms after the English") } else { format!("ready {ready_ms:.0} ms after the English · saved to memory") })
+            if hit { format!("{hit_from} hit · ready {ready_ms:.0} ms after the English") } else { format!("ready {ready_ms:.0} ms after the English · saved to memory") }
         };
         // pause-menu text: keep it for the menu page (it appears on the next read)
         if job.area == MENU_TEXT {
@@ -3347,63 +4002,18 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
             }
             continue;
         }
-        // the English with its icons, for the live translations; and as text with a small marker
-        let en_segments = if job.parts.len() > 1 {
-            // (two speakers: the English in two lines too)
-            let mut s: Segments = Vec::new();
-            for (i, p) in job.parts.iter().enumerate() {
-                if i > 0 {
-                    s.push(("\n".into(), None));
-                }
-                s.push((p.0.clone(), None));
-            }
-            with_phrase_colors(s, &job.phrases)
-        } else {
-            with_phrase_colors(english_segments(&job.en, &job.icons), &job.phrases)
-        };
-        let job = Job { en: strip_icon_tokens(&job.en), ..job };
-        // The Mission Failed reason is only useful while it is current. (Area lines go to the
-        // presenter even if a newer line exists: it shows them for their time, then the next.)
-        if job.area == SCREEN_REASON && latest.lock().unwrap().get(&job.area).copied() != Some(job.seq) {
+        // A line replaced on screen while the translator was at it: dropped (the next one is on its
+        // way; shown late, it held the next one up).
+        if !current(&job) {
             continue;
         }
+        if job.area != SCREEN_REASON {
+            tell_seen(&memory, &c, &job.area, &found);
+        }
+        let stats = if hit { mem_note } else { format!("{} · {mem_note}", tr.stats(&c)) };
+        let stats = if result.is_err() { tr.stats(&c) } else { stats };
+        let ev = line_event(&job, job_en_segments(&job), result, hit, stats);
         let (seq, en_start) = (job.seq, job.en_start);
-        let ev = match result {
-            Ok(segments) => TranslationEvent {
-                area: job.area,
-                en: job.en,
-                en_segments,
-                segments,
-                stats: match &mem_note {
-                    Some(n) if hit => n.clone(),
-                    Some(n) => format!("{} · {n}", tr.stats(&c)),
-                    None => tr.stats(&c),
-                },
-                error: None,
-                line_h: job.line_h,
-                text_box: job.text_box,
-                game_box: job.game_box,
-                cached: hit,
-                at: unix_ms(en_start),
-                slots: Vec::new(),
-                slot_run: 0,
-            },
-            Err(e) => TranslationEvent {
-                area: job.area,
-                en: job.en,
-                en_segments,
-                segments: Vec::new(),
-                stats: tr.stats(&c),
-                error: Some(format!("{e:#}")),
-                line_h: job.line_h,
-                text_box: job.text_box,
-                game_box: job.game_box,
-                cached: false,
-                at: unix_ms(en_start),
-                slots: Vec::new(),
-                slot_run: 0,
-            },
-        };
         if ev.area == SCREEN_REASON && ev.error.is_none() {
             *shared.screen_reason.lock().unwrap() = serde_json::to_value(&ev.segments).unwrap_or_default();
             crate::live::push(&shared, SCREEN_REASON, &ev.en, &ev.en_segments, &ev.segments, ev.at);
@@ -3411,14 +4021,18 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         if ev.area == SCREEN_REASON || ev.error.is_some() {
             sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default()); // errors go straight to the log
         } else {
-            // (stacked lines: the new block replaces the one up at once)
-            let now = c.fx(&ev.area).stacks(&ev.area);
+            // (stacked lines: the new block replaces the one up at once — also the block shown in part)
+            let now = c.fx(&ev.area).stacks(&ev.area) || job.parts.len() > 1;
             // (riding above the stacked lines, following them: each line keeps its place)
-            let keep = now && c.rides(&ev.area);
+            let keep = c.fx(&ev.area).stacks(&ev.area) && c.rides(&ev.area);
             let _ = present.send(PMsg::Ready { seq, en_start, ev, now, keep });
         }
     }
 }
+
+/// The speaker last named in front of a line, and when: a garbled name nothing else is known for
+/// is taken for them (the same conversation going on).
+static LAST_SPEAKER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// One English line to the target language: from the translation memory when it knows it, else
 /// the translator (and then into the memory). True when it came from the memory.
@@ -3426,7 +4040,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
 /// sentence is translated and remembered, and the name comes back in front in the game's colour, in
 /// the target language's letters (see `speaker`).
 fn translate_spoken(
-    tr: &mut Translator,
+    via: &mut Via,
     c: &Config,
     memory: &Arc<Mutex<memory::Memory>>,
     en: &str,
@@ -3443,7 +4057,7 @@ fn translate_spoken(
             .chain(&cues.after)
             .map(|cue| {
                 speaker::cue_in(&c.target_lang, cue).unwrap_or_else(|| {
-                    let (r, _) = translate_line(tr, c, memory, cue, &[], &[], status);
+                    let (r, _) = translate_line(via, c, memory, cue, &[], &[], status);
                     r.ok().map(|segs| segs.iter().map(|s| s.0.as_str()).collect::<String>()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| cue.clone())
                 })
             })
@@ -3467,37 +4081,41 @@ fn translate_spoken(
             };
             return (Ok(speaker::with_cues(&cues, &shown, named.is_some(), segs)), true);
         }
-        let (result, hit) = translate_spoken(tr, c, memory, &clean, icons, phrases, status);
+        let (result, hit) = translate_spoken(via, c, memory, &clean, icons, phrases, status);
         let named = speaker::split(&clean, phrases).is_some() || speaker::plain_name(&clean).is_some();
         return (result.map(|segs| speaker::with_cues(&cues, &shown, named, segs)), hit);
     }
-    let named = speaker::split(en, phrases).or_else(|| plain_speaker(memory, c, en));
+    let named = speaker::split(en, phrases).or_else(|| plain_speaker(memory, c, en)).or_else(|| colonless_speaker(memory, c, en));
     let (line, phrases) = match &named {
         Some((name, _, rest)) => (*rest, speaker::phrases_without(phrases, name)),
         None => (en, phrases.to_vec()),
     };
-    // "In Spanish: …": the sentence alone, the tag in front (as the app knows it, or translated too)
-    let (result, hit) = match speaker::language_tag(line) {
+    // "In Spanish: …": the sentence alone, the tag in front (as the app knows it, or translated too);
+    // a garbled tag too ("Elli Italian: …"); an unknown language in Arabic: the speech alone
+    let (result, hit) = match speaker::any_language_tag(line) {
         Some((language, sentence)) => {
-            let (result, hit) = translate_line(tr, c, memory, sentence, icons, &phrases, status);
+            let (result, hit) = translate_line(via, c, memory, sentence, icons, &phrases, status);
             let tag = speaker::language_in(&c.target_lang, &language).or_else(|| {
-                let (r, _) = translate_line(tr, c, memory, &format!("In {language}:"), &[], &[], status);
+                let (r, _) = translate_line(via, c, memory, &format!("In {language}:"), &[], &[], status);
                 r.ok().map(|segs| segs.iter().map(|s| s.0.as_str()).collect::<String>())
             });
             match tag {
                 Some(tag) => (result.map(|segs| speaker::with_language(&tag, segs)), hit),
+                // (the memory alone, without the tag: the translator's, with it)
+                None if via.tr.is_none() => (Err(anyhow::anyhow!(NOT_REMEMBERED)), false),
                 None => (result, hit),
             }
         }
-        None => translate_line(tr, c, memory, line, icons, &phrases, status),
+        None => translate_line(via, c, memory, line, icons, &phrases, status),
     };
     let Some((name, color, _)) = named else { return (result, hit) };
     // (Gamefa: before `name` may go into `shown` below)
     let color = speaker::gamefa_color(&name, &color);
+    *LAST_SPEAKER.lock().unwrap() = Some((name.clone(), Instant::now()));
     let mut reviewed = reviewed_name(memory, c, &name);
     // a role ("Cop:") is translated; outside Arabic, by the translator when no reviewed line has it
     if reviewed.is_none() && c.target_lang != "ar" && speaker::is_role(&name) {
-        let (r, _) = translate_line(tr, c, memory, &name, &[], &[], status);
+        let (r, _) = translate_line(via, c, memory, &name, &[], &[], status);
         reviewed = r.ok().map(|segs| segs.iter().map(|s| s.0.as_str()).collect());
     }
     let shown = if speaker::is_role(&name) && c.target_lang != "ar" {
@@ -3510,10 +4128,74 @@ fn translate_spoken(
 
 /// A "Name:" the colour check missed, taken when the app knows it: one of the game's people, a name
 /// with a reviewed translation, or a sentence it knows without the name. (name, colour, rest)
+/// A garbled one ("|ason:", "lucia:", "San4San:") too: one of the game's people at 75 % (letters the OCR
+/// mixes up made plain); else, when the memory knows the rest, the last speaker named (in the last
+/// minute), else the name's letters alone.
 fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a str) -> Option<(String, String, &'a str)> {
-    let (name, rest) = speaker::plain_name(en)?;
-    let known = speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap().knows(rest);
-    known.then(|| (name, speaker::PLAIN_NAME_COLOR.to_string(), rest))
+    if let Some((name, rest)) = speaker::plain_name(en) {
+        let known = speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap().knows(rest);
+        if known {
+            return Some((name, speaker::PLAIN_NAME_COLOR.to_string(), rest));
+        }
+    }
+    let (read, rest) = speaker::loose_name(en)?;
+    if speaker::any_language_tag(en).is_some() {
+        return None;
+    }
+    let name = match speaker::known_name(read) {
+        Some(n) => n,
+        None => {
+            if !memory.lock().unwrap().knows(rest) {
+                return None;
+            }
+            let last = LAST_SPEAKER.lock().unwrap().clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(60)).map(|(n, _)| n);
+            last.or_else(|| speaker::letters_only(read))?
+        }
+    };
+    Some((name, speaker::PLAIN_NAME_COLOR.to_string(), rest))
+}
+
+/// The memory's lines a reading is made of (`Memory::pieces`) as one translation: two lines one under the
+/// other; the most trusted source of the two, and the first's key (told to the memory when shown).
+fn pieced(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &str, icons: &[String], phrases: &[(String, String)]) -> Option<(Segments, String, String)> {
+    let m = memory.lock().unwrap();
+    if m.lang() != c.target_lang {
+        return None;
+    }
+    let keys = m.pieces(en)?;
+    let mut segs: Segments = Vec::new();
+    let (mut src, mut first) = (String::new(), String::new());
+    for (i, k) in keys.iter().enumerate() {
+        // (the frame's icons and colours to the line that has them: one line, both; two, the first's)
+        let (icons, phrases): (&[String], &[(String, String)]) = if i == 0 { (icons, phrases) } else { (&[], &[]) };
+        let (s, source, key) = m.lookup(k, icons, phrases)?;
+        if i > 0 {
+            segs.push(("\n".into(), None));
+        } else {
+            (src, first) = (source, key);
+        }
+        segs.extend(s);
+    }
+    Some((segs, src, first))
+}
+
+/// A speaker's name in front read without its colon ("Jason it's not even just the cops…"): one of the game's
+/// people, one or two words, exactly, and a rest the memory knows, the whole line being none it knows.
+/// (name, its colour, the rest).
+fn colonless_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a str) -> Option<(String, String, &'a str)> {
+    let m = memory.lock().unwrap();
+    if m.lang() != c.target_lang || m.knows(en) {
+        return None;
+    }
+    let mut ends = en.char_indices().filter(|(_, ch)| ch.is_whitespace()).map(|(i, _)| i);
+    for _ in 0..2 {
+        let at = ends.next()?;
+        let (name, rest) = (en[..at].trim(), en[at..].trim_start());
+        if speaker::is_known(name) && rest.split_whitespace().count() >= 2 && (m.knows(rest) || m.pieces(rest).is_some()) {
+            return Some((speaker::known_name(name).unwrap_or_else(|| name.to_string()), speaker::PLAIN_NAME_COLOR.to_string(), rest));
+        }
+    }
+    None
 }
 
 /// A reviewed translation of a name alone ("Dobbs" -> "دوبس") from the downloaded translations.
@@ -3526,7 +4208,7 @@ fn reviewed_name(memory: &Arc<Mutex<memory::Memory>>, c: &Config, name: &str) ->
 }
 
 fn translate_line(
-    tr: &mut Translator,
+    via: &mut Via,
     c: &Config,
     memory: &Arc<Mutex<memory::Memory>>,
     en: &str,
@@ -3542,50 +4224,71 @@ fn translate_line(
     // not have followed yet, and its lines would be in the other language)
     let mut remembered = {
         let m = memory.lock().unwrap();
-        if m.lang() == c.target_lang { m.get(en, icons, phrases) } else { None }
+        if m.lang() == c.target_lang { m.lookup(en, icons, phrases) } else { None }
     };
     // (not one that mangled a term that must stay, like GTA+ — made before terms were protected)
-    if remembered.as_ref().is_some_and(|(segs, _)| !translate::keeps_terms(en, &segs.iter().map(|s| s.0.as_str()).collect::<String>())) {
+    if remembered.as_ref().is_some_and(|(segs, _, _)| !translate::keeps_terms(en, &segs.iter().map(|s| s.0.as_str()).collect::<String>())) {
         remembered = None;
     }
     // A hand-written phrasebook line beats a machine translation remembered earlier (only an
     // reviewed line ranks above it).
-    if remembered.as_ref().is_some_and(|(_, src)| src != "reviewed" && src != "phrasebook") {
+    if remembered.as_ref().is_some_and(|(_, src, _)| src != "reviewed" && src != "phrasebook") {
         if phrasebook::find(&c.game(), &c.target_lang, en, icons).is_some() {
             remembered = None; // the translator below answers from the phrasebook, and memory is updated
         }
     }
+    // (a reading the memory doesn't know that is lines of its read with more around them, two lines read as
+    // one, or a line cut short: those lines, not the translator's take on the whole — see Memory::pieces)
+    if remembered.is_none() {
+        if let Some(found) = pieced(memory, c, en, icons, phrases) {
+            remembered = Some(found);
+        }
+    }
     let hit = remembered.is_some();
     let result = match remembered {
-        // (coloured here when the remembered line has no colours but the game highlights a word)
-        Some((segs, _)) => Ok(translate::polite(&c.target_lang, tr.recolor(c, segs, phrases, status))),
-        // (Gamefa PC 0.1.21: offline, only the pack on this PC)
-        // 0.1.41 (owner 2026-11-24: "Windows like the phone; the lines translated online also to the server, so our
-        // database grows and the offline pack gets better"): a line in no pack on this PC is still asked of gtr when the
-        // internet is there (gtr keeps it in `lines` for everyone, and it comes back to every PC and phone with the next
-        // hourly pack); with no internet or no answer it stays as before (never an error on the screen)
-        // 0.1.42 (owner 2026-11-24: "use the games of those who play offline to make our offline pack bigger"): with no
-        // internet at all, the English kept and sent to gtr when it is back (gamefa_seen); a line through: it is back
-        None if c.gamefa_offline => match tr.translate(c, en, phrases, icons, status) {
-            Ok(segs) => {
-                crate::gamefa_seen::ONLINE_AGAIN.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(segs)
-            }
-            Err(e) => {
-                if format!("{e:#}").contains("network error") {
-                    crate::gamefa_seen::add(en);
+        Some((segs, src, key)) => {
+            via.hits.push(key);
+            // (coloured here when the remembered line has no colours but the game highlights a word: a
+            // reviewed line only once it's up — the translator asked for its words made it wait — sent
+            // again coloured: see Job::recolor)
+            let recolor = via.recolor;
+            let segs = match via.tr.as_deref_mut() {
+                Some(tr) if src != "reviewed" || recolor => tr.recolor(c, segs, phrases, status),
+                _ => segs,
+            };
+            Ok(translate::polite(&c.target_lang, segs))
+        }
+        None => match via.tr.as_deref_mut() {
+            // (Gamefa PC 0.1.21: offline, only the pack on this PC)
+            // 0.1.41 (owner 2026-11-24: "Windows like the phone; the lines translated online also to the server, so our
+            // database grows and the offline pack gets better"): a line in no pack on this PC is still asked of gtr when the
+            // internet is there (gtr keeps it in `lines` for everyone, and it comes back to every PC and phone with the next
+            // hourly pack); with no internet or no answer it stays as before (never an error on the screen)
+            // 0.1.42 (owner 2026-11-24: "use the games of those who play offline to make our offline pack bigger"): with no
+            // internet at all, the English kept and sent to gtr when it is back (gamefa_seen); a line through: it is back
+            Some(tr) if c.gamefa_offline => match tr.translate(c, en, phrases, icons, status) {
+                Ok(segs) => {
+                    crate::gamefa_seen::ONLINE_AGAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Ok(segs)
                 }
-                Err(anyhow::anyhow!("offline: not in the pack on this PC"))
-            }
+                Err(e) => {
+                    if format!("{e:#}").contains("network error") {
+                        crate::gamefa_seen::add(en);
+                    }
+                    Err(anyhow::anyhow!("offline: not in the pack on this PC"))
+                }
+            },
+            Some(tr) => tr.translate(c, en, phrases, icons, status),
+            None => return (Err(anyhow::anyhow!(NOT_REMEMBERED)), false),
         },
-        None => tr.translate(c, en, phrases, icons, status),
     };
     if let (false, Ok(segs)) = (hit, &result) {
         let mut m = memory.lock().unwrap();
         // (translated for the language in use when the job started: if the player switched since,
         // it belongs to neither memory)
         // (not one that lost a term that must stay, like GTA+: it would be turned down when reused)
-        if m.lang() == c.target_lang && translate::keeps_terms(en, &segs.iter().map(|s| s.0.as_str()).collect::<String>()) {
+        // (nor one of a line replaced on screen meanwhile)
+        if m.lang() == c.target_lang && translate::keeps_terms(en, &segs.iter().map(|s| s.0.as_str()).collect::<String>()) && (via.wanted)() {
             let source = if phrasebook::find(&c.game(), &c.target_lang, en, icons).is_some() { "phrasebook" } else { c.engine.as_str() };
             m.put(en, segs, source);
         }
@@ -3673,18 +4376,26 @@ mod size_lock_tests {
         (0..SIZE_SAMPLES).map(|_| l.size(kind, v)).last().unwrap()
     }
 
+    fn word(text: &str, line: u32, h: u32) -> Word {
+        Word { text: text.into(), rect: (0, 0, 10 * text.len() as u32, h), line }
+    }
+
     #[test]
     fn another_resolution_measures_again() {
         let mut l = SizeLock::default();
         assert!(!l.at_resolution(1920, 1080), "the first picture: nothing to forget");
         assert_eq!(measured(&mut l, "subtitles", 0.03), 0.03);
         assert_eq!(l.size("subtitles", 0.05), 0.03, "locked");
-        // same resolution: kept
+        // same resolution: kept; and a picture a pixel or two off (a phone's capture cropped) is the same
         assert!(!l.at_resolution(1920, 1080));
+        assert!(!l.at_resolution(1918, 1080) && !l.at_resolution(1920, 1078) && !l.at_resolution(1922, 1082));
         assert_eq!(l.size("subtitles", 0.05), 0.03);
+        assert_eq!(l.current("subtitles", Some(0.05)), Some(0.03));
         // another one: measured again on the next lines
         assert!(l.at_resolution(1280, 720));
         assert!(l.locked.is_empty());
+        assert_eq!(l.current("subtitles", None), None);
+        assert_eq!(l.current("subtitles", Some(0.04)), Some(0.04));
         assert_eq!(measured(&mut l, "subtitles", 0.04), 0.04);
         // no picture size (no frame yet): nothing changes
         assert!(!l.at_resolution(0, 0));
@@ -3692,30 +4403,50 @@ mod size_lock_tests {
     }
 
     #[test]
+    fn the_first_lines_have_one_size() {
+        // (the first line's size, the median of the first five near it: kept, no change on screen)
+        let mut l = SizeLock::default();
+        let got: Vec<f64> = [0.030, 0.027, 0.032, 0.029, 0.028, 0.031].iter().map(|&v| l.size("subtitles", v)).collect();
+        assert!(got.iter().all(|&v| v == 0.030), "{got:?}");
+        // (a first line clearly off the others: their median from the fifth on, once)
+        let mut l = SizeLock::default();
+        let got: Vec<f64> = [0.040, 0.030, 0.030, 0.031, 0.029, 0.041, 0.030].iter().map(|&v| l.size("subtitles", v)).collect();
+        assert_eq!(got, vec![0.040, 0.040, 0.040, 0.040, 0.030, 0.030, 0.030]);
+    }
+
+    #[test]
+    fn noise_never_moves_a_locked_size() {
+        let mut l = SizeLock::default();
+        assert_eq!(measured(&mut l, "subtitles", 0.030), 0.030);
+        // short or misread lines, five and more in a row off on one side (a relock before), mixed with
+        // the locked size: it stays
+        let noise = [0.023, 0.023, 0.022, 0.023, 0.023, 0.023, 0.022, 0.030, 0.029, 0.031, 0.040, 0.030, 0.030, 0.030, 0.038, 0.030];
+        for v in noise.iter().chain(&[0.030; 15]) {
+            assert_eq!(l.size("subtitles", *v), 0.030, "{v}");
+        }
+        // off on both sides in turn: not a new size
+        for v in [0.022, 0.040, 0.022, 0.040, 0.022, 0.040, 0.022, 0.040, 0.022, 0.040, 0.022, 0.040, 0.022, 0.040, 0.022, 0.040] {
+            assert_eq!(l.size("subtitles", v), 0.030, "{v}");
+        }
+        // not measured well (None): the locked size, never 0
+        assert_eq!(l.size_read("subtitles", None, 0.0), 0.030);
+        assert_eq!(l.size_read("subtitles", None, 0.05), 0.030);
+    }
+
+    #[test]
     fn another_subtitle_size_in_the_game_measures_again() {
         let mut l = SizeLock::default();
         assert_eq!(measured(&mut l, "subtitles", 0.030), 0.030);
-        // a line or two with short letters, or a big one: the locked size stays
-        for v in [0.022, 0.023, 0.030, 0.040, 0.022, 0.031, 0.022, 0.023, 0.024] {
+        // Large picked in the game's settings (the sample line not read): most of the last lines clearly bigger
+        let big = [0.037, 0.037, 0.038, 0.037, 0.037, 0.030, 0.037, 0.038];
+        for v in big {
             assert_eq!(l.size("subtitles", v), 0.030, "{v}");
         }
-        // off on both sides in turn: not a new size
-        for v in [0.022, 0.040, 0.022, 0.040, 0.022, 0.040] {
-            assert_eq!(l.size("subtitles", v), 0.030, "{v}");
-        }
-        assert_eq!(l.size("subtitles", 0.030), 0.030);
-        // Large in the game's settings: five bigger lines in a row lock the new size
-        for v in [0.037, 0.036, 0.038, 0.036] {
-            assert_eq!(l.size("subtitles", v), 0.030);
-        }
-        assert_eq!(l.size("subtitles", 0.037), 0.037);
+        assert_eq!(l.size("subtitles", 0.037), 0.037, "the eighth bigger line");
         assert_eq!(l.size("subtitles", 0.030), 0.037, "locked again");
-        // and back to Small
-        let small: Vec<f64> = [0.025, 0.026, 0.024, 0.025, 0.025].iter().map(|&v| l.size("subtitles", v)).collect();
-        assert_eq!(small.last(), Some(&0.025));
         // other kinds of text keep their own size
         assert_eq!(measured(&mut l, "help", 0.02), 0.02);
-        assert_eq!(l.size("subtitles", 0.024), 0.025);
+        assert_eq!(l.size("subtitles", 0.024), 0.037);
     }
 
     #[test]
@@ -3738,8 +4469,53 @@ mod size_lock_tests {
     fn sizes_saved_before_the_resolution_was_kept_stay() {
         let mut l: SizeLock = serde_json::from_str(r#"{"locked":{"subtitles":0.03}}"#).unwrap();
         assert!(!l.at_resolution(1920, 1080));
-        assert_eq!(l.size("subtitles", 0.05), 0.03);
+        assert_eq!(l.size("subtitles", 0.032), 0.03);
         assert_eq!(l.res, Some((1920, 1080)));
+    }
+
+    #[test]
+    fn a_size_kept_from_another_source_gives_way_at_once() {
+        // (text-sizes.json from another session, 32 px at 1080p; this source's lines are 25 px: the first
+        // line has its own size, not the kept one and then a jump five lines later)
+        let mut l: SizeLock = serde_json::from_str(r#"{"locked":{"subtitles":0.0296},"res":[1920,1080]}"#).unwrap();
+        assert!(!l.at_resolution(1920, 1080));
+        assert_eq!(l.current("subtitles", None), Some(0.0296), "before any line: the kept size");
+        assert_eq!(l.current("subtitles", Some(0.0285)), Some(0.0296), "a line near it: the kept size");
+        assert_eq!(l.current("subtitles", Some(0.0231)), Some(0.0231), "a line clearly off it: its own");
+        let got: Vec<f64> = [0.0231, 0.0233, 0.0231, 0.0240, 0.0231, 0.0231].iter().map(|&v| l.size("subtitles", v)).collect();
+        assert!(got.iter().all(|&v| v == 0.0231), "{got:?}");
+        assert_eq!(l.locked.get("subtitles"), Some(&0.0231));
+        // a line not measured well before any other: the kept size, not 0
+        let mut l: SizeLock = serde_json::from_str(r#"{"locked":{"subtitles":0.0296},"res":[1920,1080]}"#).unwrap();
+        assert_eq!(l.size_read("subtitles", None, 0.02), 0.0296);
+        // nothing kept: the reading's own, once (then the first line measured well, near it, keeps it)
+        let mut l = SizeLock::default();
+        assert_eq!(l.size_read("subtitles", None, 0.025), 0.025);
+        assert_eq!(l.size_read("subtitles", None, 0.020), 0.025);
+        assert_eq!(l.size_read("subtitles", None, 0.0), 0.025);
+    }
+
+    #[test]
+    fn the_size_is_measured_on_full_lines() {
+        let fh = 1000;
+        // the long words of the full lines; the short words and the short line left out
+        let words = vec![
+            word("Hey", 0, 20),
+            word("you", 0, 24),
+            word("there,", 0, 30),
+            word("come", 0, 25),
+            word("on!", 0, 21),
+            word("OK.", 1, 40),
+            word("No", 1, 40),
+        ];
+        assert_eq!(text_height(&words, fh, 3), Some(0.025));
+        // a short reply alone: not measured
+        assert_eq!(text_height(&words[5..], fh, 3), None);
+        assert_eq!(text_height(&[word("we", 0, 15), word("are", 0, 15)], fh, 3), None);
+        // (the settings sample line: its words of three letters or more)
+        assert_eq!(text_height(&[word("This", 0, 30), word("is", 0, 22), word("a", 0, 20), word("subtitle.", 0, 31)], fh, 1), Some(0.031));
+        assert_eq!(median_height(&words, fh), 0.025);
+        assert_eq!(median_height(&[], fh), 0.0);
     }
 }
 
@@ -4407,5 +5183,113 @@ mod gamefa_tidy_tests {
         assert_eq!(run(&["@ جدا بشید و @ یواش‌تر برید"]), vec!["جدا بشید و یواش‌تر برید"]);
         assert_eq!(run(&["Hold on er"]), vec!["Hold on er"]);
         assert_eq!(run(&["با PS5 بازی کن"]), vec!["با PS5 بازی کن"]);
+    }
+}
+
+#[cfg(test)]
+mod dump_hit_tests {
+    use super::*;
+
+    fn memory_with(lines: &[(&str, &str)], name: &str) -> Arc<Mutex<memory::Memory>> {
+        let tmp = std::env::temp_dir().join(format!("vi-dump-hits-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let mut m = memory::Memory::load(tmp, "ar");
+        let entries = lines
+            .iter()
+            .enumerate()
+            .map(|(i, (en, ar))| memory::Entry { en: memory::key_of(en), ar: ar.to_string(), source: "reviewed".into(), n: Some(i as u64), ..Default::default() })
+            .collect();
+        m.set_shared("ar", entries);
+        Arc::new(Mutex::new(m))
+    }
+
+    fn text(segs: &Segments) -> String {
+        segs.iter().map(|s| s.0.as_str()).collect()
+    }
+
+    #[test]
+    fn the_whole_block_before_its_parts_and_a_junk_last_part_left_out() {
+        let known = ["Same thing that happened to everyone else in here. I had a shitty day.", "Right, baby? She's fine.", "Get in.", "Now."];
+        let knows = |l: &str| known.iter().any(|k| memory::key_of(k) == memory::key_of(l));
+        let parts = |ps: &[&str]| ps.iter().map(|p| (p.to_string(), 1.0)).collect::<Vec<_>>();
+        // a two-sentence line, split at its line end: as one
+        let en = "Same thing that happened to everyone else in here. I had a shitty day.";
+        assert_eq!(block_parts(&knows, en, parts(&["Same thing that happened to everyone else in here.", "I had a shitty day."])), (en.to_string(), Vec::new()));
+        // a misread last word read as another line: left out
+        let (en, ps) = block_parts(&knows, "Right, baby? She's fine. Nient", parts(&["Right, baby? She's fine.", "Nient"]));
+        assert_eq!((en.as_str(), ps.len()), ("Right, baby? She's fine.", 0));
+        // two lines that are each known: as they are
+        let (_, ps) = block_parts(&knows, "Get in. Now.", parts(&["Get in.", "Now."]));
+        assert_eq!(ps.len(), 2);
+        // a part known only with the one before it: joined
+        let (_, ps) = block_parts(&knows, "x", parts(&["Same thing that happened to everyone else", "in here. I had a shitty day.", "Get in."]));
+        assert_eq!(ps.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["Same thing that happened to everyone else in here. I had a shitty day.", "Get in."]);
+    }
+
+    #[test]
+    fn a_hud_notice_is_not_a_subtitle() {
+        assert!(hud_notice("COLLECTION GONE FISHIN'"));
+        assert!(hud_notice("!IOOKER"));
+        assert!(!hud_notice("NO!"));
+        assert!(!hud_notice("Lucia: Get in the car."));
+    }
+
+    #[test]
+    fn garbled_names_and_tags_find_the_dump_line_from_the_memory_alone() {
+        let memory = memory_with(&[("Get in the car.", "اركب السيارة.")], "names");
+        let c = Config { target_lang: "ar".into(), ..Config::default() };
+        let spoken = |en: &str| {
+            let mut via = Via::memory();
+            let (r, hit) = translate_spoken(&mut via, &c, &memory, en, &[], &[], &|_| {});
+            (r.map(|s| text(&s)), hit, via.hits)
+        };
+        let (r, hit, hits) = spoken("|ason: Get in the car.");
+        assert_eq!((r.unwrap().as_str(), hit), ("جيسون: اركب السيارة.", true));
+        assert_eq!(hits, vec!["get in the car".to_string()]);
+        assert_eq!(spoken("lucia: Get in the car.").0.unwrap(), "لوسيا: اركب السيارة.");
+        assert_eq!(spoken("Lucia : Get in the car.").0.unwrap(), "لوسيا: اركب السيارة.");
+        // a name nobody knows, the rest a dump line: a name in front, the dump's line
+        let (r, hit, _) = spoken("San4San: Get in the car.");
+        assert!(hit && r.unwrap().ends_with(": اركب السيارة."));
+        // tags, garbled or not; an unknown language: the speech alone
+        assert_eq!(spoken("Elli Italian: Get in the car.").0.unwrap(), "بالإيطالية: اركب السيارة.");
+        assert_eq!(spoken("Unknown Language: Get in the car.").0.unwrap(), "اركب السيارة.");
+        // not in the memory: left to the translator
+        let (r, hit, _) = spoken("Something nobody said.");
+        assert!(!hit && r.unwrap_err().to_string() == NOT_REMEMBERED);
+        let m = memory.lock().unwrap();
+        assert!(known_reading(&m, "subtitles", "|ason: Get in the car."));
+        assert!(known_reading(&m, "subtitles", "Jason:Get in the car."));
+    }
+
+    #[test]
+    fn a_known_line_goes_straight_to_the_presenter_and_the_next_one_is_expected() {
+        let memory = memory_with(&[("Anything good in there?", "أي شيء جيد هناك؟"), ("Yeah, like seven things my dumbass lawyer missed out.", "نعم، سبعة أشياء فوّتها محاميّ الغبي."), ("Figures.", "طبيعي.")], "send");
+        let tmp = std::env::temp_dir().join(format!("vi-dump-hits-send-{}", std::process::id()));
+        let c = Config { target_lang: "ar".into(), ..Config::default() };
+        let ctx = Context { cfg: Arc::new(Mutex::new(c.clone())), live: Arc::new(Live::default()), memory: memory.clone(), sink: Arc::new(crate::NoSink), paths: Paths { data: tmp.clone(), db: tmp.clone(), config: tmp.join("config.json") } };
+        let (ptx, prx) = mpsc::channel();
+        let (jtx, jrx) = mpsc::channel();
+        let job = |seq: u64, en: &str, look: Vec<String>| Job { area: "subtitles".into(), seq, en: en.into(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look, recolor: false };
+        send_line(&ctx, &c, &ptx, &jtx, job(1, "Anything good in there?", Vec::new()));
+        match prx.try_recv() {
+            Ok(PMsg::Ready { ev, .. }) => assert!(ev.cached && text(&ev.segments) == "أي شيء جيد هناك؟"),
+            _ => panic!("a hit goes to the presenter"),
+        }
+        assert!(jrx.try_recv().is_err(), "no translator job for a hit");
+        // the next line, read in part: taken for the expected line, its whole Arabic shown
+        let look = {
+            let m = memory.lock().unwrap();
+            assert!(known_reading(&m, "subtitles", "Yeah, like seven things my"));
+            expected_line(&m, "subtitles", "Yeah, like seven things my").unwrap()
+        };
+        send_line(&ctx, &c, &ptx, &jtx, job(2, "Yeah, like seven things my", vec![look]));
+        match prx.try_recv() {
+            Ok(PMsg::Ready { ev, .. }) => assert_eq!(text(&ev.segments), "نعم، سبعة أشياء فوّتها محاميّ الغبي."),
+            _ => panic!("the expected line goes to the presenter"),
+        }
+        // a line the memory hasn't got: to the translator
+        send_line(&ctx, &c, &ptx, &jtx, job(3, "Something nobody said.", Vec::new()));
+        assert!(prx.try_recv().is_err() && jrx.try_recv().is_ok());
     }
 }

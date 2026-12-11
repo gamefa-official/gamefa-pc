@@ -118,6 +118,8 @@
             build = next.build;
             state = next;
             AS.setLang(state.lang);
+            // (Japanese kanji drawn with Japanese shapes, not Chinese ones)
+            document.documentElement.lang = state.lang || "ar";
             draw();
             if (restarted) location.reload();
           } else if (r.status !== 204) {

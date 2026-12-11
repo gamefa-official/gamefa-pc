@@ -116,6 +116,12 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
     };
     // (each area's effects as they apply: the player's own, else the game's default)
     let area_fx = cfg.lock().unwrap().fx_all();
+    // (what's shown and the black boxes together: a translation comes and its box goes in one step, see
+    // engine::hand_over — read apart, a page could get neither)
+    let (shown, covers) = {
+        let shown = live.shown.lock().unwrap();
+        (shown.clone(), live.covers.lock().unwrap().clone())
+    };
     serde_json::json!({
         "build": crate::net::build_id(),
         "areas": areas,
@@ -124,8 +130,8 @@ pub fn overlay_state(cfg: &Mutex<crate::config::Config>, live: &Live) -> serde_j
         // the header's Overlays switch: off = draw nothing
         "overlays": overlays,
         "lang": lang,
-        "shown": live.shown.lock().unwrap().clone(),
-        "covers": live.covers.lock().unwrap().clone(),
+        "shown": shown,
+        "covers": covers,
         "phone": live.phone.lock().unwrap().clone(),
         "help": live.help.lock().unwrap().clone(),
         "buttons": live.buttons.lock().unwrap().clone(),

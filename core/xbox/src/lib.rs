@@ -38,6 +38,27 @@ pub mod messages {
     pub const NOT_READY: &str = "The Xbox didn't get ready to stream. Check that it's on or asleep (not off), then try again.";
     pub const SIGNED_OUT: &str = "Signed out of Microsoft. Sign in again in Source.";
     pub const REFUSED_SIGN_IN: &str = "Microsoft refused the sign-in for Remote Play. Sign in again in Source.";
+    // (Gamefa, F145 2026-12-11: Microsoft's own reason for a refused account, the XErr number of its answer)
+    pub const NO_PROFILE: &str = "This Microsoft account has no Xbox profile yet. Sign in once on xbox.com (or on the Xbox) with it, then try again.";
+    pub const NO_COUNTRY: &str = "Xbox isn't available in this Microsoft account's country. Change the account's country, or use the one that plays on the Xbox.";
+    pub const CHILD: &str = "This is a child account: an adult has to add it to a Microsoft family (or use an adult's account).";
+    pub const BANNED: &str = "Xbox doesn't let this Microsoft account sign in (banned).";
+    pub const TERMS: &str = "This Microsoft account hasn't accepted Xbox's terms. Sign in on xbox.com with it and accept them, then try again.";
+}
+
+/// What the XErr number in Microsoft's refusal means for the player, when it is a known one.
+pub fn account_problem(body: &str) -> Option<&'static str> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let x = v.get("XErr")?;
+    let n = x.as_u64().or_else(|| x.as_str()?.parse().ok())?;
+    Some(match n {
+        2148916233 => messages::NO_PROFILE,
+        2148916235 => messages::NO_COUNTRY,
+        2148916236 | 2148916237 | 2148916238 | 2148916229 => messages::CHILD,
+        2148916227 => messages::BANNED,
+        2148916234 => messages::TERMS,
+        _ => return None,
+    })
 }
 
 /// What went wrong talking to Microsoft or the console.
@@ -95,7 +116,7 @@ impl Error {
     pub fn describe(&self) -> String {
         match self {
             Error::SignedOut => messages::SIGNED_OUT.into(),
-            Error::Http { code: 401 | 403, .. } => messages::REFUSED_SIGN_IN.into(),
+            Error::Http { code: 401 | 403, body, .. } => account_problem(body).unwrap_or(messages::REFUSED_SIGN_IN).into(),
             e => e.to_string(),
         }
     }
@@ -152,6 +173,7 @@ mod tests {
     fn errors_say_what_to_do() {
         assert_eq!(Error::SignedOut.describe(), messages::SIGNED_OUT);
         assert_eq!(Error::Http { code: 403, host: "h".into(), body: String::new() }.describe(), messages::REFUSED_SIGN_IN);
+        assert_eq!(Error::Http { code: 401, host: "h".into(), body: r#"{"Identity":"0","XErr":2148916235,"Message":""}"#.into() }.describe(), messages::NO_COUNTRY);
         assert_eq!(Error::NotListed.describe(), messages::NOT_LISTED);
         assert!(Error::Refused(Some("The user has disabled streaming".into())).describe().contains("Remote features"));
         assert!(Error::Http { code: 500, host: "h".into(), body: "x".into() }.describe().starts_with("HTTP 500"));

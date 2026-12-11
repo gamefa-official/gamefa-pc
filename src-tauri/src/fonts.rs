@@ -70,10 +70,11 @@ mod tests {
             assert!(nirmala.contains(&code), "Nirmala UI should write {code}: {nirmala:?}");
         }
         assert!(covers("Leelawadee UI").contains(&"th"));
+        assert!(covers("Yu Gothic UI").contains(&"ja"), "Yu Gothic UI should write ja");
         let segoe = covers("Segoe UI");
-        for code in ["ar", "el", "uk", "vi", "tr", "cs", "ro"] {
+        for code in ["ar", "el", "uk", "vi", "tr", "cs", "ro", "hu"] {
             assert!(segoe.contains(&code), "Segoe UI should write {code}: {segoe:?}");
         }
-        assert!(!segoe.contains(&"th") && !segoe.contains(&"hi"), "Segoe UI has no Thai or Devanagari: {segoe:?}");
+        assert!(!segoe.contains(&"th") && !segoe.contains(&"hi") && !segoe.contains(&"ja"), "Segoe UI has no Thai, Devanagari or Japanese: {segoe:?}");
     }
 }

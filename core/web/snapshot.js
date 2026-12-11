@@ -3,7 +3,9 @@
 // `Snap.show` opens it full screen (Translated / Original, save, close).
 window.Snap = (() => {
   const RTL = new Set(["ar", "ur", "fa"]);
-  const SCRIPT = { hi: '"Nirmala UI", ', bn: '"Nirmala UI", ', ta: '"Nirmala UI", ', te: '"Nirmala UI", ', mr: '"Nirmala UI", ', th: '"Leelawadee UI", ' };
+  const SCRIPT = { hi: '"Nirmala UI", ', bn: '"Nirmala UI", ', ta: '"Nirmala UI", ', te: '"Nirmala UI", ', mr: '"Nirmala UI", ', th: '"Leelawadee UI", ', ja: '"Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Noto Sans CJK JP", ' };
+  // Japanese and Chinese letters: no spaces between words, a line may break between any two
+  const CJK = /[　-ヿ一-鿿＀-￯]|[^　-ヿ一-鿿＀-￯]+/g;
   const family = (lang) => `"Tajawal", ${SCRIPT[lang] || ""}"Segoe UI", "Noto Sans", Tahoma, sans-serif`;
 
   const load = (src) =>
@@ -29,7 +31,12 @@ window.Snap = (() => {
     for (const [text, c] of block.segs || []) {
       if (c && c.startsWith("icon:")) continue;
       const color = c && /^#[0-9a-f]{6}$/i.test(c) ? c : c && /^name:#[0-9a-f]{6}$/i.test(c) ? c.slice(5) : block.fg;
-      for (const w of String(text).split(/\s+/)) if (w) out.push({ w, color });
+      for (const w of String(text).split(/\s+/)) {
+        if (!w) continue;
+        // (a word of Japanese: each letter on its own, joined to the one before it without a space)
+        const parts = w.match(CJK);
+        parts.forEach((p, i) => out.push({ w: p, color, tight: i > 0 }));
+      }
     }
     return out;
   }
@@ -43,13 +50,14 @@ window.Snap = (() => {
       let line = [], width = 0;
       for (const it of list) {
         const ww = ctx.measureText(it.w).width;
-        if (line.length && width + space + ww > box.w) {
+        const gap = it.tight ? 0 : space;
+        if (line.length && width + gap + ww > box.w) {
           lines.push({ items: line, width });
           line = [];
           width = 0;
         }
         line.push({ ...it, ww });
-        width += (line.length > 1 ? space : 0) + ww;
+        width += (line.length > 1 ? gap : 0) + ww;
       }
       if (line.length) lines.push({ items: line, width });
       const lh = size * 1.28;
@@ -114,12 +122,13 @@ window.Snap = (() => {
         // right-to-left: the first word on the right
         const order = rtl ? [...line.items].reverse() : line.items;
         let x = startX;
-        for (const it of order) {
+        for (const [i, it] of order.entries()) {
+          if (i > 0 && !it.tight) x += L.space;
           ctx.shadowColor = light(it.color) ? "rgba(0,0,0,0.65)" : "rgba(255,255,255,0.55)";
           ctx.shadowBlur = L.size * 0.18;
           ctx.fillStyle = it.color;
           ctx.fillText(it.w, x, y);
-          x += it.ww + L.space;
+          x += it.ww;
         }
         y += L.lh;
       }

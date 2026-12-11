@@ -253,8 +253,9 @@ mod tests {
     #[test]
     fn the_fonts_are_the_pages_own() {
         let files = font_files();
-        assert!(files.iter().any(|f| f == "Tajawal-Regular.ttf") && files.iter().any(|f| f == "NotoSansArabic.ttf"), "{files:?}");
-        assert_eq!(files.len(), 7, "{files:?}");
+        assert!(files.iter().any(|f| f == "Lalezar-Regular.ttf") && files.iter().any(|f| f == "NotoSansArabic.ttf"), "{files:?}");
+        // (Gamefa: "Tajawal" draws Noto Sans Arabic, see web/fonts.css)
+        assert_eq!(files.len(), 4, "{files:?}");
         for f in &files {
             assert!(font(f).is_some_and(|b| b.len() > 10_000), "{f}");
         }

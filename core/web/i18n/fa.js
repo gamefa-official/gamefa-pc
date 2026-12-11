@@ -657,4 +657,9 @@ I18N.add("fa", {
   "System reader (faster)": "خواننده سیستم (سریع‌تر)",
   "PaddleOCR (better quality)": "PaddleOCR (کیفیت بهتر)",
   "The phone's reader (faster)": "خواننده گوشی (سریع‌تر)",
+  "This Microsoft account has no Xbox profile yet. Sign in once on xbox.com (or on the Xbox) with it, then try again.": "این حساب مایکروسافت هنوز پروفایل Xbox ندارد. یک بار با همین حساب در xbox.com (یا روی خود ایکس‌باکس) وارد شوید و بعد دوباره امتحان کنید.",
+  "Xbox isn't available in this Microsoft account's country. Change the account's country, or use the one that plays on the Xbox.": "مایکروسافت Xbox را برای کشور این حساب فعال نکرده است. با همان حسابی وارد شوید که روی ایکس‌باکس بازی می‌کند؛ اگر همان است، کشور (Region) حساب را در account.microsoft.com عوض کنید.",
+  "This is a child account: an adult has to add it to a Microsoft family (or use an adult's account).": "این حساب مایکروسافت زیر سن قانونی است. یک بزرگ‌تر باید آن را به Microsoft Family اضافه کند و اجازه بدهد، یا با یک حساب بزرگسال وارد شوید.",
+  "Xbox doesn't let this Microsoft account sign in (banned).": "Xbox این حساب مایکروسافت را بسته است (Ban)؛ با حساب دیگری وارد شوید.",
+  "This Microsoft account hasn't accepted Xbox's terms. Sign in on xbox.com with it and accept them, then try again.": "این حساب هنوز قوانین Xbox را قبول نکرده است. یک بار در xbox.com با همین حساب وارد شوید و قبول کنید؛ بعد دوباره امتحان کنید.",
 });

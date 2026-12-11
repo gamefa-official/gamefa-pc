@@ -37,6 +37,25 @@
   // a name and a colon near the start ("Jason: …", "EESAME Jason: …", "Kolt & Associates: …")
   const NAMED = /^.{1,46}?[A-Za-z]:\s/;
 
+  // 0.2.15 (support 2026-12-08..11: "only the Spanish is dubbed"): with Speaker Names off the game still writes the
+  // language ("Spanish: …"): the language tag alone is no speaker, and the player is told to turn the names on
+  const LANGS = new Set("SPANISH ITALIAN FRENCH GERMAN PORTUGUESE RUSSIAN CHINESE MANDARIN CANTONESE JAPANESE KOREAN ARABIC HAITIAN CREOLE ENGLISH VIETNAMESE HINDI PERSIAN FARSI TURKISH HEBREW GREEK POLISH UKRAINIAN YIDDISH".split(" "));
+  function languageTag(en) {
+    const c = en.slice(0, 48).indexOf(":");
+    if (c < 0) return false;
+    const w = en.slice(0, c).toUpperCase().split(/[^A-Z]+/).filter((x) => x.length > 2 && x !== "SPEAKING");
+    return w.length > 0 && w.every((x) => LANGS.has(x));
+  }
+  let plain = 0, withName = 0, noNames = false;
+  function countNames(en, named) {
+    if (named) withName++;
+    else if (en.trim().split(/\s+/).length >= 3) plain++;
+    if (plain + withName < 15) return;
+    noNames = withName * 10 < plain;
+    plain = withName = 0;
+    draw();
+  }
+
   const queue = []; // {en, fa, at, state: "asking" | "ready" | "failed", url, asked}
   const said = []; // [english, when] of the last 30 s
   let player = null;
@@ -177,13 +196,15 @@
       newestText = en;
       newestAt = now;
     }
-    if (!NAMED.test(en)) return;
-    // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
-    if (locals(en)) return;
     // (the game shows a line for seconds and it is read again, sometimes a letter different: once)
     while (said.length && now - said[0][1] > 30000) said.shift();
     if (said.some((x) => similar(x[0], en))) return;
     said.push([en, now]);
+    const named = NAMED.test(en) && !languageTag(en);
+    countNames(en, named);
+    if (!named) return;
+    // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
+    if (locals(en)) return;
     const p = { en, fa, at: now, state: "asking", url: "", asked: now };
     queue.push(p);
     ask(p);
@@ -207,6 +228,11 @@
     if (!on()) {
       el.textContent = "دوبله خاموش است.";
       el.style.color = "";
+      return;
+    }
+    if (noNames) {
+      el.style.color = "#ec204b";
+      el.textContent = "دوبله صدا ندارد، چون زیرنویس بازی نام گوینده ندارد: در بازی Settings › Subtitles › «Speaker Names» را روشن کنید.";
       return;
     }
     el.style.color = "";

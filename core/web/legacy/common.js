@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 536f95d20acf73f4cb0101bda49f6e542b8883f55d6c569f6e93a02b16f77f10): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 f8777beab4a9fbcc3e47e004424874e22ec934be5cb945c4ebbf987143e30cb1): don't edit by hand
 var _excluded = ["tail"];
 function _callSpread(a, e, l) { return a.apply(e, l); }
 function _toConsumableArray(r) { var a = _iterableToArray(r); return a === r ? _arrayLikeToArray(r) : a || _unsupportedIterableToArray(r) || _nonIterableSpread(); }
@@ -20,7 +20,8 @@ window.AS = function () {
     ta: '"Nirmala UI"',
     te: '"Nirmala UI"',
     mr: '"Nirmala UI"',
-    th: '"Leelawadee UI"'
+    th: '"Leelawadee UI"',
+    ja: '"Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Noto Sans CJK JP"'
   };
   var lang = "ar";
   var setLang = function setLang(code) {
@@ -250,6 +251,9 @@ window.AS = function () {
     }[al.v];
   }
   var MATCH_FACTOR = 1.2;
+  var SIZE_OF = {
+    instructions: 0.8
+  };
   var lastText = {};
   function renderBox(box, segments, style, k, fontScale, placement, area, fontPx, o) {
     o = o || {};
@@ -363,11 +367,27 @@ window.AS = function () {
         borderRadius: "0",
         boxShadow: "0 0 ".concat(8 * k, "px rgba(255, 45, 149, 0.35), 0 0 ").concat(14 * k, "px rgba(47, 214, 255, 0.18)")
       });
-      if (bgMode === "none") Object.assign(box.style, {
-        background: "rgba(10, 6, 20, 0.5)",
-        padding: "".concat(5 * k, "px ").concat(12 * k, "px")
-      });
+      if (bgMode === "none") {
+        var s = inkBelowMiddle(plain, box);
+        var p = Math.max(5 * k, Math.abs(s));
+        Object.assign(box.style, {
+          background: "rgba(10, 6, 20, 0.5)",
+          padding: "".concat(p - s, "px ").concat(12 * k, "px ").concat(p + s, "px")
+        });
+      }
     }
+  }
+  var inkCanvas = document.createElement("canvas").getContext("2d");
+  function inkBelowMiddle(text, el) {
+    if (!inkCanvas || !text) return 0;
+    var cs = getComputedStyle(el);
+    inkCanvas.font = "".concat(cs.fontWeight, " ").concat(cs.fontSize, " ").concat(cs.fontFamily);
+    var m = inkCanvas.measureText(text.replace(/\s+/g, " "));
+    if (m.fontBoundingBoxAscent == null || m.actualBoundingBoxAscent == null) return 0;
+    var lineMid = (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
+    var inkMid = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    var fs = parseFloat(cs.fontSize) || 0;
+    return Math.max(-0.3 * fs, Math.min(0.3 * fs, lineMid - inkMid));
   }
   function withEmoji(text, pics) {
     return esc(text).replace(/(?:\{\d+\}\s*)+/g, function (run) {
@@ -2716,7 +2736,7 @@ window.AS = function () {
   }
   function matchedPx(area, lineH, frameH, factor) {
     if (!area || area.match_size === false || !lineH) return 0;
-    return lineH * frameH * (factor || MATCH_FACTOR) * (area.font_scale || 1);
+    return lineH * frameH * (factor || MATCH_FACTOR) * (SIZE_OF[area.id] || 1) * (area.font_scale || 1);
   }
   var COVER_MATCH = 0.92,
     COVER_LINE = 1.18;
@@ -2729,6 +2749,39 @@ window.AS = function () {
     bottom: 0.65,
     gap: 0.3
   };
+  var COVER_PAD = {
+    side: 0.8,
+    top: 0.5,
+    bottom: 0.5
+  };
+  var unite = function unite(a, b) {
+    var x0 = Math.min(a[0], b[0]),
+      y0 = Math.min(a[1], b[1]);
+    return [x0, y0, Math.max(a[0] + a[2], b[0] + b[2]) - x0, Math.max(a[1] + a[3], b[1] + b[3]) - y0];
+  };
+  var SAME_LINE_MS = 100;
+  var sameLine = function sameLine(x, y) {
+    return !!(x && y && Math.abs(x - y) < SAME_LINE_MS);
+  };
+  var covered = {};
+  function coverFor(cov, r) {
+    if (!cov.key) return r;
+    var was = covered[cov.key];
+    var own = r,
+      held = null;
+    if (was && sameLine(was.id, cov.id)) {
+      own = unite(r, was.own);
+      held = cov.early ? was.held : null;
+    } else if (was && cov.early) {
+      held = was.held ? unite(was.own, was.held) : was.own;
+    }
+    covered[cov.key] = {
+      id: cov.id || 0,
+      own: own,
+      held: held
+    };
+    return held ? unite(own, held) : own;
+  }
   var atText = function atText(placement) {
     return placement === "under_text" || placement === "above_text" || placement === "on_text";
   };
@@ -2766,7 +2819,7 @@ window.AS = function () {
   }
   function placeAtText(box, placement, tb, lineH, W, H, ox, oy, areaW, areaH, gb, cov) {
     if (placement === "on_text" && tb) {
-      placeOnText(box, tb, lineH, W, H, ox, oy, gb, cov);
+      return placeOnText(box, tb, lineH, W, H, ox, oy, gb, cov);
     } else if (placement === "under_text") {
       if (gb) placeUnderGameBox(box, gb, lineH || tb && tb[3] || 0.03, W, H, ox, oy);else if (tb) placeUnderText(box, tb, lineH, W, H, ox, oy);else Object.assign(box.style, {
         position: "absolute",
@@ -2791,27 +2844,24 @@ window.AS = function () {
   function placeOnText(box, tb, lineH, W, H, ox, oy, gb, cov) {
     var lh = (lineH || tb[3]) * H;
     var around = function around(t, g, l) {
-      if (g) return [g[0] * W, g[1] * H, g[2] * W, g[3] * H];
       var m = (l || t[3]) * H;
-      return [t[0] * W - BOX_PAD.left * m, t[1] * H - 0.35 * m, t[2] * W + 2 * BOX_PAD.left * m, t[3] * H + 0.7 * m];
+      var r = [t[0] * W - COVER_PAD.side * m, t[1] * H - COVER_PAD.top * m, t[2] * W + 2 * COVER_PAD.side * m, t[3] * H + (COVER_PAD.top + COVER_PAD.bottom) * m];
+      return g ? unite(r, [g[0] * W, g[1] * H, g[2] * W, g[3] * H]) : r;
     };
     var r = [tb[0] * W - BOX_PAD.left * lh, tb[1] * H, tb[2] * W + 2 * BOX_PAD.left * lh, tb[3] * H];
     var minH = 0;
     if (cov && cov.min) {
       r = around(tb, gb, lineH);
       var a = cov.also && cov.also.text_box ? around(cov.also.text_box, cov.also.game_box, cov.also.line_h) : null;
-      if (a) {
-        var x0 = Math.min(r[0], a[0]),
-          y0 = Math.min(r[1], a[1]);
-        r = [x0, y0, Math.max(r[0] + r[2], a[0] + a[2]) - x0, Math.max(r[1] + r[3], a[1] + a[3]) - y0];
-      }
+      if (a) r = unite(r, a);
+      r = coverFor(cov, r);
       minH = r[3];
     }
     Object.assign(box.style, {
       position: "absolute",
       left: "".concat(r[0] + r[2] / 2 - ox, "px"),
-      top: "".concat(r[1] + r[3] / 2 - oy, "px"),
-      transform: "translate(-50%, -50%)",
+      top: "".concat(r[1] + r[3] - oy, "px"),
+      transform: "translate(-50%, -100%)",
       margin: "0",
       width: "max-content",
       minWidth: "".concat(r[2], "px"),
@@ -2842,6 +2892,7 @@ window.AS = function () {
         }
       }
     }
+    return r;
   }
   function fxOf(all, id) {
     var own = all && all[id] || {};
@@ -2859,6 +2910,8 @@ window.AS = function () {
     return f;
   }
   var RIDE_GAP = 0.35;
+  var RIDE_HOLD = 0.5;
+  var rideAt = {};
   function ridePlace(a, areas, fxAll, opts, shown, seen, W, H, measure) {
     if (coverLook(opts) || !followLook(opts) || !fxOf(fxAll, a.id).ride) return null;
     var lead = areas.find(function (x) {
@@ -2871,7 +2924,13 @@ window.AS = function () {
       e = shown[lead.id];
     var src = s && s.text_box ? s : has(e) && e.text_box ? e : null;
     var lh = (src && src.line_h || 0.025) * H;
-    var top = src ? src.text_box[1] * H : (lead.y + lead.h) * H - 2.2 * lh;
+    var top = (lead.y + lead.h) * H - 2.2 * lh;
+    if (src) {
+      var was = rideAt[lead.id];
+      top = src.text_box[1] * H;
+      if (was !== undefined && Math.abs(was - top) < RIDE_HOLD * lh) top = was;
+      rideAt[lead.id] = top;
+    }
     var bottom = top - RIDE_GAP * lh;
     if (a.id === lead.id) {
       var _iterator29 = _createForOfIteratorHelper(areas),
@@ -3063,6 +3122,7 @@ window.AS = function () {
     if (!src) {
       renderBox(box, [], baseStyle, k, 1, "", a);
       delete kept[a.id];
+      delete covered[a.id];
       return false;
     }
     var tb = P.noBoxes ? null : steady(a.id + "|text", src.text_box);
@@ -3070,6 +3130,7 @@ window.AS = function () {
     var L = look(a, styleOf(a, baseStyle), opts, tb);
     var parts = has && P.ride && !atText(L.placement) ? keptParts(ev) : null;
     if (!parts) delete kept[a.id];
+    var at = null;
     renderBox(box, has ? ev.segments : [], L.style, k, a.font_scale, L.placement, L.area, matchedPx(a, src.line_h, sizeH, L.placement === "on_text" ? coverMatch(a) : 0), {
       fadeMs: parts ? 0 : fx.fade_ms,
       empty: early,
@@ -3078,9 +3139,13 @@ window.AS = function () {
     if (parts) {
       drawKept(box, a, parts, ev, L.style, P.ride, P, fx.fade_ms, (src.line_h || 0.025) * P.H);
     } else if (atText(L.placement)) {
-      placeAtText(box, L.placement, tb, src.line_h, P.W, P.H, P.ox, P.oy, P.areaW, P.areaH, gbox, {
+      var also = has && cover && coverLook(opts) && fx.cover_early && (fx.stack_up || sameLine(cover.at, ev.at)) ? cover : null;
+      at = placeAtText(box, L.placement, tb, src.line_h, P.W, P.H, P.ox, P.oy, P.areaW, P.areaH, gbox, {
         min: early || fx.cover_min,
-        also: has && early === false && cover && coverLook(opts) && fx.cover_early && fx.stack_up ? cover : null
+        also: also,
+        key: a.id,
+        id: src.at,
+        early: early
       });
     } else if (P.ride) {
       placeRide(box, P.ride, P, fx.fade_ms);
@@ -3098,9 +3163,14 @@ window.AS = function () {
       }, P, fx.fade_ms);
     }
     if (has && !P.ride) {
+      var near = function near(v, k) {
+        return v ? v.map(function (x) {
+          return Math.round(x * k);
+        }).join(",") : "";
+      };
       var key = ev.segments.map(function (s) {
         return s[0];
-      }).join("") + "|" + P.W + "x" + P.H + "|" + ev.line_h;
+      }).join("") + "|" + P.W + "x" + P.H + "|" + ev.line_h + "|" + near(tb, 200) + "|" + near(at, 1);
       var was = placed[a.id];
       if (was && was.key === key) {
         var _iterator33 = _createForOfIteratorHelper(PLACE_KEYS),

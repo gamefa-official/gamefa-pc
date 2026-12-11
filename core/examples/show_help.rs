@@ -45,7 +45,7 @@ fn main() -> anyhow::Result<()> {
     let entries: Vec<Entry> = std::fs::read_to_string(&a[6])?
         .lines()
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|v| Some(Entry { en: memory::key_of(v["en"].as_str()?), ar: v["ar"].as_str()?.to_string(), source: "reviewed".into() }))
+        .filter_map(|v| Some(Entry { en: memory::key_of(v["en"].as_str()?), ar: v["ar"].as_str()?.to_string(), source: "reviewed".into(), ..Default::default() }))
         .filter(|e| !e.en.is_empty())
         .collect();
     m.set_shared("ar", entries);

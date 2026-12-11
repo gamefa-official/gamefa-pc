@@ -84,7 +84,11 @@ impl From<xb::Error> for XboxError {
     fn from(e: xb::Error) -> Self {
         match e {
             xb::Error::SignedOut => XboxError::SignedOut,
-            xb::Error::Http { code: 401 | 403, .. } => XboxError::SignInRefused,
+            // (Gamefa, F145: the account's own problem in words, not only "refused")
+            xb::Error::Http { code: 401 | 403, ref body, .. } => match xb::account_problem(body) {
+                Some(m) => XboxError::Failed { reason: m.into() },
+                None => XboxError::SignInRefused,
+            },
             xb::Error::NotListed => XboxError::NotListed,
             xb::Error::NotReady => XboxError::NotReady,
             xb::Error::Refused(detail) => XboxError::Refused { kind: home::refusal(detail.as_deref()).into(), detail },

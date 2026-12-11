@@ -1,6 +1,6 @@
-//! Target languages. The game's own languages (English, French, Italian, German, Russian,
-//! Japanese, Polish, Korean, Chinese, Spanish, Portuguese) are left out: players can switch the
-//! game to them. These are the most-spoken languages it doesn't have.
+//! Target languages. Mostly the most-spoken languages GTA VI doesn't have; the game's own languages
+//! (English, French, Italian, German, Russian, Polish, Korean, Chinese, Spanish, Portuguese) are left
+//! out, since players can switch the game to them, but Japanese is offered as well.
 
 use serde::Serialize;
 
@@ -25,6 +25,7 @@ pub struct Lang {
 const LATIN: &str = "\"Segoe UI\", Tahoma, sans-serif";
 const INDIC: &str = "\"Nirmala UI\", \"Segoe UI\", sans-serif";
 const ARABIC: &str = "\"Segoe UI\", Tahoma, sans-serif";
+const JAPANESE: &str = "\"Yu Gothic UI\", \"Meiryo UI\", \"Hiragino Sans\", \"Noto Sans CJK JP\", \"Noto Sans JP\", sans-serif";
 
 macro_rules! lang {
     ($code:literal, $name:literal, $native:literal, $rtl:literal, $g:literal, $az:literal, $dl:literal, $lb:literal, $local:expr, $fonts:expr) => {
@@ -32,7 +33,7 @@ macro_rules! lang {
     };
 }
 
-pub const LANGS: [Lang; 20] = [
+pub const LANGS: [Lang; 22] = [
     lang!("ar", "Arabic", "العربية", true, "ar", "ar", "AR", "ar", Some("Xenova/opus-mt-en-ar"), ARABIC),
     lang!("hi", "Hindi", "हिन्दी", false, "hi", "hi", "HI", "hi", Some("Xenova/opus-mt-en-hi"), INDIC),
     lang!("bn", "Bengali", "বাংলা", false, "bn", "bn", "BN", "bn", None, INDIC),
@@ -53,6 +54,8 @@ pub const LANGS: [Lang; 20] = [
     lang!("ro", "Romanian", "Română", false, "ro", "ro", "RO", "ro", Some("Xenova/opus-mt-en-ro"), LATIN),
     lang!("el", "Greek", "Ελληνικά", false, "el", "el", "EL", "el", None, LATIN),
     lang!("cs", "Czech", "Čeština", false, "cs", "cs", "CS", "cs", Some("Xenova/opus-mt-en-cs"), LATIN),
+    lang!("ja", "Japanese", "日本語", false, "ja", "ja", "JA", "ja", None, JAPANESE),
+    lang!("hu", "Hungarian", "Magyar", false, "hu", "hu", "HU", "hu", None, LATIN),
 ];
 
 /// The language for a code (Arabic for an unknown one).
@@ -61,7 +64,7 @@ pub fn get(code: &str) -> &'static Lang {
 }
 
 /// Letters each language needs (a font with all of them can write it).
-pub const NEEDS: [(&str, &[u32]); 20] = [
+pub const NEEDS: [(&str, &[u32]); 22] = [
     ("ar", &[0x0639, 0x0644]),          // ع ل
     ("ur", &[0x0639, 0x06D2, 0x0679]),  // ع ے ٹ
     ("fa", &[0x0639, 0x067E, 0x06AF]),  // ع پ گ
@@ -82,5 +85,7 @@ pub const NEEDS: [(&str, &[u32]); 20] = [
     ("nl", &[0x0061, 0x00EB]),          // ë
     ("fil", &[0x0061, 0x00F1]),         // ñ
     ("sw", &[0x0061, 0x0067]),
+    ("ja", &[0x3042, 0x30A2, 0x6F22]),  // あ ア 漢
+    ("hu", &[0x0151, 0x0171, 0x00E1]),  // ő ű á
 ];
 

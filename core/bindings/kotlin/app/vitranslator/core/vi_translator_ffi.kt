@@ -879,6 +879,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_memory_clear(
     ): Int
+    external fun uniffi_vi_translator_ffi_checksum_method_engine_memory_clear_machine(
+    ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_memory_stats_json(
     ): Int
     external fun uniffi_vi_translator_ffi_checksum_method_engine_no_picture(
@@ -1042,6 +1044,8 @@ internal object UniffiLib {
     external fun uniffi_vi_translator_ffi_fn_method_engine_local_viewer_url(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_vi_translator_ffi_fn_method_engine_memory_clear(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_vi_translator_ffi_fn_method_engine_memory_clear_machine(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_vi_translator_ffi_fn_method_engine_memory_stats_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1502,6 +1506,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_memory_clear() and 0xFFFF) != 11906) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_memory_clear_machine() and 0xFFFF) != 25214) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_vi_translator_ffi_checksum_method_engine_memory_stats_json() and 0xFFFF) != 37603) {
@@ -2605,6 +2612,12 @@ public interface EngineInterface {
     fun `memoryClear`()
     
     /**
+     * Forget only the lines the machine translators made (the reviewed and hand-written ones stay):
+     * a misreading translated once no longer comes back ahead of the reviewed line.
+     */
+    fun `memoryClearMachine`()
+    
+    /**
      * The translation memory: {"entries", "reviewed", "hits", "misses", …}.
      */
     fun `memoryStatsJson`(): kotlin.String
@@ -3029,6 +3042,22 @@ open class Engine: Disposable, AutoCloseable, EngineInterface
     callWithHandle {
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_memory_clear(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Forget only the lines the machine translators made (the reviewed and hand-written ones stay):
+     * a misreading translated once no longer comes back ahead of the reviewed line.
+     */override fun `memoryClearMachine`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_vi_translator_ffi_fn_method_engine_memory_clear_machine(
         it,
         _status)
 }

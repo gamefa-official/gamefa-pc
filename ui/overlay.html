@@ -82,8 +82,8 @@
           { W, H, ox, oy, areaW: area.w * W, areaH: area.h * H, noBoxes: !W, ride, whole });
       }
 
-      invoke("get_config").then((c) => { cfg = c; AS.setLang(c.target_lang); draw(); });
-      listen("config", (e) => { cfg = e.payload; AS.setLang(cfg.target_lang); draw(); });
+      invoke("get_config").then((c) => { cfg = c; AS.setLang(c.target_lang); document.documentElement.lang = c.target_lang || "ar"; draw(); });
+      listen("config", (e) => { cfg = e.payload; AS.setLang(cfg.target_lang); document.documentElement.lang = cfg.target_lang || "ar"; draw(); });
       listen("geom", (e) => { geom = e.payload; draw(); });
       window.addEventListener("resize", draw);
       // fonts load asynchronously; redraw once they are ready so sizes are measured with the right font

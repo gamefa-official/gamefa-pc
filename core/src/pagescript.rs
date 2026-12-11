@@ -1633,6 +1633,69 @@ mod built_in_tests {
         assert!((x0 - 1031.0).abs() <= 6.0 && (x1 - 1565.0).abs() <= 6.0, "{k}");
         assert!((y0 - 392.0).abs() <= 8.0 && (y1 - 688.0).abs() <= 8.0, "{k}");
     }
+
+    /// The map's frame made a page with no map: its column of icons on the left painted over with the panels' dark,
+    /// and the Exit ◎ bottom right replaced by `icon` (drawn over the panels' dark), or by nothing.
+    fn menu_page_with(icon: Option<&dyn Fn(i32, i32) -> bool>) -> FrameData {
+        let mut f = game_frame("map_plain.png");
+        let (w, h) = (f.w as i32, f.h as i32);
+        let mut paint = |x0: i32, y0: i32, x1: i32, y1: i32, c: [u8; 3], keep: &dyn Fn(i32, i32) -> bool| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    if keep(x, y) {
+                        let i = ((y * w + x) * 4) as usize;
+                        f.rgba[i..i + 3].copy_from_slice(&c);
+                    }
+                }
+            }
+        };
+        let all = |_: i32, _: i32| true;
+        let dark = [22, 20, 34];
+        // (the map's column: x 0.009 … 0.046, y 0.1 … 0.47)
+        paint(0, (h as f32 * 0.09) as i32, (w as f32 * 0.06) as i32, (h as f32 * 0.48) as i32, dark, &all);
+        // (the ◎: right of the word EXIT, which ends at x ≈ 0.958)
+        let (x0, y0) = ((w as f32 * 0.959) as i32, (h as f32 * 0.925) as i32);
+        paint(x0, y0, w, h, dark, &all);
+        if let Some(icon) = icon {
+            paint(x0, y0, w, h, [235, 235, 235], icon);
+        }
+        f
+    }
+
+    fn pause_kind_of(f: &FrameData) -> serde_json::Value {
+        let p = Pages::load(built_in("gta6").expect("carried")).expect("loads");
+        p.call("gta6_pause", "present", f, None, &serde_json::Value::Null)
+    }
+
+    #[test]
+    fn an_xbox_pages_b_button_is_the_menus_back_button() {
+        // the Xbox's Exit / Back button: Ⓑ, a white disc with a dark B (at 720p about 19 pixels across), where the
+        // PlayStation shows ◎. Without the map's column only the button tells the page (Brief, Progress …): with
+        // only the ◎ looked for, an Xbox's menu pages were never translated, only its map
+        let (cx, cy, r) = (1244, 691, 9.5f32);
+        let b_disc = move |x: i32, y: i32| {
+            let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+            let inside = dx * dx + dy * dy <= r * r;
+            // the dark B: its upright and three bars, a little left of the middle
+            let upright = (-4..=-2).contains(&(x - cx)) && (-5..=5).contains(&(y - cy));
+            let bars = (-4..=3).contains(&(x - cx)) && [-5, 0, 5].contains(&(y - cy));
+            let bowls = (2..=3).contains(&(x - cx)) && (-5..=5).contains(&(y - cy)) && y != cy;
+            inside && !(upright || bars || bowls)
+        };
+        let k = pause_kind_of(&menu_page_with(Some(&b_disc)));
+        assert_eq!(k["kind"], "hub", "the Xbox's Ⓑ: {k}");
+        // nothing there: no menu (it's the button that tells it)
+        let k = pause_kind_of(&menu_page_with(None));
+        assert!(k.is_null(), "no button: {k}");
+        // a white square there is no button
+        let square = move |x: i32, y: i32| (x - cx).abs() <= 9 && (y - cy).abs() <= 9;
+        let k = pause_kind_of(&menu_page_with(Some(&square)));
+        assert!(k.is_null(), "a square: {k}");
+        // a white dot far smaller than a button is none either
+        let dot = move |x: i32, y: i32| (x - cx).pow(2) + (y - cy).pow(2) <= 9;
+        let k = pause_kind_of(&menu_page_with(Some(&dot)));
+        assert!(k.is_null(), "a dot: {k}");
+    }
 }
 
 #[cfg(test)]

@@ -75,6 +75,7 @@
             lastText = text;
             state = JSON.parse(text);
             AS.setLang(state.lang);
+            document.documentElement.lang = state.lang || "ar";
             // the app was restarted (maybe updated): load its current code
             if (build !== null && state.build !== build) { location.reload(); return; }
             build = state.build;

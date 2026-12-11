@@ -1876,7 +1876,35 @@ pub fn colored_phrases(crop: &Crop, words: &[Word]) -> Vec<(String, String)> {
             phrases.insert(0, (name, color));
         }
     }
+    // (and drawn vivid: a picture from HDR made SDR — a PS5 in HDR, its Remote Play stream — has the names' colours
+    // pale, near the subtitles' white, and the speakers were hard to tell apart on the TV)
+    if let Some((_, name, _)) = name_words(words) {
+        for p in phrases.iter_mut().filter(|(p, _)| p.starts_with(name.as_str())) {
+            p.1 = vivid(&p.1);
+        }
+    }
     phrases
+}
+
+/// A colour ("#rrggbb") at full brightness and at least NAME_SATURATION saturated, its hue kept (more
+/// saturated colours as they are). Grey and anything not a colour: as it is.
+pub fn vivid(hex: &str) -> String {
+    const NAME_SATURATION: f64 = 0.45;
+    let h = hex.trim_start_matches('#');
+    let ch = |i: usize| h.get(i..i + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).map(f64::from);
+    let (Some(r), Some(g), Some(b)) = (ch(0), ch(2), ch(4)) else { return hex.to_string() };
+    if h.len() != 6 {
+        return hex.to_string();
+    }
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    if max <= 0.0 || max - min < 8.0 {
+        return hex.to_string();
+    }
+    let s = ((max - min) / max).max(NAME_SATURATION);
+    // each channel's place between the smallest and the largest, kept: the same hue
+    let (lo, hi) = (255.0 * (1.0 - s), 255.0);
+    let at = |c: f64| (lo + (c - min) / (max - min) * (hi - lo)).round().clamp(0.0, 255.0) as u8;
+    format!("#{:02x}{:02x}{:02x}", at(r), at(g), at(b))
 }
 
 /// A speaker name in front of a subtitle ("Kyle: Hey, yeah!") and its colour, when it is drawn in a
@@ -2590,6 +2618,24 @@ fn drop_junk(words: Vec<Word>) -> Vec<Word> {
             !(junky && letters <= 2)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod vivid_tests {
+    use super::vivid;
+
+    #[test]
+    fn pale_name_colours_are_drawn_vivid() {
+        // Peggy's pale green from an HDR picture, a washed-out pink: their hue, saturated, at full brightness
+        assert_eq!(vivid("#d3e8c9"), "#b1ff8c");
+        assert_eq!(vivid("#f0d0dc"), "#ff8cb7");
+        // vivid already (GTA VI's highlight pink): as it is
+        assert_eq!(vivid("#ff7da7"), "#ff7da7");
+        // white, grey, and not a colour: as they are
+        for c in ["#f2f2f2", "#b9b9b9", "dim", "#fff", ""] {
+            assert_eq!(vivid(c), c);
+        }
+    }
 }
 
 #[cfg(test)]

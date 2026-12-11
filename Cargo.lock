@@ -8479,7 +8479,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vi-translator"
-version = "2.0.5"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8549,7 +8549,7 @@ dependencies = [
 
 [[package]]
 name = "vi-translator-decode"
-version = "2.0.5"
+version = "2.1.0"
 dependencies = [
  "moq-vaapi",
  "openh264",
@@ -8558,7 +8558,7 @@ dependencies = [
 
 [[package]]
 name = "vi-translator-ps"
-version = "2.0.5"
+version = "2.1.0"
 dependencies = [
  "cc",
  "if-addrs",

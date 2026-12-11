@@ -10,7 +10,7 @@ default-members = ["src-tauri", "ps", "decode"]
 
 [workspace.package]
 # the app's version (the release workflow sets it from the tag)
-version = "2.0.5"
+version = "2.1.0"
 
 # Optimise dependencies even in debug builds (image scaling and ONNX glue are slow unoptimised).
 [profile.dev.package."*"]

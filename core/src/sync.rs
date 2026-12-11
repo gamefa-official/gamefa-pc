@@ -81,7 +81,7 @@ fn gamefa_entries(body: &[u8]) -> Option<Vec<memory::Entry>> {
             .filter_map(|p| {
                 let (en, fa) = (p.get(0)?.as_str()?, p.get(1)?.as_str()?);
                 let key = memory::key_of(&braces(en));
-                (!key.is_empty() && !fa.trim().is_empty()).then(|| memory::Entry { en: key, ar: braces(fa), source: "reviewed".into() })
+                (!key.is_empty() && !fa.trim().is_empty()).then(|| memory::Entry { en: key, ar: braces(fa), source: "reviewed".into(), ..Default::default() })
             })
             .collect(),
     )
@@ -558,7 +558,10 @@ fn open_changes(key: &[u8; 32], file: &[u8], aad: &str) -> Option<Vec<(String, O
                     return Some((k, None));
                 }
                 let ar = v["ar"].as_str().filter(|a| !a.trim().is_empty())?.to_string();
-                Some((k.clone(), Some(memory::Entry { en: k, ar, source: "reviewed".into() })))
+                // (its place in the game's order and its other Arabic, as a pack line has them: see memory::Entry)
+                let n = v["n"].as_u64();
+                let alt = serde_json::from_value::<Vec<memory::Alt>>(v["alt"].clone()).unwrap_or_default();
+                Some((k.clone(), Some(memory::Entry { en: k, ar, source: "reviewed".into(), n, alt })))
             })
             .collect(),
     )
@@ -937,7 +940,7 @@ mod tests {
     #[test]
     fn changes_are_merged_and_the_pack_kept_sealed() {
         let k = [5u8; 32];
-        let e = |en: &str, ar: &str| memory::Entry { en: en.into(), ar: ar.into(), source: "reviewed".into() };
+        let e = |en: &str, ar: &str| memory::Entry { en: en.into(), ar: ar.into(), source: "reviewed".into(), ..Default::default() };
         let pack = vec![e("get in the car", "Monte"), e("lose the cops", "Sème")];
         let changes = vec![("get in the car".to_string(), Some(e("get in the car", "Monte dans la bagnole"))), ("lose the cops".to_string(), None), ("follow lucia".to_string(), Some(e("follow lucia", "Suis Lucia")))];
         let merged = apply_changes(pack, changes);
