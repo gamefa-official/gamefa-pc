@@ -316,6 +316,9 @@ pub struct Config {
     pub gamefa_all_areas: bool,
     /// (Gamefa Android 2026-12-07: the phone's messages back, in their own half of the black screen) done once
     pub gamefa_phone_split: bool,
+    /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
+    /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
+    pub gamefa_map_pages: bool,
     pub claude_key: String,
     pub claude_model: String,
     /// ChatGPT (OpenAI API)
@@ -1064,6 +1067,7 @@ impl Default for Config {
             gamefa_lite_areas2: false,
             gamefa_all_areas: false,
             gamefa_phone_split: false,
+            gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
             openai_key: String::new(),
@@ -1197,7 +1201,10 @@ fn cover_shown() -> std::collections::BTreeMap<String, Shown> {
 fn gamefa_above_subtitles(a: &mut Area) {
     a.placement = "custom".into();
     // (2026-12-07 later, owner F144: "a bit lower: where I drew the line"): its bottom at 0.73
-    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.53, 0.80, 0.20);
+    // (2026-12-15, owner and support #1302: "it falls near the middle; leave four lines for the English, the Persian right
+    // above"): GTA VI's lowest line ends at 0.92 and each is 0.043 high, so four start at 0.75; the letters end 0.014
+    // above the region's bottom
+    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, 0.56, 0.80, 0.20);
     a.out_valign = "bottom".into();
     a.out_halign = "center".into();
 }
@@ -1653,7 +1660,7 @@ impl Config {
         }
         if cfg!(target_os = "android") {
             let off_areas = ["notices"];
-            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).collect();
+            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).filter(|p| !(self.gamefa_map_pages && (p.starts_with("pause_map") || *p == "pause_brief"))).collect();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
             for id in ids {
                 let e = self.shown.entry(id).or_default();
@@ -1727,7 +1734,7 @@ impl Config {
             if let Some(bottom) = sub {
                 for a in self.areas.iter_mut().filter(|a| a.id == "instructions") {
                     a.placement = "custom".into();
-                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom + 0.005, 0.80, 0.06);
+                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom, 0.80, 0.06);
                     a.out_valign = "top".into();
                     a.out_halign = "center".into();
                     a.background = "none".into();
@@ -2651,10 +2658,10 @@ mod gamefa_look_tests {
         let mut a = Area::default();
         GamefaLook { place: "game".into(), shift: -5, ..Default::default() }.apply(&mut a, &Style::default());
         assert_eq!(a.placement, "custom");
-        assert!((a.out_y - 0.58).abs() < 1e-9, "{}", a.out_y);
+        assert!((a.out_y - 0.61).abs() < 1e-9, "{}", a.out_y);
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
-        assert!((b.out_y - 0.73).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+        assert!((b.out_y - 0.76).abs() < 1e-9, "at most 20 down: {}", b.out_y);
     }
 
     #[test]

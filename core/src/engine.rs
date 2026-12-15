@@ -2461,6 +2461,16 @@ impl Reader {
             // area (phone, cards, notices…) every AREA_EVERY rounds: they stay up for seconds. A page keeps its own areas.)
             let round = AREA_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let other_now = kept.is_some() || round % AREA_EVERY == 0;
+            // (Gamefa, support #692/#798/#672, 2026-12-11: the phone's area is a fixed box in the middle of the picture;
+            // read on every round it took the game's settings, the map's cards and whatever stood there for a phone's
+            // messages — put in the left third of the TV in the messages' letters — and its "phone up" held the subtitles
+            // back. Read only while a phone in the hand is seen (its screen and its own buttons: `phone_whole`); with
+            // the phone's reading off (no way to tell) as before.)
+            let phone_in_hand = !c.phone_text()
+                || ctx.live.phone_active.load(std::sync::atomic::Ordering::Relaxed)
+                || PHONE_READ.lock().unwrap().as_ref().is_some_and(|s| {
+                    s.buttons.1 && Instant::now().saturating_duration_since(s.seen) < Duration::from_millis(1500)
+                });
             for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
                 if !other_now && !(area_cfg.centered_only || area_cfg.id == "subtitles") {
                     continue;
@@ -2490,6 +2500,11 @@ impl Reader {
                 let st = states.entry(area.id.clone()).or_default();
                 let now = Instant::now();
                 // (the host read the area itself, or its OCR reads it here)
+                // (the phone's area with no phone in the hand: nothing read there, its line ends as any other's)
+                let frame = frame.filter(|_| area.id != "phone" || phone_in_hand);
+                if area.id == "phone" && !phone_in_hand {
+                    reads.remove("phone");
+                }
                 let (crop, words, sure) = match (frame, ocr_now) {
                     // (the subtitles with the reader the player chose for the area: the system's by default — PaddleOCR
                     // reads small letters better, but on every frame it's slow, and on a phone hot and short of memory)
