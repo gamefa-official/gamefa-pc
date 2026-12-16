@@ -645,7 +645,15 @@ pub fn start(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<Strin
     }
     let found = seen.iter().any(|c| c.host == p.host);
     let since = std::time::SystemTime::now() - Duration::from_secs(2);
-    let mut child = chiaki(data)?
+    let mut game = chiaki(data)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // (owner 2026-12-16, "still frame drops": the game's picture before everything else on the processor, the reading of its
+        // text too: CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS)
+        game.creation_flags(0x0800_8000);
+    }
+    let mut child = game
         .args(stream_args(&p, resolution, fps, fill_option(full)))
         .spawn()
         .map_err(|e| format!("برنامهٔ ریموت باز نشد: {e}"))?;

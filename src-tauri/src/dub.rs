@@ -57,6 +57,38 @@ fn ok_key(k: &str) -> bool {
     k.len() == 40 && k.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// 0.2.21: voices gamefa's server replaced under the same name (gtr /voices-gone: {rev, k}): this PC's copies of them dropped
+/// once, and from then on asked for at a new address (a cache on the way had the old one too). Looked at each start.
+static GONE: std::sync::Mutex<Option<(u32, std::collections::HashSet<String>)>> = std::sync::Mutex::new(None);
+
+fn gone_rev(k: &str) -> u32 {
+    GONE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(_, l)| l.contains(k)).map_or(0, |(r, _)| *r)
+}
+
+pub fn drop_gone(data: PathBuf) {
+    let path = data.join("voices-gone.json");
+    let take = |j: &serde_json::Value| -> Option<(u32, std::collections::HashSet<String>)> {
+        Some((j["rev"].as_u64()? as u32, j["k"].as_array()?.iter().filter_map(|k| k.as_str()).filter(|k| ok_key(k)).map(String::from).collect()))
+    };
+    let had = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).and_then(|j: serde_json::Value| take(&j));
+    let had_rev = had.as_ref().map_or(0, |h| h.0);
+    *GONE.lock().unwrap_or_else(|e| e.into_inner()) = had;
+    std::thread::spawn(move || {
+        let Ok(r) = reqwest::blocking::Client::new().get(format!("{}/voices-gone", vi_translator_core::gamefa_net::base())).timeout(Duration::from_secs(30)).send() else { return };
+        if r.status().as_u16() != 200 {
+            return;
+        }
+        let Ok(j) = r.json::<serde_json::Value>() else { return };
+        let Some((rev, keys)) = take(&j).filter(|(rev, _)| *rev > had_rev) else { return };
+        for k in &keys {
+            let _ = std::fs::remove_file(file(&data, k));
+        }
+        let _ = std::fs::create_dir_all(dir(&data));
+        let _ = std::fs::write(&path, j.to_string());
+        *GONE.lock().unwrap_or_else(|e| e.into_inner()) = Some((rev, keys));
+    });
+}
+
 /// the voice from the servers into this PC's copy; false when neither has it
 fn download(data: &Path, k: &str) -> bool {
     if !ok_key(k) {
@@ -64,8 +96,12 @@ fn download(data: &Path, k: &str) -> bool {
     }
     let _ = std::fs::create_dir_all(dir(data));
     let client = reqwest::blocking::Client::new();
+    let again = match gone_rev(k) {
+        0 => String::new(),
+        r => format!("&r={r}"),
+    };
     for base in audio_bases() {
-        let Ok(r) = client.get(format!("{base}{k}.m4a?v={VOICE_REV}")).timeout(Duration::from_secs(30)).send() else { continue };
+        let Ok(r) = client.get(format!("{base}{k}.m4a?v={VOICE_REV}{again}")).timeout(Duration::from_secs(30)).send() else { continue };
         if r.status().as_u16() != 200 {
             continue;
         }

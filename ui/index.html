@@ -1064,7 +1064,8 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
-                <div class="gf-ch"><b dir="ltr">0.2.20</b><ul><li>برنامه سبک‌تر شد: گیر کردن و افت فریم بازی کمتر می‌شود.</li><li>پیام‌های گوشی بازی (پیامک) بهتر شناخته و ترجمه می‌شوند.</li><li>نوشته‌های فارسی نقشه بعد از بستن نقشه روی صفحه نمی‌مانند.</li><li>منوهای بازی دیگر خودبه‌خود ترجمه نمی‌شوند؛ اگر بخواهید: «ناحیه‌های خواندن» › «منوهای بازی».</li></ul></div>
+                <div class="gf-ch"><b dir="ltr">0.2.21</b><ul><li>ترجمهٔ نقشهٔ بازی و صفحهٔ Brief برگشت؛ فقط زبانه‌های بالای منوها (مثل MAP و BRIEF) انگلیسی می‌مانند.</li><li>کلید جدا برای نقشه: «ناحیه‌های خواندن» › «نقشهٔ بازی و خلاصه».</li><li>برنامه باز هم سبک‌تر شد تا فریم بازی نیفتد.</li><li>ترجمهٔ پیام‌های گوشی بازی دیگر چشمک نمی‌زند.</li><li>دوبله: چند کلمهٔ زشت از صداها حذف شد.</li><li>بررسی به‌روزرسانی اگر یک نشانی جواب ندهد، نشانی‌های دیگر را هم امتحان می‌کند.</li></ul></div>
+                <div class="gf-ch"><b dir="ltr">0.2.20</b><ul><li>برنامه سبک‌تر شد: گیر کردن و افت فریم بازی کمتر می‌شود.</li><li>پیام‌های گوشی بازی (پیامک) بهتر شناخته و ترجمه می‌شوند.</li><li>نوشته‌های فارسی نقشه بعد از بستن نقشه روی صفحه نمی‌مانند.</li><li>منوهای بازی دیگر خودبه‌خود ترجمه نمی‌شوند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.19</b><ul><li>نوشته‌های خود گوشی بازی مثل «Messages encrypted» و «New message» دیگر انگلیسی نمی‌مانند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.18</b><ul><li>وقتی «:» بعد از نام گوینده درست خوانده نمی‌شد، نام جزو جمله حساب می‌شد (مثلاً جمله‌های Dunk): حالا گوینده شناخته می‌شود، جمله درست ترجمه می‌شود و دوبله هم دارد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.17</b><ul><li>زیرنویس فارسی پایین‌تر آمد و دیگر نزدیک وسط صفحه نمی‌افتد: جای ۴ خط زیرنویس انگلیسی خالی می‌ماند و فارسی درست بالای آن است. از «ظاهر زیرنویس» › «بالا / پایین» هم می‌توانید جابه‌جایش کنید.</li><li>زیرنویس دیگر با خواندن منوها و نقشه به‌جای پیام‌های گوشی بازی عقب نمی‌افتد.</li></ul></div>
@@ -1175,8 +1176,10 @@
             <p class="muted small" style="margin:6px 0 10px">خط هدف مأموریت زیر زیرنویس، کارت مأموریت و پیام‌های راهنمای بازی (پیش‌فرض روشن).</p>
             <label class="check" style="font-weight:600"><input type="checkbox" id="gf-more" class="en" /> پیام‌های گوشی و اعلان‌ها</label>
             <p class="muted small" style="margin:6px 0 10px">پیام‌های گوشی بازی (کنار همان گوشی)، اعلان‌ها و کارت ماشین (پیش‌فرض روشن).</p>
-            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-menus" class="en" /> منوهای بازی</label>
-            <p class="muted small" style="margin:6px 0 0">منوی توقف، نقشه، فروشگاه‌ها و دکمه‌های پایین صفحه (پیش‌فرض خاموش؛ روشن که باشد، بخشی از منوها انگلیسی می‌ماند و برنامه سنگین‌تر می‌شود).</p>
+            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-map" class="en" /> نقشهٔ بازی و خلاصه (Map و Brief)</label>
+            <p class="muted small" style="margin:6px 0 10px">فهرست، توضیح‌ها و دکمه‌های نقشهٔ بازی و صفحهٔ Brief (پیش‌فرض روشن).</p>
+            <label class="check" style="font-weight:600"><input type="checkbox" id="gf-menus" class="en" /> منوهای دیگر بازی</label>
+            <p class="muted small" style="margin:6px 0 0">زبانه‌های بالای نقشه و فروشگاه‌ها، تنظیمات بازی و دکمه‌های پایین صفحه (پیش‌فرض خاموش؛ روشن که باشد، بخشی از منوها انگلیسی می‌ماند).</p>
           </div>
           <h3 data-i18n>Read areas</h3>
           <p class="muted" data-i18n>Each area is read separately. Position and size are a percentage of the window, so they stay right if the window is resized.</p>

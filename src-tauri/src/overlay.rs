@@ -120,10 +120,11 @@ pub fn position_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared
     let mut shown: HashMap<String, bool> = HashMap::new();
     let mut last_rect: HashMap<String, (i32, i32, i32, i32)> = HashMap::new();
     let mut last_geom: HashMap<String, Geom> = HashMap::new();
+    let mut with_text: HashMap<String, std::time::Instant> = HashMap::new();
     let mut tick = 0u32;
     let mut hidden_from_capture = false;
     loop {
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(100));
         tick = tick.wrapping_add(1);
         if tick % 13 == 0 {
             last_geom.clear(); // re-send geometry now and then, in case an overlay page (re)loaded
@@ -150,9 +151,18 @@ pub fn position_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared
         // used by game profiles (a menu, a "mission failed" page …). Each gets a target rect when it should show.
         let screen_on = shared.screen_active.load(Ordering::Relaxed);
         let mut wanted: Vec<(String, String, String, Option<(i32, i32, i32, i32)>)> = Vec::new(); // label, id, placement, rect
+        // (Gamefa, owner 2026-12-16, "still frame drops on the PC": every area had its see-through window over the game all the time,
+        // seven or eight with nothing in them, for Windows to lay over each of the game's frames; the version before had two.
+        // Only the subtitles' stays; another comes up with its text and goes a second after it.)
+        let now = std::time::Instant::now();
+        for id in shared.on_screen.lock().unwrap_or_else(|e| e.into_inner()).keys() {
+            with_text.insert(id.clone(), now);
+        }
+        with_text.retain(|_, at| now.duration_since(*at) < Duration::from_millis(1200));
         for a in c.areas.iter().filter(|a| a.enabled) {
             // While a profile screen is up, the area overlays step aside.
-            let rect = match (visible && !screen_on, client) {
+            let has_text = a.centered_only || a.id == "subtitles" || with_text.contains_key(&a.id);
+            let rect = match (visible && !screen_on && has_text, client) {
                 // (over the game's text, or riding above its stacked lines: the box goes where the game's
                 // text is, so the window covers the whole picture)
                 (true, Some((_, _, cw, ch))) if c.cover_look() || c.rides(&a.id) => Some((0, 0, cw, ch)),

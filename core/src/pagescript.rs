@@ -517,7 +517,9 @@ impl Pages {
             }
         };
         crate::screens::limit(&mut l);
-        if crate::screens::is_blank(&l) {
+        // (Gamefa: the pause menu with none of its parts read is still the pause menu: up, so it isn't read again every round and
+        // the areas aren't read off it)
+        if crate::screens::is_blank(&l) && id != "gta6_pause" {
             if std::env::var_os("VI_TRANSLATOR_DEBUG").is_some() {
                 eprintln!("[pages] {id}.{func}: a layout with nothing to show: ignored");
             }

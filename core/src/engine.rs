@@ -2520,6 +2520,9 @@ impl Reader {
                 // instruction stays up and is read over every kind of ground, sunlit gravel missing it
                 // for a moment now and then: gone after 350 ms at the least, not blinking)
                 let clear_ms = clear_ms_for(stacks, clear_after_ms);
+                // (Gamefa, owner 2026-12-16, F160: "the phone's messages' translation blinks": on a PC these areas are read twice a
+                // second, and one reading that missed a line ended it, the next brought it back: gone after three misses)
+                let clear_ms = if c.phone || kept.is_some() || area_cfg.centered_only || area_cfg.id == "subtitles" { clear_ms } else { clear_ms.max(AREA_PAUSE.as_millis() as u64 * 5 / 2) };
                 // (read here, from the frame: grown; the host reads the area as it is)
                 let own_read = matches!((&frame, &ocr_now), (Some(_), Some(_)));
                 let grown;
@@ -3548,6 +3551,8 @@ struct PhoneRead {
     /// when the phone's own buttons were last seen, and the phone
     buttons_at: Instant,
     seen: Instant,
+    /// the first frame it was missed in, since it was last seen
+    missed: Option<Instant>,
     /// when the buttons were last read (a few times a second), and whether they're a phone's (what tells a
     /// phone: their words aren't put beside them here — "تراجع" by "BACK" was in the way, and no help)
     buttons: (Instant, bool),
@@ -3565,6 +3570,9 @@ struct PhoneRead {
 /// What's shown of the phone stays at least this long before a different reading replaces it: the bubbles
 /// changed with each reading of a phone held up, a moment apart, and were hard to read.
 const SHOWN_FOR: Duration = Duration::from_secs(2);
+/// The phone missed for less than this, its buttons for less than that, stays up (see `phone_whole`).
+const PHONE_HELD: Duration = Duration::from_millis(1200);
+const PHONE_BUTTONS_HELD: Duration = Duration::from_secs(6);
 static PHONE_READ: Mutex<Option<PhoneRead>> = Mutex::new(None);
 /// When the accurate reader last looked for the phone's buttons, and whether it found them.
 static PHONE_BUTTONS_AT: Mutex<(Option<Instant>, bool)> = Mutex::new((None, false));
@@ -3612,7 +3620,9 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
     let Some((scr, (sig, _))) = found else {
         // (missed in a frame or two: what's shown stays up for a moment)
-        let held = guard.as_ref().is_some_and(|s| since(s.seen) < Duration::from_millis(700));
+        // (Gamefa, F160: counted from the first frame it was missed in: a reading of two seconds between two frames made one
+        // blurred frame after it the phone put away)
+        let held = guard.as_mut().is_some_and(|s| since(*s.missed.get_or_insert(now)) < PHONE_HELD);
         if held {
             *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
         }
@@ -3651,14 +3661,16 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         ([scr.0 as f64 / w, (1.0 - ph) / 2.0, scr.2 as f64 / w, ph], format!("#{:02x}{:02x}{:02x}", b[0], b[1], b[2]))
     };
     // (put away for three seconds and raised again, or no phone's buttons for as long: read and placed anew)
-    if !guard.as_ref().is_some_and(|s| since(s.seen) < Duration::from_secs(3) && since(s.buttons_at) < Duration::from_secs(3)) {
+    // (Gamefa, F160: the buttons missed for longer — read once a second by the accurate reader — no longer took the chat down)
+    if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|t| since(t) < PHONE_HELD)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
         *guard = is_phone.then(|| {
             let (at, bg) = place();
-            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
+            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
         });
     }
     let Some(s) = guard.as_mut() else { return false };
     s.seen = now;
+    s.missed = None;
     if read_now {
         s.buttons = (now, is_phone);
     }
@@ -3687,7 +3699,10 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                     let (a, b) = (starts(old), starts(&v));
                     let inner = |x: &[String]| if x.len() >= 3 { x[1..x.len() - 1].to_vec() } else { x.to_vec() };
                     let (a, b) = (inner(&a), inner(&b));
-                    a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a == b || ocr::similar(a, b))
+                    let like = |a: &String, b: &String| a == b || ocr::similar(a, b);
+                    (a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| like(a, b)))
+                        // (Gamefa, F160: the same chat with one message this reading missed: what's shown stays)
+                        || (b.len() >= 2 && a.len() == b.len() + 1 && b.iter().all(|n| a.iter().any(|o| like(o, n))))
                 });
                 s.watch.answered(same);
                 if same {

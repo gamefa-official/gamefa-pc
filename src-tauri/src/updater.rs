@@ -113,11 +113,20 @@ pub fn check() -> Result<Option<Update>> {
         return Ok(None); // Gamefa PC Test: a new test is installed with its own Setup, never Gamefa's update
     }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    // (Gamefa PC 0.1.39: the game server, else gamefa's server as it is now - app.gamefa.com or app.diginoy.com)
-    let r = match http().get(format!("{GAMEFA_PC_JSON}?t={t}")).timeout(Duration::from_secs(20)).send() {
-        Ok(r) if r.status().as_u16() < 500 => r,
-        _ => http().get(format!("{}/dl/pc.json?t={t}", vi_translator_core::gamefa_net::base())).timeout(Duration::from_secs(20)).send()?,
-    };
+    // (0.2.21, owner 2026-12-16: "could not reach gamefa's server": every address of it, each once; why each failed is kept)
+    let mut why = String::new();
+    let mut got = None;
+    for base in [GAMEFA_PC_JSON, "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"] {
+        match http().get(format!("{base}?t={t}")).timeout(Duration::from_secs(12)).send() {
+            Ok(r) if r.status().as_u16() < 500 => {
+                got = Some(r);
+                break;
+            }
+            Ok(r) => why += &format!("{base}: HTTP {}; ", r.status().as_u16()),
+            Err(e) => why += &format!("{base}: {e:?}; "),
+        }
+    }
+    let Some(r) = got else { anyhow::bail!("{why}") };
     if r.status().as_u16() == 404 {
         return Ok(None); // nothing published yet
     }

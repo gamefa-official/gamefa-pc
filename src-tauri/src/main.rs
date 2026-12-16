@@ -647,7 +647,7 @@ async fn gamefa_update_check(app: AppHandle, webview: tauri::Webview, state: tau
     let found = state.update.clone();
     let data = data_dir();
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
-        let u = updater::check().map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
+        let u = updater::check().inspect_err(|e| capture::say(&format!("update: {e:#}"))).map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
         let Some(u) = u else {
             // (a version downloaded before, newer than this one, still waits for «نصب»)
             if let Some((v, _)) = updater::ready(&data) {
@@ -916,6 +916,10 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "stream": { "ps5_resolution": c.ps5_resolution, "fps": c.stream_fps },
             "status": state.shared.status.lock().unwrap().clone(),
             "perf": vi_translator_core::perf::perf_status(),
+            // (0.2.21: what the game's frame drops can come from)
+            "load": { "capture_fps": c.capture_fps, "interval_ms": c.interval_ms, "cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
+                "frame": state.shared.latest().map(|f| format!("{}x{}", f.w, f.h)), "compat_capture": state.shared.compat_capture.load(std::sync::atomic::Ordering::Relaxed),
+                "pages": c.profile_opts.more.iter().filter(|(_, on)| **on).map(|(k, _)| k.clone()).collect::<Vec<_>>() },
             "os": sysinfo_line(),
         })
     };
@@ -1706,6 +1710,12 @@ impl vi_translator_core::Sink for TauriSink {
 /// translation (the core's reader: vi_translator_core::engine).
 fn ocr_loop(app: AppHandle, ctx: engine::Context, shared: Arc<Shared>) {
     Ocr::init_thread();
+    // (owner 2026-12-16: the reading gives way to the game's picture on a busy processor)
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
     // (the game pages' reader: its models in the installer (F141, owner 2026-12-07: nothing of the app downloaded);
     // a build without them downloads them once, in the background, as before. A copy downloaded before goes.)
     let app2 = app.clone();
@@ -2914,6 +2924,7 @@ fn main() {
             {
                 // Gamefa PC 0.1.39: app.gamefa.com looked at every 10 minutes (app.diginoy.com while it does not answer)
                 vi_translator_core::gamefa_net::start();
+                dub::drop_gone(data_dir());
                 // Gamefa PC 0.1.29: the subscription as last known at once (a PC without the internet keeps it), then asked
                 // 20 s after the start and every 30 minutes
                 gamefa::load_sub(&data_dir());

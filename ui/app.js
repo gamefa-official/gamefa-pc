@@ -1581,7 +1581,10 @@ function bindFx(c, a) {
 // the phone and the menus"): one switch for the phone's messages (the phone area) and the game's menus (its pages)
 // (0.2.20, owner 2026-12-16, F157/F158: "the menus should not be translated, it confuses": the menus a switch of their own, off
 // by default; the core's gamefa_menu_pages)
-const GAMEFA_MENU_PAGES = ["pause_menu", "pause_home", "pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs", "game_notices", "buttons", "weapon_wheel", "photo_mode", "place_lookup"];
+// (0.2.21, owner 2026-12-16: "the map's translation back as it was, only the tabs at the top off": the map and the Brief a switch
+// of their own, on by default; the core's GAMEFA_TEXT_PAGES)
+const GAMEFA_MAP_PAGES = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief"];
+const GAMEFA_MENU_PAGES = ["pause_menu", "pause_home", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs", "game_notices", "buttons", "weapon_wheel", "photo_mode", "place_lookup"];
 // 0.1.77: the areas each switch turns on and off (the same ones listed under it)
 const GAMEFA_INFO_AREAS = ["instructions", "mission_card", "help"];
 const GAMEFA_MORE_AREAS = ["phone", "notices", "car_card"];
@@ -1596,6 +1599,8 @@ function gamefaMoreDraw() {
   $("gf-more-box").hidden = !gta;
   el.checked = gamefaAnyOn(GAMEFA_MORE_AREAS) || cfg.phone_text !== false;
   const menus = $("gf-menus");
+  const map = $("gf-map");
+  if (map) map.checked = GAMEFA_MAP_PAGES.some((pg) => cfg.profile_opts?.more?.[pg] !== false);
   if (menus) menus.checked = GAMEFA_MENU_PAGES.some((pg) => cfg.profile_opts?.more?.[pg] === true);
   const info = $("gf-info");
   if (info) info.checked = gamefaAnyOn(GAMEFA_INFO_AREAS);
@@ -1620,11 +1625,11 @@ $("gf-more")?.addEventListener("change", async (e) => {
   renderAreas();
   renderPages();
 });
-$("gf-menus")?.addEventListener("change", (e) => {
+for (const [id, pageIds] of [["gf-map", GAMEFA_MAP_PAGES], ["gf-menus", GAMEFA_MENU_PAGES]]) $(id)?.addEventListener("change", (e) => {
   const on = e.target.checked;
   cfg.profile_opts = cfg.profile_opts || {};
   cfg.profile_opts.more = cfg.profile_opts.more || {};
-  for (const pg of GAMEFA_MENU_PAGES) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
+  for (const pg of pageIds) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
   save();
   renderAreas();
   renderPages();

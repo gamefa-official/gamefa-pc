@@ -317,9 +317,9 @@ pub struct Config {
     /// (Gamefa Android 2026-12-07: the phone's messages back, in their own half of the black screen) done once
     pub gamefa_phone_split: bool,
     /// (Gamefa PC 2026-12-16: 20 captures a second, not 60, in settings saved before) done once
-    pub gamefa_light_timing: bool,
-    /// (Gamefa PC 2026-12-16: the game's menus off) done once
-    pub gamefa_no_menus: bool,
+    pub gamefa_light_timing2: bool,
+    /// (Gamefa PC 2026-12-16: of the game's menus only the map and the Brief) done once
+    pub gamefa_map_text: bool,
     /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
     /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
     pub gamefa_map_pages: bool,
@@ -700,6 +700,9 @@ pub struct ContentSwitch {
     pub setting: &'static str,
 }
 
+/// The menu pages translated by default (the map, whole, and the Brief; not the tabs at the top)
+pub const GAMEFA_TEXT_PAGES: [&str; 5] = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief"];
+
 /// GTA VI's menus (Gamefa PC's «منوهای بازی»): every page switch but "wasted" and a failed mission's.
 pub fn gamefa_menu_pages() -> Vec<&'static str> {
     let keep = ["wasted", "mission_failed"];
@@ -1077,8 +1080,8 @@ impl Default for Config {
             gamefa_lite_areas2: false,
             gamefa_all_areas: false,
             gamefa_phone_split: false,
-            gamefa_light_timing: false,
-            gamefa_no_menus: false,
+            gamefa_light_timing2: false,
+            gamefa_map_text: false,
             gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
@@ -1182,9 +1185,9 @@ pub struct DefaultTiming {
     pub clear_after_ms: u64,
 }
 // (Gamefa, owner 2026-12-16: "the PC version stutters and drops frames; the first one, before the VI update, didn't": VI
-// Translator's 60 captures and 60 readings a second beside the game's stream; before it 12 and 4. 20 captures and 10 readings:
+// Translator's 60 captures and 60 readings a second beside the game's stream; before it 12 and 4. 12 captures (20 still dropped frames) and 10 readings:
 // a subtitle still waits less than it did then.)
-pub const DEFAULT_TIMING: DefaultTiming = DefaultTiming { capture_fps: 20, preview_fps: 60, interval_ms: 100, stable_ms: 80, clear_after_ms: 300 };
+pub const DEFAULT_TIMING: DefaultTiming = DefaultTiming { capture_fps: 12, preview_fps: 60, interval_ms: 100, stable_ms: 80, clear_after_ms: 300 };
 /// A phone's timing: reading every frame as the desktop does kept a phone's processor and text
 /// recognizer busy without a break and made it hot. A fifth of a second between readings is still
 /// quick for subtitles, which stay up for a second at least (a short dropout doesn't end a line).
@@ -1482,7 +1485,7 @@ impl Config {
                 // (but the menus: off, as a new install's)
                 if game == "gta6" {
                     self.gamefa_all_areas = false;
-                    self.gamefa_no_menus = false;
+                    self.gamefa_map_text = false;
                 }
             }
             _ => return false,
@@ -1663,28 +1666,28 @@ impl Config {
         // and the messages below, or side by side sideways"): the phone's messages back on the phone, in their own half
         // of the black screen (PlayPanel); once, turned on again after 2026-12-06 had them off. The notices and the menus
         // stay off.
-        if !self.gamefa_light_timing {
-            self.gamefa_light_timing = true;
+        if !self.gamefa_light_timing2 {
+            self.gamefa_light_timing2 = true;
             if !self.phone {
                 self.capture_fps = self.capture_fps.min(DEFAULT_TIMING.capture_fps);
             }
         }
-        // Gamefa PC (owner 2026-12-16, F157/F158: "the menus should not be translated, half of them in Persian only confuses"):
-        // once, every menu page off (the pause menu and its map, the shops taken for it, photo mode, the buttons at the bottom
-        // right); "wasted" and a failed mission's reason stay. Turning them on again stays the player's («منوهای بازی»).
-        if !self.gamefa_no_menus && !cfg!(target_os = "android") {
-            self.gamefa_no_menus = true;
+        // Gamefa PC (owner 2026-12-16, F157-F159: "not the map's translation off, only the menus at the top, whose Persian falls on
+        // the English"; then "the map as it was"): once, of the menus only the map (whole, but the tabs over it) and the Brief;
+        // "wasted" and a failed mission's reason stay. The rest stays the player's to turn on.
+        if !self.gamefa_map_text && !cfg!(target_os = "android") {
+            self.gamefa_map_text = true;
             let pages = gamefa_menu_pages();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
             for id in ids {
                 let e = self.shown.entry(id).or_default();
                 for pg in &pages {
-                    e.pages.insert(pg.to_string(), false);
+                    e.pages.insert(pg.to_string(), GAMEFA_TEXT_PAGES.contains(pg));
                 }
             }
             for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
                 for pg in &pages {
-                    p.pages.more.insert(pg.to_string(), false);
+                    p.pages.more.insert(pg.to_string(), GAMEFA_TEXT_PAGES.contains(pg));
                 }
             }
         }
@@ -1702,7 +1705,7 @@ impl Config {
         }
         if cfg!(target_os = "android") {
             let off_areas = ["notices"];
-            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).filter(|p| !(self.gamefa_map_pages && (p.starts_with("pause_map") || *p == "pause_brief"))).collect();
+            let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).filter(|p| !(self.gamefa_map_pages && GAMEFA_TEXT_PAGES.contains(p))).collect();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
             for id in ids {
                 let e = self.shown.entry(id).or_default();
@@ -1803,8 +1806,12 @@ impl Config {
             // (the subtitles: the system's reader on the PC, where PaddleOCR on every frame was slow; PaddleOCR on a
             // phone, whose own reader misreads their small letters)
             "area:subtitles" => self.phone && ok,
-            "area:instructions" => ok && self.game() == "gta6",
-            "area:help" | "chat" | "bubble" => ok,
+            // (Gamefa, owner 2026-12-16, "still frame drops on the PC": the instructions and the help box are looked for all the
+            // time, and the accurate reader works on the processor beside the game's picture; the version before the VI update
+            // read them with Windows' own: so again on a PC)
+            "area:instructions" => self.phone && ok && self.game() == "gta6",
+            "area:help" => self.phone && ok,
+            "chat" | "bubble" => ok,
             // (GTA VI's map's objective card and place box, the card of a place looked for: small text the system's
             // readers misread)
             "page:pause_map" | "page:pause_map_box" | "page:place_lookup" => ok,
@@ -2213,13 +2220,13 @@ mod profile_tests {
         let mut c: Config = serde_json::from_str(r#"{"capture_fps": 8}"#).unwrap();
         assert_eq!(c.defaults_version, 0);
         assert!(c.move_to_new_defaults());
-        assert_eq!((c.capture_fps, c.defaults_version), (20, DEFAULTS_VERSION));
+        assert_eq!((c.capture_fps, c.defaults_version), (12, DEFAULTS_VERSION));
         // set back to 8 by the player afterwards: stays
         c.capture_fps = 8;
         assert!(!c.move_to_new_defaults());
         assert_eq!(c.capture_fps, 8);
         // a new install already has the new defaults
-        assert_eq!((Config::default().capture_fps, Config::default().defaults_version), (20, DEFAULTS_VERSION));
+        assert_eq!((Config::default().capture_fps, Config::default().defaults_version), (12, DEFAULTS_VERSION));
     }
 
     #[test]
@@ -2236,7 +2243,7 @@ mod profile_tests {
         assert_eq!(c.profile, "gta6");
         // (Gamefa: never the look over the game's text)
         assert!(!c.cover_look());
-        assert_eq!((c.interval_ms, c.stable_ms, c.clear_after_ms, c.capture_fps, c.preview_fps, c.picture_4k), (100, 80, 300, 20, 60, false));
+        assert_eq!((c.interval_ms, c.stable_ms, c.clear_after_ms, c.capture_fps, c.preview_fps, c.picture_4k), (100, 80, 300, 12, 60, false));
         assert_eq!(c.timing(), (100, 80, 300));
         // once: what they choose afterwards stays (moving a Timing slider makes the timing their own)
         c.interval_ms = 200;
@@ -2571,9 +2578,9 @@ mod profile_tests {
         let phone = Config { phone: true, ..Config::default() };
         for c in [&pc, &phone] {
             assert!(!c.reader_paddle("area:custom1") && !c.reader_paddle("page:pause"));
-            assert!(c.reader_paddle("area:help") && c.reader_paddle("chat") && c.reader_paddle("bubble"));
+            assert!(c.reader_paddle("area:help") == c.phone && c.reader_paddle("chat") && c.reader_paddle("bubble"));
             assert!(c.reader_paddle("page:pause_map") && c.reader_paddle("page:pause_map_box") && c.reader_paddle("page:place_lookup"));
-            assert_eq!(c.reader_paddle("area:instructions"), c.game() == "gta6");
+            assert_eq!(c.reader_paddle("area:instructions"), c.phone && c.game() == "gta6");
         }
         // (the subtitles: the system's reader on the PC, PaddleOCR on a phone)
         assert!(!pc.reader_paddle("area:subtitles") && phone.reader_paddle("area:subtitles"));
