@@ -1806,12 +1806,11 @@ impl Config {
             // (the subtitles: the system's reader on the PC, where PaddleOCR on every frame was slow; PaddleOCR on a
             // phone, whose own reader misreads their small letters)
             "area:subtitles" => self.phone && ok,
-            // (Gamefa, owner 2026-12-16, "still frame drops on the PC": the instructions and the help box are looked for all the
-            // time, and the accurate reader works on the processor beside the game's picture; the version before the VI update
-            // read them with Windows' own: so again on a PC)
+            // (Gamefa, owner 2026-12-16, "still frame drops on the PC": the instructions are looked for all the time, and the
+            // accurate reader works on the processor beside the game's picture; the version before the VI update read them with
+            // Windows' own: so again on a PC. Not the help box (F165): Windows' misses it, and it's read only when one is up)
             "area:instructions" => self.phone && ok && self.game() == "gta6",
-            "area:help" => self.phone && ok,
-            "chat" | "bubble" => ok,
+            "area:help" | "chat" | "bubble" => ok,
             // (GTA VI's map's objective card and place box, the card of a place looked for: small text the system's
             // readers misread)
             "page:pause_map" | "page:pause_map_box" | "page:place_lookup" => ok,
@@ -2578,7 +2577,7 @@ mod profile_tests {
         let phone = Config { phone: true, ..Config::default() };
         for c in [&pc, &phone] {
             assert!(!c.reader_paddle("area:custom1") && !c.reader_paddle("page:pause"));
-            assert!(c.reader_paddle("area:help") == c.phone && c.reader_paddle("chat") && c.reader_paddle("bubble"));
+            assert!(c.reader_paddle("area:help") && c.reader_paddle("chat") && c.reader_paddle("bubble"));
             assert!(c.reader_paddle("page:pause_map") && c.reader_paddle("page:pause_map_box") && c.reader_paddle("page:place_lookup"));
             assert_eq!(c.reader_paddle("area:instructions"), c.phone && c.game() == "gta6");
         }

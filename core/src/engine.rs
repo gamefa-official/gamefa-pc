@@ -951,6 +951,10 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                             keepers.remove(&area);
                         }
                         gamefa_tidy(&mut ev.segments);
+                        // (Gamefa, F161: a line the translator gave back in English: the same English over the game's: not shown)
+                        if ev.error.is_none() && still_english(&ev.segments) {
+                            ev.segments.clear();
+                        }
                         let ar: String = ev
                             .segments
                             .iter()
@@ -2455,7 +2459,12 @@ impl Reader {
                 match v {
                     Some(v) => {
                         *seen = Some(now);
-                        if up.as_ref() != Some(&v) {
+                        // (Gamefa: its icon cut out of each frame anew is a little different each time, and the box was sent and
+                        // drawn again several times a second: the same words in the same place are the same box)
+                        let same = up.as_ref().is_some_and(|u| {
+                            u["ar"] == v["ar"] && (0..4).all(|i| (u["rect"][i].as_f64().unwrap_or(0.0) - v["rect"][i].as_f64().unwrap_or(1.0)).abs() < 0.008)
+                        });
+                        if !same {
                             *up = Some(v.clone());
                             ctx.sink.emit("help", v);
                         }
@@ -2506,7 +2515,20 @@ impl Reader {
             // block at the top left)
             let chat_up = !c.phone && PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.shown.is_some());
             let phone_in_hand = phone_in_hand && !chat_up;
-            for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
+            // (Gamefa, F161: on a PC, until the chat's own reading came the phone's area put the whole screen up in one block at the
+            // top, then the chat beside the phone: twice. Only when the chat's reading hasn't come for a good while)
+            let phone_up = !c.phone && c.phone_text() && PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| {
+                Instant::now().saturating_duration_since(s.seen) < Duration::from_millis(1500)
+            });
+            let phone_in_hand = phone_in_hand
+                && (c.phone || !c.phone_text() || PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.list && s.from.elapsed() > CHAT_LATE));
+            // (Gamefa, F162-F164: a message's notice, bottom right, lies in the car card's area too: the same words twice. The
+            // notices are read first, and the card's area leaves a notice alone)
+            let mut notice_now: Option<String> = None;
+            let notices_on = c.areas.iter().find(|a| a.enabled && a.id == "notices").map(|a| a.y);
+            let mut areas: Vec<&crate::config::Area> = c.areas.iter().collect();
+            areas.sort_by_key(|a| a.id == "car_card");
+            for area_cfg in areas.into_iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
                 if !other_now && !(area_cfg.centered_only || area_cfg.id == "subtitles") {
                     continue;
                 }
@@ -2756,6 +2778,15 @@ impl Reader {
                 if !area.centered_only && ocr::only_buttons(&text) {
                     text.clear();
                 }
+                // (Gamefa, F161-F164: one text, one translation. A phone in the hand covers the cards' places: nothing of them is
+                // read then. The car card's area leaves the notices to theirs (text no higher than their place, or what they
+                // read), and a notice's area leaves a taller card, cut off at its top edge, to the card's)
+                if !c.phone && matches!(area.id.as_str(), "mission_card" | "car_card" | "notices") && (phone_up || chat_up) {
+                    text.clear();
+                }
+                if !area.centered_only && ps5_menu_words(&text) {
+                    text.clear();
+                }
                 // (Gamefa, F040: the OCR's nonsense, "0941-4.3 j.i$lg Ülohö go åjLö-o", often our own Persian read back)
                 if ocr::garbled(&text) || (area.id == "mission_card" && phone_open) {
                     text.clear();
@@ -2865,9 +2896,22 @@ impl Reader {
                         text.clear();
                     }
                 }
+                // (told by the words in the game's box alone: the scene's own words are gone from it by here)
+                if let (Some(ny), false) = (notices_on, text.is_empty()) {
+                    let top = words.iter().map(|w| w.rect.1).min().unwrap_or(0) as f64 / fh as f64 + area.y.clamp(0.0, 1.0);
+                    if area.id == "car_card" && (top >= ny || notice_now.as_ref().is_some_and(|n| same_words(&text, n))) {
+                        text.clear();
+                    }
+                    if area.id == "notices" && top < ny + 0.008 && c.areas.iter().any(|a| a.enabled && a.id == "car_card") {
+                        text.clear();
+                    }
+                }
                 // Not English at all (another script, icons, a map read as letters): no text here.
                 if !ocr::looks_like_words(&text) {
                     text.clear();
+                }
+                if area.id == "notices" {
+                    notice_now = (!text.is_empty()).then(|| text.clone());
                 }
                 if !read_raw.is_empty() {
                     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
@@ -3551,6 +3595,8 @@ struct PhoneRead {
     /// when the phone's own buttons were last seen, and the phone
     buttons_at: Instant,
     seen: Instant,
+    /// when it was first up
+    from: Instant,
     /// the first frame it was missed in, since it was last seen
     missed: Option<Instant>,
     /// when the buttons were last read (a few times a second), and whether they're a phone's (what tells a
@@ -3572,6 +3618,8 @@ struct PhoneRead {
 const SHOWN_FOR: Duration = Duration::from_secs(2);
 /// The phone missed for less than this, its buttons for less than that, stays up (see `phone_whole`).
 const PHONE_HELD: Duration = Duration::from_millis(1200);
+/// On a PC the phone's area is read as one block only when the chat's own reading hasn't come for this long.
+const CHAT_LATE: Duration = Duration::from_secs(8);
 const PHONE_BUTTONS_HELD: Duration = Duration::from_secs(6);
 static PHONE_READ: Mutex<Option<PhoneRead>> = Mutex::new(None);
 /// When the accurate reader last looked for the phone's buttons, and whether it found them.
@@ -3665,7 +3713,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|t| since(t) < PHONE_HELD)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
         *guard = is_phone.then(|| {
             let (at, bg) = place();
-            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
+            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
         });
     }
     let Some(s) = guard.as_mut() else { return false };
@@ -5266,6 +5314,28 @@ fn drop_frame_letters(mut words: Vec<ocr::Word>) -> Vec<ocr::Word> {
 /// Gamefa (owner 2026-12-04, F108 «er» beside a Persian subtitle; F110 «@ جدا بشید و @ یواش‌تر برید»): a Persian line's
 /// leftovers of the reading: a lone lowercase Latin piece of 1-3 letters at a line's start or end ("er" of "later"), and
 /// the "@" / "©" / "®" OCR makes of a button icon. Only in Persian text: English lines are as read.
+/// Gamefa: a translation with no Persian (or Arabic) letter in it, several English words: not translated.
+fn still_english(segs: &Segments) -> bool {
+    let t: String = segs.iter().filter(|(_, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:"))).map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+    !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count() >= 3
+}
+
+/// Gamefa, F164: one reading's words are mostly the other's (a name or a word more or less).
+fn same_words(a: &str, b: &str) -> bool {
+    let set = |s: &str| -> std::collections::HashSet<String> {
+        s.split_whitespace().map(|w| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| w.len() >= 2).collect()
+    };
+    let (a, b) = (set(a), set(b));
+    let few = a.len().min(b.len());
+    few > 0 && a.intersection(&b).count() * 10 >= few * 6
+}
+
+/// Gamefa, F161/F163: the PS5's own menu over the game.
+fn ps5_menu_words(t: &str) -> bool {
+    let t = t.to_lowercase();
+    ["discover more", "new tips available", "view objectives", "track your progress", "remote play connected", "to take over control"].iter().any(|p| t.contains(p))
+}
+
 fn gamefa_tidy(segs: &mut [(String, Option<String>)]) {
     let persian = |t: &str| t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
     if !segs.iter().any(|(t, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:")) && persian(t)) {
@@ -5316,6 +5386,17 @@ mod gamefa_tidy_tests {
         let mut s: Vec<(String, Option<String>)> = v.iter().map(|t| (t.to_string(), None)).collect();
         gamefa_tidy(&mut s);
         s.into_iter().map(|x| x.0).collect()
+    }
+    #[test]
+    fn one_text_one_translation() {
+        use super::{ps5_menu_words, same_words, still_english};
+        let s = |t: &str| vec![(t.to_string(), None)];
+        assert!(still_english(&s("Vicki, Jason, Lucia thanks again for everythin... Donnie L mk how it goes Messages")));
+        assert!(!still_english(&s("ویکی، thanks again for everything")) && !still_english(&s("OK")) && !still_english(&s("GTA$ 500")));
+        let lucia = "Lucia Hey man, we're in Vice now, let us know if you've got anything cooking.";
+        assert!(same_words(lucia, "Hey man, we're in Vice now, let us know if you've got anything cooking."));
+        assert!(same_words("Vicki", "Vicki good luck out there gangstaz.") && !same_words("Bulldog Coupe Top speed", lucia) && !same_words("", lucia));
+        assert!(ps5_menu_words("New Tips Available Discover More") && !ps5_menu_words("Throw money to the dancers"));
     }
     #[test]
     fn tidy() {
