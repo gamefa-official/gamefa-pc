@@ -757,7 +757,7 @@ impl Translator {
                 let text = resp.text().unwrap_or_default();
                 let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                 if let Some(n) = v["notice"].as_str().filter(|n| !n.is_empty()) {
-                    *GTR_NOTICE.lock().unwrap() = n.to_string();
+                    *GTR_NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = n.to_string();
                 }
                 if !code.is_success() {
                     let why = v["error"].as_str().map(str::to_string).unwrap_or_else(|| text.chars().take(200).collect());

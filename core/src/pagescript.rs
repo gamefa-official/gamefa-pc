@@ -1084,7 +1084,7 @@ fn image_add(images: &Images, png_b64: &str) -> String {
     let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(png_b64.trim()) else { return String::new() };
     let key = format!("{:x}", sha2::Sha256::digest(&bytes));
     {
-        let all = images.lock().unwrap();
+        let all = images.lock().unwrap_or_else(|e| e.into_inner());
         if all.iter().any(|(k, _)| *k == key) {
             return key;
         }
@@ -1103,7 +1103,7 @@ fn image_add(images: &Images, png_b64: &str) -> String {
     if g.width() == 0 || g.height() == 0 {
         return String::new();
     }
-    let mut all = images.lock().unwrap();
+    let mut all = images.lock().unwrap_or_else(|e| e.into_inner());
     if !all.iter().any(|(k, _)| *k == key) {
         all.push((key.clone(), Arc::new(Gray { w: g.width(), h: g.height(), px: g.into_raw() })));
     }
@@ -1127,7 +1127,7 @@ struct FindOpts {
 /// is smaller than the picture.
 fn helper_find(images: &Images, rect: &str, key: &str, opts: &str) -> String {
     let (Ok(r), Ok(o)) = (serde_json::from_str::<PxRect>(rect), serde_json::from_str::<FindOpts>(opts)) else { return "null".into() };
-    let Some(tpl) = images.lock().unwrap().iter().find(|(k, _)| k == key).map(|(_, g)| g.clone()) else { return "null".into() };
+    let Some(tpl) = images.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| k == key).map(|(_, g)| g.clone()) else { return "null".into() };
     with_frame(|f, _| {
         let Some((x0, y0, x1, y1)) = clamp_rect(&r, f.w, f.h) else { return "null".to_string() };
         let (rw, rh) = (x1 - x0, y1 - y0);
@@ -2081,7 +2081,7 @@ mod tests {
 pub fn options_for(game: &str, data_dir: &Path) -> Vec<OptionInfo> {
     static CACHE: std::sync::Mutex<Option<(String, u64, Vec<OptionInfo>)>> = std::sync::Mutex::new(None);
     let generation = GENERATION.load(Ordering::Relaxed);
-    let mut cache = CACHE.lock().unwrap();
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((g, n, list)) = cache.as_ref() {
         if g == game && *n == generation {
             return list.clone();

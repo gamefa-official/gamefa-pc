@@ -28,7 +28,7 @@ pub fn add(en: &str) {
     if t.chars().count() < 2 || t.chars().count() > 400 {
         return;
     }
-    let mut k = KEPT.lock().unwrap();
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if k.0.iter().any(|s| s == t) {
         return;
     }
@@ -44,7 +44,7 @@ pub fn add(en: &str) {
 pub fn save(data: &Path) {
     if !LOADED.swap(true, Relaxed) {
         let old: Vec<String> = std::fs::read_to_string(path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let mut k = KEPT.lock().unwrap();
+        let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         let mut all = old;
         for s in k.0.drain(..) {
             if !all.contains(&s) {
@@ -58,7 +58,7 @@ pub fn save(data: &Path) {
         k.0 = all;
     }
     let text = {
-        let mut k = KEPT.lock().unwrap();
+        let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
         if !k.1 {
             return;
         }
@@ -76,7 +76,7 @@ pub fn flush(data: &Path, key: &str) -> bool {
     }
     let http = reqwest::blocking::Client::new();
     loop {
-        let batch: Vec<String> = KEPT.lock().unwrap().0.iter().take(BATCH).cloned().collect();
+        let batch: Vec<String> = KEPT.lock().unwrap_or_else(|e| e.into_inner()).0.iter().take(BATCH).cloned().collect();
         if batch.is_empty() {
             return true;
         }
@@ -90,7 +90,7 @@ pub fn flush(data: &Path, key: &str) -> bool {
             return false;
         }
         {
-            let mut k = KEPT.lock().unwrap();
+            let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
             k.0.retain(|s| !batch.contains(s));
             k.1 = true;
         }

@@ -316,6 +316,10 @@ pub struct Config {
     pub gamefa_all_areas: bool,
     /// (Gamefa Android 2026-12-07: the phone's messages back, in their own half of the black screen) done once
     pub gamefa_phone_split: bool,
+    /// (Gamefa PC 2026-12-16: 20 captures a second, not 60, in settings saved before) done once
+    pub gamefa_light_timing: bool,
+    /// (Gamefa PC 2026-12-16: the game's menus off) done once
+    pub gamefa_no_menus: bool,
     /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
     /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
     pub gamefa_map_pages: bool,
@@ -696,6 +700,12 @@ pub struct ContentSwitch {
     pub setting: &'static str,
 }
 
+/// GTA VI's menus (Gamefa PC's «منوهای بازی»): every page switch but "wasted" and a failed mission's.
+pub fn gamefa_menu_pages() -> Vec<&'static str> {
+    let keep = ["wasted", "mission_failed"];
+    std::iter::once("pause_menu").chain(content_switches("gta6").into_iter().flat_map(|c| c.pages)).filter(|p| !keep.contains(p)).collect()
+}
+
 /// A game's What's-translated switches (none for a game without them).
 /// GTA VI's side conversations (people in the street talking) aren't told apart from the story's
 /// dialogue: they come in the same subtitles, so they have no switch of their own.
@@ -1067,6 +1077,8 @@ impl Default for Config {
             gamefa_lite_areas2: false,
             gamefa_all_areas: false,
             gamefa_phone_split: false,
+            gamefa_light_timing: false,
+            gamefa_no_menus: false,
             gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
@@ -1169,7 +1181,10 @@ pub struct DefaultTiming {
     pub stable_ms: u64,
     pub clear_after_ms: u64,
 }
-pub const DEFAULT_TIMING: DefaultTiming = DefaultTiming { capture_fps: 60, preview_fps: 60, interval_ms: 16, stable_ms: 80, clear_after_ms: 300 };
+// (Gamefa, owner 2026-12-16: "the PC version stutters and drops frames; the first one, before the VI update, didn't": VI
+// Translator's 60 captures and 60 readings a second beside the game's stream; before it 12 and 4. 20 captures and 10 readings:
+// a subtitle still waits less than it did then.)
+pub const DEFAULT_TIMING: DefaultTiming = DefaultTiming { capture_fps: 20, preview_fps: 60, interval_ms: 100, stable_ms: 80, clear_after_ms: 300 };
 /// A phone's timing: reading every frame as the desktop does kept a phone's processor and text
 /// recognizer busy without a break and made it hot. A fifth of a second between readings is still
 /// quick for subtitles, which stay up for a second at least (a short dropout doesn't end a line).
@@ -1464,8 +1479,10 @@ impl Config {
                 self.profile_opts = d.profile_opts;
                 self.area_fx.clear();
                 // (everything translated on again, as a new install: see normalize)
+                // (but the menus: off, as a new install's)
                 if game == "gta6" {
                     self.gamefa_all_areas = false;
+                    self.gamefa_no_menus = false;
                 }
             }
             _ => return false,
@@ -1646,6 +1663,31 @@ impl Config {
         // and the messages below, or side by side sideways"): the phone's messages back on the phone, in their own half
         // of the black screen (PlayPanel); once, turned on again after 2026-12-06 had them off. The notices and the menus
         // stay off.
+        if !self.gamefa_light_timing {
+            self.gamefa_light_timing = true;
+            if !self.phone {
+                self.capture_fps = self.capture_fps.min(DEFAULT_TIMING.capture_fps);
+            }
+        }
+        // Gamefa PC (owner 2026-12-16, F157/F158: "the menus should not be translated, half of them in Persian only confuses"):
+        // once, every menu page off (the pause menu and its map, the shops taken for it, photo mode, the buttons at the bottom
+        // right); "wasted" and a failed mission's reason stay. Turning them on again stays the player's («منوهای بازی»).
+        if !self.gamefa_no_menus && !cfg!(target_os = "android") {
+            self.gamefa_no_menus = true;
+            let pages = gamefa_menu_pages();
+            let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
+            for id in ids {
+                let e = self.shown.entry(id).or_default();
+                for pg in &pages {
+                    e.pages.insert(pg.to_string(), false);
+                }
+            }
+            for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
+                for pg in &pages {
+                    p.pages.more.insert(pg.to_string(), false);
+                }
+            }
+        }
         if cfg!(target_os = "android") && !self.gamefa_phone_split {
             self.gamefa_phone_split = true;
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
@@ -2171,13 +2213,13 @@ mod profile_tests {
         let mut c: Config = serde_json::from_str(r#"{"capture_fps": 8}"#).unwrap();
         assert_eq!(c.defaults_version, 0);
         assert!(c.move_to_new_defaults());
-        assert_eq!((c.capture_fps, c.defaults_version), (60, DEFAULTS_VERSION));
+        assert_eq!((c.capture_fps, c.defaults_version), (20, DEFAULTS_VERSION));
         // set back to 8 by the player afterwards: stays
         c.capture_fps = 8;
         assert!(!c.move_to_new_defaults());
         assert_eq!(c.capture_fps, 8);
         // a new install already has the new defaults
-        assert_eq!((Config::default().capture_fps, Config::default().defaults_version), (60, DEFAULTS_VERSION));
+        assert_eq!((Config::default().capture_fps, Config::default().defaults_version), (20, DEFAULTS_VERSION));
     }
 
     #[test]
@@ -2194,8 +2236,8 @@ mod profile_tests {
         assert_eq!(c.profile, "gta6");
         // (Gamefa: never the look over the game's text)
         assert!(!c.cover_look());
-        assert_eq!((c.interval_ms, c.stable_ms, c.clear_after_ms, c.capture_fps, c.preview_fps, c.picture_4k), (16, 80, 300, 60, 60, false));
-        assert_eq!(c.timing(), (16, 80, 300));
+        assert_eq!((c.interval_ms, c.stable_ms, c.clear_after_ms, c.capture_fps, c.preview_fps, c.picture_4k), (100, 80, 300, 20, 60, false));
+        assert_eq!(c.timing(), (100, 80, 300));
         // once: what they choose afterwards stays (moving a Timing slider makes the timing their own)
         c.interval_ms = 200;
         c.timing_custom = Some(true);
@@ -2207,7 +2249,7 @@ mod profile_tests {
         let mut d = Config::default();
         d.normalize();
         assert!(!d.cover_look());
-        assert_eq!(d.timing(), (16, 80, 300));
+        assert_eq!(d.timing(), (100, 80, 300));
     }
 
     #[test]

@@ -765,6 +765,9 @@ pub const MIN_INTERVAL_MS: u64 = 16;
 
 /// Gamefa: the areas other than the subtitles are read once every this many rounds (see the read loop)
 const AREA_EVERY: u64 = 3;
+/// On a PC: at least this long between two readings of the other areas.
+const AREA_PAUSE: Duration = Duration::from_millis(500);
+static AREA_AT: Mutex<Option<Instant>> = Mutex::new(None);
 static AREA_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// An area whose lines stack up, read in parts from the bottom (`grown`: its whole height,
@@ -833,14 +836,14 @@ pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate:
 /// (None), told to the overlays ("cover") when it changes.
 fn set_cover(sink: &dyn Sink, live: &Live, area: &str, cover: Option<serde_json::Value>) {
     let changed = {
-        let mut m = live.covers.lock().unwrap();
+        let mut m = live.covers.lock().unwrap_or_else(|e| e.into_inner());
         match cover {
             Some(v) => m.insert(area.to_string(), v.clone()).as_ref() != Some(&v),
             None => m.remove(area).is_some(),
         }
     };
     if changed {
-        let v = live.covers.lock().unwrap().get(area).cloned();
+        let v = live.covers.lock().unwrap_or_else(|e| e.into_inner()).get(area).cloned();
         sink.emit("cover", serde_json::json!({ "area": area, "cover": v }));
     }
 }
@@ -879,9 +882,9 @@ fn cover_grown(cover: &serde_json::Value, block: [f64; 4]) -> Option<serde_json:
 /// state between the two (the TV page asks every 20 ms) drew neither, the English bare (`overlay_state`
 /// reads them under the same lock). True when the box was taken down.
 fn hand_over(live: &Live, area: &str, seq: u64, ev: serde_json::Value) -> bool {
-    let mut shown = live.shown.lock().unwrap();
+    let mut shown = live.shown.lock().unwrap_or_else(|e| e.into_inner());
     shown.insert(area.to_string(), ev);
-    let mut covers = live.covers.lock().unwrap();
+    let mut covers = live.covers.lock().unwrap_or_else(|e| e.into_inner());
     let cover_seq = covers.get(area).map(|c| c["seq"].as_u64().unwrap_or(0));
     cover_seq.is_some_and(|s| s != 0 && s <= seq) && covers.remove(area).is_some()
 }
@@ -918,7 +921,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                         // (up: drawn again coloured, its lines where they are)
                         (ev.slots, ev.slot_run) = (shown.slots.clone(), shown.slot_run);
                         let v = serde_json::to_value(&ev).unwrap_or_default();
-                        live.shown.lock().unwrap().insert(area.clone(), v.clone());
+                        live.shown.lock().unwrap_or_else(|e| e.into_inner()).insert(area.clone(), v.clone());
                         crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
                         sink.emit("translation", v);
                         *shown = ev;
@@ -928,7 +931,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                 PMsg::ClearAll { upto } => {
                     events.clear();
                     up.clear(); // (a colouring right behind it draws nothing)
-                    let areas: Vec<String> = live.covers.lock().unwrap().keys().cloned().collect();
+                    let areas: Vec<String> = live.covers.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
                     for a in areas {
                         set_cover(&*sink, &live, &a, None);
                     }
@@ -953,7 +956,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                             .iter()
                             .map(|(t, c)| if c.as_deref().is_some_and(|c| c.starts_with("icon:")) { "🎮" } else { t.as_str() })
                             .collect();
-                        live.on_screen.lock().unwrap().insert(area.clone(), serde_json::json!({ "en": ev.en, "ar": ar.trim() }));
+                        live.on_screen.lock().unwrap_or_else(|e| e.into_inner()).insert(area.clone(), serde_json::json!({ "en": ev.en, "ar": ar.trim() }));
                         let took_down = hand_over(&live, &area, seq, serde_json::to_value(&ev).unwrap_or_default());
                         crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
                         // (the translation first, then its black box down: an overlay drawing between the two draws
@@ -969,8 +972,8 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                     if let Some(k) = keepers.get_mut(&area) {
                         k.clear();
                     }
-                    live.on_screen.lock().unwrap().remove(&area);
-                    live.shown.lock().unwrap().remove(&area);
+                    live.on_screen.lock().unwrap_or_else(|e| e.into_inner()).remove(&area);
+                    live.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(&area);
                     up.remove(&area);
                     let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0 };
                     sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default());
@@ -987,7 +990,7 @@ mod cover_tests {
     struct Record(Mutex<Vec<(String, serde_json::Value)>>);
     impl crate::Sink for Record {
         fn emit(&self, event: &str, payload: serde_json::Value) {
-            self.0.lock().unwrap().push((event.to_string(), payload));
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push((event.to_string(), payload));
         }
     }
 
@@ -1030,14 +1033,14 @@ mod cover_tests {
     fn the_translation_is_stored_before_its_box_goes() {
         let live = Live::default();
         // (a box over text not sent yet stays; one over this line or one before goes)
-        live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": 0 }));
+        live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": 0 }));
         assert!(!hand_over(&live, "subtitles", 3, serde_json::json!({ "en": "a" })));
-        assert!(live.covers.lock().unwrap().contains_key("subtitles"));
-        live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": 4 }));
+        assert!(live.covers.lock().unwrap_or_else(|e| e.into_inner()).contains_key("subtitles"));
+        live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": 4 }));
         assert!(!hand_over(&live, "subtitles", 3, serde_json::json!({ "en": "a" })), "a later line's box");
         assert!(hand_over(&live, "subtitles", 4, serde_json::json!({ "en": "b" })));
-        assert!(live.covers.lock().unwrap().is_empty());
-        assert_eq!(live.shown.lock().unwrap()["subtitles"]["en"], "b");
+        assert!(live.covers.lock().unwrap_or_else(|e| e.into_inner()).is_empty());
+        assert_eq!(live.shown.lock().unwrap_or_else(|e| e.into_inner())["subtitles"]["en"], "b");
     }
 
     #[test]
@@ -1058,8 +1061,8 @@ mod cover_tests {
                 let mut neither = 0;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     let (shown, covers) = {
-                        let shown = live.shown.lock().unwrap();
-                        (shown.clone(), live.covers.lock().unwrap().clone())
+                        let shown = live.shown.lock().unwrap_or_else(|e| e.into_inner());
+                        (shown.clone(), live.covers.lock().unwrap_or_else(|e| e.into_inner()).clone())
                     };
                     if !shown.contains_key("subtitles") && !covers.contains_key("subtitles") {
                         neither += 1;
@@ -1070,18 +1073,18 @@ mod cover_tests {
         };
         let t0 = Instant::now();
         for seq in 1..=30u64 {
-            live.covers.lock().unwrap().insert("subtitles".into(), serde_json::json!({ "seq": seq }));
+            live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": seq }));
             tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: false }).unwrap();
             let until = Instant::now() + Duration::from_secs(2);
-            while live.covers.lock().unwrap().contains_key("subtitles") && Instant::now() < until {
+            while live.covers.lock().unwrap_or_else(|e| e.into_inner()).contains_key("subtitles") && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         assert_eq!(reader.join().unwrap(), 0);
-        assert_eq!(live.shown.lock().unwrap()["subtitles"]["en"], "line 30");
+        assert_eq!(live.shown.lock().unwrap_or_else(|e| e.into_inner())["subtitles"]["en"], "line 30");
         // and the overlays told in that order: each translation, then its box down
-        let evs = sink.0.lock().unwrap();
+        let evs = sink.0.lock().unwrap_or_else(|e| e.into_inner());
         let order: Vec<&str> = evs.iter().filter(|(_, p)| p["area"] == "subtitles").map(|(e, _)| e.as_str()).collect();
         assert!(order.len() >= 2 && order.chunks(2).all(|c| c == ["translation", "cover"]), "{order:?}");
     }
@@ -1103,7 +1106,7 @@ mod cover_tests {
             PMsg::Recolored { seq, ev }
         };
         let drawn = |sink: &Record| -> Vec<serde_json::Value> {
-            sink.0.lock().unwrap().iter().filter(|(e, p)| e == "translation" && p["area"] == "instructions").map(|(_, p)| p["segments"].clone()).collect()
+            sink.0.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(e, p)| e == "translation" && p["area"] == "instructions").map(|(_, p)| p["segments"].clone()).collect()
         };
         let wait = |n: usize| {
             let until = Instant::now() + Duration::from_secs(2);
@@ -1120,7 +1123,7 @@ mod cover_tests {
         let d = drawn(&sink);
         assert_eq!(d.len(), 2, "{d:?}");
         assert!(d[0][0][1].is_null() && d[1][1][1] == "#ff7da7", "{d:?}");
-        assert_eq!(live.shown.lock().unwrap()["instructions"]["segments"][1][1], "#ff7da7");
+        assert_eq!(live.shown.lock().unwrap_or_else(|e| e.into_inner())["instructions"]["segments"][1][1], "#ff7da7");
         // gone: a late colouring draws nothing
         tx.send(PMsg::ClearAll { upto: 5 }).unwrap();
         tx.send(coloured(5)).unwrap();
@@ -1405,6 +1408,20 @@ pub fn start(ctx: Context) -> Reader {
 }
 
 impl Reader {
+    /// Everything put up by a reading that broke, taken down: the page, its buttons, the phone, the help box and the lines.
+    fn take_all_down(&mut self) {
+        let (ctx, latest) = (&self.ctx, &self.latest);
+        hide_screen(&*ctx.sink, &ctx.live, latest, &mut None);
+        if ALONGSIDE.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() || ctx.live.buttons_active.load(std::sync::atomic::Ordering::Relaxed) {
+            *ctx.live.buttons.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            ctx.live.buttons_active.store(false, std::sync::atomic::Ordering::Relaxed);
+            ctx.sink.emit("buttons", serde_json::Value::Null);
+        }
+        put_help_away(ctx);
+        put_phone_away(ctx);
+        let _ = self.present.send(PMsg::ClearAll { upto: self.seq_seen + (1 << 20) - 1 });
+    }
+
     pub fn context(&self) -> &Context {
         &self.ctx
     }
@@ -1412,6 +1429,11 @@ impl Reader {
     /// One pass: every enabled area of the input read; text that stays the same long enough goes
     /// to the translator; a game page found takes over. How long to wait before the next pass.
     pub fn step(&mut self, input: Input) -> Duration {
+        // (Gamefa, owner 2026-12-16, F157: the map's tabs and buttons stayed over the game after it was closed: a reading
+        // that panicked took its state with it, the next one knew of no page up and never took it down)
+        if self.state.is_none() {
+            self.take_all_down();
+        }
         let ReadState {
             mut sizes,
             mut states,
@@ -1468,26 +1490,26 @@ impl Reader {
                 return wait;
             }};
         }
-        let c = ctx.cfg.lock().unwrap().clone();
+        let c = ctx.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let t0 = Instant::now();
         // (the player's, or the game's own: see Config::timing)
         let (interval_ms, stable_ms, clear_after_ms) = c.timing();
         // (VI Translator's ready translations used or not: the memory takes them in or leaves them out)
-        ctx.memory.lock().unwrap().use_shared(c.shared_translations);
+        ctx.memory.lock().unwrap_or_else(|e| e.into_inner()).use_shared(c.shared_translations);
         if c.target_lang != last_lang {
             // another language: everything shown and cached is in the old one
             last_lang = c.target_lang.clone();
             let l = langs::get(&c.target_lang);
-            *ctx.live.live_lang.lock().unwrap() = serde_json::json!({ "code": l.code, "rtl": l.rtl });
-            ctx.memory.lock().unwrap().set_lang(&c.target_lang);
+            *ctx.live.live_lang.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::json!({ "code": l.code, "rtl": l.rtl });
+            ctx.memory.lock().unwrap_or_else(|e| e.into_inner()).set_lang(&c.target_lang);
             menu_asked.clear();
             menu_states.clear();
             {
-                let mut mc = ctx.live.menu_cache.lock().unwrap();
+                let mut mc = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                 mc.lang = c.target_lang.clone();
                 mc.map.clear();
             }
-            ctx.live.menu_failed.lock().unwrap().clear();
+            ctx.live.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).clear();
             if screen.is_some() {
                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
             }
@@ -1502,7 +1524,7 @@ impl Reader {
         // pause-menu text the translator failed on: asked again when it's read again (every 30 s at most)
         if menu_retry_at.elapsed() >= Duration::from_secs(30) {
             menu_retry_at = Instant::now();
-            for en in std::mem::take(&mut *ctx.live.menu_failed.lock().unwrap()) {
+            for en in std::mem::take(&mut *ctx.live.menu_failed.lock().unwrap_or_else(|e| e.into_inner())) {
                 menu_asked.remove(&en);
             }
         }
@@ -1751,7 +1773,7 @@ impl Reader {
                     // translation memory; anything else is sent to the translator and shows on a later read.
                     // Other players' names (a friends list): the script marks them private — never
                     // translated, sent or kept.
-                    *ctx.live.screen_private.lock().unwrap() = layout.menu.iter().filter(|m| m.private).map(|m| [m.rect.x, m.rect.y, m.rect.w, m.rect.h]).collect();
+                    *ctx.live.screen_private.lock().unwrap_or_else(|e| e.into_inner()) = layout.menu.iter().filter(|m| m.private).map(|m| [m.rect.x, m.rect.y, m.rect.w, m.rect.h]).collect();
                     layout.menu.retain(|m| !m.private);
                     for m in layout.menu.iter_mut() {
                         // (a line of dialogue: its speaker's name as the language writes it, as a subtitle's is)
@@ -1768,13 +1790,13 @@ impl Reader {
                         // (OCR may spell a line slightly differently from one read to the next; looked at only
                         // when the layout's words don't have it)
                         let cached = || {
-                            let cache = ctx.live.menu_cache.lock().unwrap();
+                            let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                             cache.map.get(&m.en).cloned().or_else(|| cache.map.iter().find(|(k, _)| ocr::similar(k, &m.en)).map(|(_, v)| v.clone()))
                         };
                         let remembered = || {
                             ctx.memory
                                 .lock()
-                                .unwrap()
+                                .unwrap_or_else(|e| e.into_inner())
                                 .get(&m.en, &[], &[])
                                 .map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>())
                                 .filter(|ar| translate::keeps_terms(&m.en, ar))
@@ -1869,7 +1891,7 @@ impl Reader {
                 // once translated.
                 if let Some(layout) = found.as_mut() {
                     // (the lock, not a copy of the cache: the translator only waits a moment to add to it)
-                    let cache = ctx.live.menu_cache.lock().unwrap();
+                    let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                     let mut ask = |en: &str| {
                         if menu_asked.insert(en.to_string()) {
                             seq_counter += 1;
@@ -1882,7 +1904,7 @@ impl Reader {
                     let known = move |en: &str| -> Option<String> {
                         memory
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(|e| e.into_inner())
                             .get(en, &[], &[])
                             .map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>())
                             .filter(|ar| !ar.trim().is_empty() && translate::keeps_terms(en, ar))
@@ -1927,17 +1949,17 @@ impl Reader {
                             st.candidate_lines.clear();
                             st.current_seq = 0;
                             seq_counter += 1;
-                            latest.lock().unwrap().insert(id.clone(), seq_counter);
+                            latest.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), seq_counter);
                         }
                         let _ = present.send(PMsg::ClearAll { upto: seq_counter });
                     }
                     if screen.as_ref() != Some(&layout) {
                         let reason_changed = screen.as_ref().map(|s| s.reason_en != layout.reason_en).unwrap_or(true);
                         if reason_changed {
-                            *ctx.live.screen_reason.lock().unwrap() = serde_json::json!([]);
+                            *ctx.live.screen_reason.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::json!([]);
                             if !layout.reason_en.is_empty() {
                                 seq_counter += 1;
-                                latest.lock().unwrap().insert(SCREEN_REASON.into(), seq_counter);
+                                latest.lock().unwrap_or_else(|e| e.into_inner()).insert(SCREEN_REASON.into(), seq_counter);
                                 let _ = jobs.send(Job { area: SCREEN_REASON.into(), seq: seq_counter, en: layout.reason_en.clone(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
                             }
                         }
@@ -1958,7 +1980,7 @@ impl Reader {
                                 );
                             }
                         }
-                        *ctx.live.screen.lock().unwrap() = serde_json::to_value(&layout).ok();
+                        *ctx.live.screen.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::to_value(&layout).ok();
                         ctx.sink.emit("screen", serde_json::to_value(Some(&layout)).unwrap_or_default());
                         ctx.live.screen_active.store(true, std::sync::atomic::Ordering::Relaxed);
                         screen = Some(layout);
@@ -1969,7 +1991,7 @@ impl Reader {
                 // keeps them: none drawn twice.)
                 {
                     let own = screen.as_ref().is_some_and(|s| !s.buttons.is_empty());
-                    let cache = ctx.live.menu_cache.lock().unwrap().map.clone();
+                    let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner()).map.clone();
                     let mut ask = |en: &str| {
                         if menu_asked.insert(en.to_string()) {
                             seq_counter += 1;
@@ -2024,13 +2046,13 @@ impl Reader {
                         // (where the screen is, steady: a frame finding less of it is the last place — the reading
                         // turned upright round the same middle, the rows in the same places)
                         .map(|scr| {
-                            let mut last = PHONE_SCREEN.lock().unwrap();
+                            let mut last = PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner());
                             let prev = last.map(|(r, _)| r);
                             let scr = crate::phone::steady_screen(&mut last, scr, Instant::now());
                             // (the phone somewhere else now — turned to, walked with: its rows as read there, not
                             // the ones remembered from the last place, which came back as doubles)
                             if prev.is_some_and(|p| p.0.abs_diff(scr.0) > scr.2 / 5 || p.1.abs_diff(scr.1) > scr.3 / 5) {
-                                ctx.live.phone_pieces.lock().unwrap().clear();
+                                ctx.live.phone_pieces.lock().unwrap_or_else(|e| e.into_inner()).clear();
                             }
                             scr
                         })
@@ -2040,7 +2062,7 @@ impl Reader {
                         // with no list's rows since: the chat list, the phone's other apps and a light doorway taken
                         // for a screen get no second phone)
                         .filter(|(_, r)| {
-                            let mut at = PHONE_CHAT_AT.lock().unwrap();
+                            let mut at = PHONE_CHAT_AT.lock().unwrap_or_else(|e| e.into_inner());
                             let now = Instant::now();
                             if r.pieces.iter().any(|p| p.avatar.is_some() && !p.title) {
                                 *at = None;
@@ -2058,7 +2080,7 @@ impl Reader {
                 let now = Instant::now();
                 match found {
                     Some((scr, read)) => {
-                        *ctx.live.phone_seen.lock().unwrap() = Some(now);
+                        *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
                         // (a phone held tilted: read upright — its pieces' places and pictures are in that frame,
                         // `fr`; its turn, and the pictures' column's slant in it, go to the overlay, drawn as turned)
                         let fr: &[u8] = read.upright.as_deref().unwrap_or(&f.rgba[..]);
@@ -2069,7 +2091,7 @@ impl Reader {
                         // (the screen's corners not found this frame — the picture moving, a scroll's blur: the last ones
                         // found, a moment old at most; without them the overlay fell back to another layout and jumped)
                         let (quad, quad_in) = {
-                            let mut last = PHONE_QUAD.lock().unwrap();
+                            let mut last = PHONE_QUAD.lock().unwrap_or_else(|e| e.into_inner());
                             match (read.quad, read.quad_in_pieces) {
                                 (Some(q), Some(qi)) => {
                                     *last = Some((q, qi, now));
@@ -2095,7 +2117,7 @@ impl Reader {
                             .collect();
                         let uv = |r: (u32, u32, u32, u32)| quad_in.and_then(|q| crate::phone::on_screen(q, r));
                         // (steady from one read to the next: a misreading keeps the first reading, a missed piece stays a moment)
-                        let pieces = crate::phone::steady(&mut ctx.live.phone_pieces.lock().unwrap(), read.pieces, scr, now);
+                        let pieces = crate::phone::steady(&mut ctx.live.phone_pieces.lock().unwrap_or_else(|e| e.into_inner()), read.pieces, scr, now);
                         let (w, h) = (f.w as f64, f.h as f64);
                         let frac = |r: (u32, u32, u32, u32)| [r.0 as f64 / w, r.1 as f64 / h, r.2 as f64 / w, r.3 as f64 / h];
                         let lang = c.target_lang.clone();
@@ -2103,8 +2125,8 @@ impl Reader {
                         let read_btns = crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h);
                         let btns = phone_button_words(ctx, f, &read_btns, &mut menu_asked, &mut seq_counter, jobs, now);
                         {
-                            let m = ctx.memory.lock().unwrap();
-                            let cache = ctx.live.menu_cache.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+                            let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                             for p in &pieces {
                                 if p.title {
                                     let fg = p.look.fg;
@@ -2136,7 +2158,7 @@ impl Reader {
                                 // translator's own words and back several times a second)
                                 let row_key = p.name.clone().filter(|_| p.avatar.is_some());
                                 let ar = {
-                                    let mut guard = PHONE_ROW_AR.lock().unwrap();
+                                    let mut guard = PHONE_ROW_AR.lock().unwrap_or_else(|e| e.into_inner());
                                     let rows = guard.get_or_insert_with(HashMap::new);
                                     match (&row_key, &ar) {
                                         (Some(k), Some(a)) if reviewed_now => {
@@ -2246,7 +2268,7 @@ impl Reader {
                         }
                         let sbg = crate::phone::screen_bg(fr, f.w, f.h, scr, scr.1, scr.1 + scr.3);
                         let v = serde_json::json!({ "screen": frac(scr), "screen_bg": format!("#{:02x}{:02x}{:02x}", sbg[0], sbg[1], sbg[2]), "pieces": out, "list": pieces.iter().any(|p| p.avatar.is_some() && !p.title), "buttons": btns, "turn": turn, "slant": slant, "screen_own": screen_own.map(frac), "quad": quad.map(|q| q.map(|(x, y)| [x / w, y / h])), "photos": photos, "stickers": stickers });
-                        let mut up = ctx.live.phone.lock().unwrap();
+                        let mut up = ctx.live.phone.lock().unwrap_or_else(|e| e.into_inner());
                         if up.as_ref() != Some(&v) {
                             *up = Some(v.clone());
                             ctx.live.phone_active.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2260,7 +2282,7 @@ impl Reader {
                         let bubble = chat.and_then(|r| {
                             let frac_r = screens::Rect { x: r.0 as f64 / f.w as f64, y: r.1 as f64 / f.h as f64, w: r.2 as f64 / f.w as f64, h: r.3 as f64 / f.h as f64 };
                             let sig = screens::region_sig(f, &frac_r);
-                            let mut memo = ctx.live.chat_read.lock().unwrap();
+                            let mut memo = ctx.live.chat_read.lock().unwrap_or_else(|e| e.into_inner());
                             let same = memo.as_ref().is_some_and(|(s, mr, _)| {
                                 let near = mr.0.abs_diff(r.0) <= 12 && mr.1.abs_diff(r.1) <= 12 && mr.2.abs_diff(r.2) <= 12 && mr.3.abs_diff(r.3) <= 12;
                                 near && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6
@@ -2275,8 +2297,8 @@ impl Reader {
                         let chat_v = bubble.and_then(|b| {
                             let lang = c.target_lang.clone();
                             let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
-                            let m = ctx.memory.lock().unwrap();
-                            let cache = ctx.live.menu_cache.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+                            let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                             // (its emojis as slots "{1}" … in the Arabic, their pictures drawn there)
                             let exact = m.get(&b.en, &crate::memory::slots(b.emoji.len()), &[]).map(|(segs, src)| (crate::memory::slot_text(&segs), src));
                             // (the words alone, for the translator)
@@ -2337,10 +2359,10 @@ impl Reader {
                                 })
                             })
                         });
-                        let mut up = ctx.live.phone.lock().unwrap();
+                        let mut up = ctx.live.phone.lock().unwrap_or_else(|e| e.into_inner());
                         match chat_v {
                             Some(cv) => {
-                                *ctx.live.phone_seen.lock().unwrap() = Some(now);
+                                *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
                                 let v = serde_json::json!({ "chat": cv });
                                 if up.as_ref() != Some(&v) {
                                     *up = Some(v.clone());
@@ -2353,10 +2375,10 @@ impl Reader {
                                 // (not while the phone is read whole — `phone_whole` puts its chat up and takes it down: cleared
                                 // here too, its chat went off and on again every time it was sent anew, a blink every couple of
                                 // seconds)
-                                let gone = !phone_read && ctx.live.phone_seen.lock().unwrap().is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(300));
+                                let gone = !phone_read && ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(300));
                                 if gone && up.is_some() {
                                     *up = None;
-                                    *ctx.live.chat_read.lock().unwrap() = None;
+                                    *ctx.live.chat_read.lock().unwrap_or_else(|e| e.into_inner()) = None;
                                     ctx.live.phone_active.store(false, std::sync::atomic::Ordering::Relaxed);
                                     ctx.sink.emit("phone", serde_json::Value::Null);
                                 }
@@ -2385,7 +2407,7 @@ impl Reader {
                 let read = zone.and_then(|z| {
                     let fr = screens::Rect { x: z.0 as f64 / f.w as f64, y: z.1 as f64 / f.h as f64, w: z.2 as f64 / f.w as f64, h: z.3 as f64 / f.h as f64 };
                     let sig = screens::region_sig(f, &fr);
-                    let mut memo = ctx.live.help_read.lock().unwrap();
+                    let mut memo = ctx.live.help_read.lock().unwrap_or_else(|e| e.into_inner());
                     let same = memo.as_ref().is_some_and(|(s, _)| s.len() == sig.len() && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6);
                     if !same {
                         *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
@@ -2393,8 +2415,8 @@ impl Reader {
                     memo.as_ref().and_then(|m| m.1.clone())
                 });
                 let v = read.and_then(|hb| {
-                    let m = ctx.memory.lock().unwrap();
-                    let cache = ctx.live.menu_cache.lock().unwrap();
+                    let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+                    let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
                     // (its icons as slots "{1}" … in the Arabic, their pictures drawn there; words not remembered are
                     // asked of the translator, as a page's are)
                     let ar = crate::helpbox::translate(&hb, |en, n| {
@@ -2428,8 +2450,8 @@ impl Reader {
                     }))
                 });
                 let now = Instant::now();
-                let mut seen = HELP_SEEN.lock().unwrap();
-                let mut up = ctx.live.help.lock().unwrap();
+                let mut seen = HELP_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+                let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
                 match v {
                     Some(v) => {
                         *seen = Some(now);
@@ -2459,8 +2481,17 @@ impl Reader {
             // (Gamefa, owner 2026-12-07: "15-20% CPU on a strong PC"; every enabled area is read one after another each
             // round, so a dozen areas made every round, and the subtitles, slower: the subtitles every round, every other
             // area (phone, cards, notices…) every AREA_EVERY rounds: they stay up for seconds. A page keeps its own areas.)
+            // (owner 2026-12-16, "the PC version stutters, the one before the VI update didn't": on a PC by the clock: every
+            // third round was many times a second, the instructions by the accurate reader on the processor each time)
             let round = AREA_ROUND.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let other_now = kept.is_some() || round % AREA_EVERY == 0;
+            let other_now = kept.is_some() || if c.phone { round % AREA_EVERY == 0 } else {
+                let mut at = AREA_AT.lock().unwrap_or_else(|e| e.into_inner());
+                let due = at.is_none_or(|t| t.elapsed() >= AREA_PAUSE);
+                if due {
+                    *at = Some(Instant::now());
+                }
+                due
+            };
             // (Gamefa, support #692/#798/#672, 2026-12-11: the phone's area is a fixed box in the middle of the picture;
             // read on every round it took the game's settings, the map's cards and whatever stood there for a phone's
             // messages — put in the left third of the TV in the messages' letters — and its "phone up" held the subtitles
@@ -2468,9 +2499,13 @@ impl Reader {
             // the phone's reading off (no way to tell) as before.)
             let phone_in_hand = !c.phone_text()
                 || ctx.live.phone_active.load(std::sync::atomic::Ordering::Relaxed)
-                || PHONE_READ.lock().unwrap().as_ref().is_some_and(|s| {
+                || PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| {
                     s.buttons.1 && Instant::now().saturating_duration_since(s.seen) < Duration::from_millis(1500)
                 });
+            // (on a PC the chat beside the phone has its messages one by one: its area read too put them up a second time, in one
+            // block at the top left)
+            let chat_up = !c.phone && PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| s.shown.is_some());
+            let phone_in_hand = phone_in_hand && !chat_up;
             for area_cfg in c.areas.iter().filter(|a| a.enabled && kept.as_ref().is_none_or(|k| k.contains(&a.id))) {
                 if !other_now && !(area_cfg.centered_only || area_cfg.id == "subtitles") {
                     continue;
@@ -2579,7 +2614,7 @@ impl Reader {
                 // box, the phone's dark letters on its light screen: only words lighter than what's round them are kept)
                 let words = if stacks && ctx.live.phone_active.load(std::sync::atomic::Ordering::Relaxed) {
                     // (and none on the phone's screen itself: its blue bubbles are light letters on dark too)
-                    let scr = PHONE_SCREEN.lock().unwrap().map(|(r, _)| r);
+                    let scr = PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).map(|(r, _)| r);
                     let (ox, oy) = ((area.x * fw as f64) as u32, (area.y * fh as f64) as u32);
                     let on_screen = |w: &ocr::Word| {
                         let (cx, cy) = (ox + w.rect.0 + w.rect.2 / 2, oy + w.rect.1 + w.rect.3 / 2);
@@ -2666,7 +2701,7 @@ impl Reader {
                     // (Gamefa: a speaker's colon the OCR lost put back: see restore_name_colons)
                     if c.game() == "gta6" {
                         // (by the colons really read, not the ones put back; kept ten minutes)
-                        let mut read = NAMES_READ.lock().unwrap();
+                        let mut read = NAMES_READ.lock().unwrap_or_else(|e| e.into_inner());
                         read.retain(|(_, t)| now.saturating_duration_since(*t) < Duration::from_secs(600));
                         if let Some(n) = ocr::split_name(&ocr::clean(&words)).map(|(n, _)| n.trim_end_matches(':').to_string()).filter(|n| speaker::is_known(n)) {
                             read.retain(|(m, _)| *m != n);
@@ -2680,7 +2715,7 @@ impl Reader {
                     // (a HUD notice read where the subtitles are — "COLLECTION GONE FISHIN'", "!IOOKER" — in capitals
                     // and no line of the memory's: not a subtitle; it went to the translator as another speaker's line)
                     let hud: Vec<u32> = {
-                        let m = ctx.memory.lock().unwrap();
+                        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                         (0..n).filter(|&l| hud_notice(&lines_now[l as usize]) && !m.knows(&lines_now[l as usize])).collect()
                     };
                     if !hud.is_empty() {
@@ -2835,7 +2870,7 @@ impl Reader {
                     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
                     let read: String = read_raw.chars().take(600).collect();
                     let kept: String = text.chars().take(600).collect();
-                    ctx.live.last_read.lock().unwrap().insert(area.id.clone(), serde_json::json!({ "read": read, "kept": kept, "sure": sure, "at": at }));
+                    ctx.live.last_read.lock().unwrap_or_else(|e| e.into_inner()).insert(area.id.clone(), serde_json::json!({ "read": read, "kept": kept, "sure": sure, "at": at }));
                 }
                 if !text.is_empty() {
                     let seen_before = st.last_seen;
@@ -2882,7 +2917,7 @@ impl Reader {
                         let reviewed_only = c.reviewed_only(&area.id);
                         let iconed = if reviewed_only { crop.as_ref().map(|cr| ocr::text_with_icons(cr, &words).0).unwrap_or_default() } else { String::new() };
                         let at_hand = || {
-                            let m = ctx.memory.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                             if reviewed_only {
                                 let reviewed = |l: &str| m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed");
                                 return reviewed(&text) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&text).is_some_and(|r| reviewed(r)) || m.reviewed_like(&text).is_some();
@@ -2901,8 +2936,8 @@ impl Reader {
                                 return false;
                             }
                             // (one lock at a time: the presenter takes the shown lines', then the covers')
-                            let covered = ctx.live.covers.lock().unwrap().contains_key(&area.id);
-                            covered || ctx.live.shown.lock().unwrap().get(&area.id).is_some_and(|e| e["segments"].as_array().is_some_and(|s| !s.is_empty()))
+                            let covered = ctx.live.covers.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&area.id);
+                            covered || ctx.live.shown.lock().unwrap_or_else(|e| e.into_inner()).get(&area.id).is_some_and(|e| e["segments"].as_array().is_some_and(|s| !s.is_empty()))
                         };
                         if tell && !same_text(&text, &lines_now, &st.current, &st.current_lines) && (!c.cover_look() || at_hand() || box_up()) {
                             if let Some((cr, b)) = crop.as_ref().zip(ocr::text_with_icons_block(crop.as_ref(), &words)) {
@@ -2933,7 +2968,7 @@ impl Reader {
                         if let Some(b) = words_box(&words) {
                             let (cx0, cy0) = ((area.x.clamp(0.0, 1.0) * fw as f64) as u32, (area.y.clamp(0.0, 1.0) * fh as f64) as u32);
                             let block = [(cx0 + b.0) as f64 / fw as f64, (cy0 + b.1) as f64 / fh as f64, b.2 as f64 / fw as f64, b.3 as f64 / fh as f64];
-                            let up = ctx.live.covers.lock().unwrap().get(&area.id).cloned();
+                            let up = ctx.live.covers.lock().unwrap_or_else(|e| e.into_inner()).get(&area.id).cloned();
                             let base = up.or_else(|| {
                                 // (the line's translation up, its cover down: the box it was sent with)
                                 let on = st.current_seq != 0 && !st.current_ended && same_text(&st.candidate, &st.candidate_lines, &st.current, &st.current_lines);
@@ -2954,7 +2989,7 @@ impl Reader {
                         && crop.as_ref().is_some_and(|cr| {
                             let (t, icons, _) = ocr::text_with_icons(cr, &words);
                             let line = if icons.is_empty() || stacks { &st.candidate } else { &t };
-                            let m = ctx.memory.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                             // (a speaker name in front is not part of what's remembered)
                             // (or the line expected next, from a poor or partial reading: see Memory::expect_match)
                             let knows = |l: &str| known_reading(&m, &area.id, l);
@@ -2989,7 +3024,7 @@ impl Reader {
                     // vehicle:" — that the memory takes for the same line, the same translation: the same line,
                     // not sent again, its box moving each time)
                     if !stacks && !recolor && !st.current.is_empty() && (known || settled) && !same_text(&st.candidate, &st.candidate_lines, &st.current, &st.current_lines) {
-                        let m = ctx.memory.lock().unwrap();
+                        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                         let ar = |l: &str| m.get(l, &[], &[]).map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>().trim().to_string());
                         // (or a misreading the memory takes for another line, near the line up too: "Get ih vehicle"
                         // with "Get in a vehicle" up is a letter from "Get in vehicle", two from the line up — "اركب
@@ -3017,7 +3052,7 @@ impl Reader {
                     let reviewed_only = c.reviewed_only(&area.id);
                     let allowed = !reviewed_only || {
                         let iconed = crop.as_ref().map(|cr| ocr::text_with_icons(cr, &words).0).unwrap_or_default();
-                        let m = ctx.memory.lock().unwrap();
+                        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                         let reviewed = |l: &str| m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed");
                         reviewed(&st.candidate) || (!iconed.is_empty() && reviewed(&iconed)) || speaker::without_name(&st.candidate).is_some_and(|r| reviewed(r)) || m.reviewed_like(&st.candidate).is_some()
                     };
@@ -3050,14 +3085,14 @@ impl Reader {
                         // white, their pink word coming a moment later, and the line went up white, then pink)
                         {
                             // (by the line the memory takes it for: a misreading of it finds its colours too)
-                            let key: String = ctx.memory.lock().unwrap().line_of(&st.current).unwrap_or_else(|| st.current.clone()).to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-                            let mut seen = LINE_COLORS.lock().unwrap();
+                            let key: String = ctx.memory.lock().unwrap_or_else(|e| e.into_inner()).line_of(&st.current).unwrap_or_else(|| st.current.clone()).to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
+                            let mut seen = LINE_COLORS.lock().unwrap_or_else(|e| e.into_inner());
                             if !phrases.is_empty() {
                                 if seen.len() > 2000 {
                                     seen.clear();
                                 }
                                 seen.insert(key, phrases.clone());
-                                AREA_COLORS.lock().unwrap().insert(area.id.clone(), phrases.iter().map(|p| p.1.clone()).collect());
+                                AREA_COLORS.lock().unwrap_or_else(|e| e.into_inner()).insert(area.id.clone(), phrases.iter().map(|p| p.1.clone()).collect());
                             } else if let Some(p) = seen.get(&key) {
                                 phrases = p.clone();
                             }
@@ -3068,7 +3103,7 @@ impl Reader {
                         // seen in, else GTA VI's pink, from its first frame; its own colours, when they show, follow.
                         // Only where the translation is the reviewed one: the colours carry no English words)
                         if phrases.is_empty() && c.reviewed_only(&area.id) {
-                            let colors = AREA_COLORS.lock().unwrap().get(&area.id).cloned().unwrap_or_else(|| vec![GTA6_HIGHLIGHT.to_string()]);
+                            let colors = AREA_COLORS.lock().unwrap_or_else(|e| e.into_inner()).get(&area.id).cloned().unwrap_or_else(|| vec![GTA6_HIGHLIGHT.to_string()]);
                             phrases = (0..4).map(|i| (String::new(), colors.get(i).or(colors.last()).cloned().unwrap_or_default())).collect();
                         }
                         // Controller button icons inside the text ("Press ✕ to ...") come along as placeholders.
@@ -3080,7 +3115,7 @@ impl Reader {
                         // (where only reviewed lines go, only a reviewed one as read plain: the translator's
                         // "Hold L2 to …" took the place of the reviewed "Hold ⟦1⟧ to …")
                         let plain_known = !icons_found.is_empty() && {
-                            let m = ctx.memory.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                             let has = |l: &str| if reviewed_only { m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed") } else { m.knows(l) };
                             has(&st.current) || speaker::without_name(&st.current).is_some_and(|r| has(r))
                         };
@@ -3097,7 +3132,7 @@ impl Reader {
                         // and what's looked up for a poor reading: the line expected next, a glowing instruction's
                         // reviewed line)
                         let (en, parts, look) = {
-                            let m = ctx.memory.lock().unwrap();
+                            let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                             let knows = |l: &str| known_reading(&m, &area.id, l);
                             let (en, parts) = if parts.len() > 1 { block_parts(&knows, &en, parts) } else { (en, parts) };
                             let look_for = |l: &str| {
@@ -3134,7 +3169,7 @@ impl Reader {
                         // weren't found this time but where it was found last)
                         let game_box = if area.needs_box { help_box.map(to_frame).or(game_box) } else { game_box };
                         seq_counter += 1;
-                        latest.lock().unwrap().insert(area.id.clone(), seq_counter);
+                        latest.lock().unwrap_or_else(|e| e.into_inner()).insert(area.id.clone(), seq_counter);
                         // the previous English line ended when this one appeared
                         let en_start = if recolor { st.current_start.unwrap_or(now) } else { st.candidate_since.unwrap_or(now) };
                         // (stacked lines: the block up isn't over, a line joined or left it; the new block's
@@ -3160,7 +3195,7 @@ impl Reader {
                         st.current_start = Some(en_start);
                         // (the text seen there now has its seq: its translation takes its black box down)
                         {
-                            let mut covers = ctx.live.covers.lock().unwrap();
+                            let mut covers = ctx.live.covers.lock().unwrap_or_else(|e| e.into_inner());
                             if let Some(v) = covers.get_mut(&area.id).filter(|v| v["seq"].as_u64() == Some(0)) {
                                 v["seq"] = seq_counter.into();
                             }
@@ -3225,8 +3260,8 @@ static PHONE_SCREEN: Mutex<Option<((u32, u32, u32, u32), Instant)>> = Mutex::new
 fn phone_button_words(ctx: &Context, f: &FrameData, read_btns: &[((u32, u32, u32, u32), String)], menu_asked: &mut std::collections::HashSet<String>, seq_counter: &mut u64, jobs: &mpsc::Sender<Job>, now: Instant) -> Vec<serde_json::Value> {
     let (w, h) = (f.w as f64, f.h as f64);
     let frac = |r: (u32, u32, u32, u32)| [r.0 as f64 / w, r.1 as f64 / h, r.2 as f64 / w, r.3 as f64 / h];
-    let m = ctx.memory.lock().unwrap();
-    let cache = ctx.live.menu_cache.lock().unwrap();
+    let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
     let mut btns = Vec::new();
     for (r, en) in read_btns {
         let title: String = en.split(' ').map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_string() + &c.as_str().to_lowercase()).unwrap_or_default() }).collect::<Vec<_>>().join(" ");
@@ -3275,7 +3310,7 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
     let title = String::new();
     let translate = |tr: &mut Translator, en: &str| {
         let whole = {
-            let m = memory.lock().unwrap();
+            let m = memory.lock().unwrap_or_else(|e| e.into_inner());
             (m.lang() == c.target_lang && !m.knows(en)).then(|| m.containing(en)).flatten()
         };
         match whole {
@@ -3330,7 +3365,7 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
     };
     let mut got: Vec<Option<anyhow::Result<String>>> = if c.engine == "local" {
         // (the offline translator: one, kept — it holds a model — a message after another)
-        let mut guard = PHONE_TR.lock().unwrap();
+        let mut guard = PHONE_TR.lock().unwrap_or_else(|e| e.into_inner());
         let tr = guard.get_or_insert_with(|| Translator::new(model_dir));
         items.iter().map(|it| needs(it).then(|| translate(tr, &asked(&it.en)))).collect()
     } else {
@@ -3364,7 +3399,7 @@ fn phone_page(c: &Config, memory: &Arc<Mutex<memory::Memory>>, model_dir: PathBu
                 it.en.clone()
             }
             // (a place's or a contact's name: as the game writes it — the map says the same — unless reviewed)
-            None if it.k == "card" => memory.lock().unwrap().get(&it.en, &[], &[]).filter(|(_, src)| src == "reviewed").map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>()).unwrap_or_else(|| it.en.clone()),
+            None if it.k == "card" => memory.lock().unwrap_or_else(|e| e.into_inner()).get(&it.en, &[], &[]).filter(|(_, src)| src == "reviewed").map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>()).unwrap_or_else(|| it.en.clone()),
             None => it.en.clone(),
         };
         let from = if it.from.is_empty() { String::new() } else { speaker::name_in(&c.target_lang, &it.from, None) };
@@ -3531,6 +3566,8 @@ struct PhoneRead {
 /// changed with each reading of a phone held up, a moment apart, and were hard to read.
 const SHOWN_FOR: Duration = Duration::from_secs(2);
 static PHONE_READ: Mutex<Option<PhoneRead>> = Mutex::new(None);
+/// When the accurate reader last looked for the phone's buttons, and whether it found them.
+static PHONE_BUTTONS_AT: Mutex<(Option<Instant>, bool)> = Mutex::new((None, false));
 
 /// GTA VI's phone read whole (phone_read.rs): once its screen is still, its picture is read in one go and
 /// its messages translated; they're drawn in a second phone put beside the game's once and left there (the
@@ -3542,22 +3579,22 @@ static HELP_SEEN: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The help box's translation off the screen now (a page up, or it's switched off).
 fn put_help_away(ctx: &Context) {
-    let mut up = ctx.live.help.lock().unwrap();
+    let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
     if up.is_some() {
         *up = None;
-        *ctx.live.help_read.lock().unwrap() = None;
+        *ctx.live.help_read.lock().unwrap_or_else(|e| e.into_inner()) = None;
         ctx.sink.emit("help", serde_json::Value::Null);
     }
 }
 
 /// The phone's translation off the screen now (and its reading forgotten): the pause menu is up.
 fn put_phone_away(ctx: &Context) {
-    *PHONE_READ.lock().unwrap() = None;
-    *ctx.live.phone_seen.lock().unwrap() = None;
-    let mut up = ctx.live.phone.lock().unwrap();
+    *PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut up = ctx.live.phone.lock().unwrap_or_else(|e| e.into_inner());
     if up.is_some() {
         *up = None;
-        *ctx.live.chat_read.lock().unwrap() = None;
+        *ctx.live.chat_read.lock().unwrap_or_else(|e| e.into_inner()) = None;
         ctx.live.phone_active.store(false, std::sync::atomic::Ordering::Relaxed);
         ctx.sink.emit("phone", serde_json::Value::Null);
     }
@@ -3567,17 +3604,17 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     use crate::phone_read as pr;
     let now = Instant::now();
     let since = |t: Instant| now.saturating_duration_since(t);
-    let mut guard = PHONE_READ.lock().unwrap();
+    let mut guard = PHONE_READ.lock().unwrap_or_else(|e| e.into_inner());
     // (a phone with text on it: behind the pause menu it's a blur)
     let found = crate::phone::find_phone(&f.rgba, f.w, f.h)
-        .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap(), s, now))
+        .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner()), s, now))
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
     let Some((scr, (sig, _))) = found else {
         // (missed in a frame or two: what's shown stays up for a moment)
         let held = guard.as_ref().is_some_and(|s| since(s.seen) < Duration::from_millis(700));
         if held {
-            *ctx.live.phone_seen.lock().unwrap() = Some(now);
+            *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
         }
         return held;
     };
@@ -3585,10 +3622,22 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let read_now = !guard.as_ref().is_some_and(|s| since(s.buttons.0) < Duration::from_millis(300));
     let mut list_now = None;
     let is_phone = if read_now {
-        let read = crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h);
-        list_now = Some(read.iter().any(|(_, t)| t == "SELECT"));
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
-        crate::phone::phone_buttons(&read) || read.iter().any(|(_, t)| t == "BACK")
+        let told = |r: &[((u32, u32, u32, u32), String)]| crate::phone::phone_buttons(r) || r.iter().any(|(_, t)| t == "BACK");
+        let mut read = crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h);
+        // (Gamefa, owner 2026-12-16: "the phone's messages are not translated in the Windows app": Windows' reader misses
+        // these small words in a 720p stream, and with none of them nothing of the phone was read: the accurate reader then,
+        // once a second at the most)
+        let mut tried = PHONE_BUTTONS_AT.lock().unwrap_or_else(|e| e.into_inner());
+        if !told(&read) && ocr.pages_ready() && tried.0.is_none_or(|t| since(t) >= Duration::from_millis(1000)) {
+            read = crate::phone::read_buttons(ocr.pages(), &f.rgba, f.w, f.h);
+            *tried = (Some(now), told(&read));
+        } else if !told(&read) && tried.1 && tried.0.is_some_and(|t| since(t) < Duration::from_millis(1500)) {
+            // (told by the accurate reader a moment ago: still a phone)
+            read = vec![((0, 0, 0, 0), if guard.as_ref().is_some_and(|s| s.list) { "SELECT".to_string() } else { "BACK".to_string() }), ((0, 0, 0, 0), "BACK".to_string())];
+        }
+        list_now = Some(read.iter().any(|(_, t)| t == "SELECT"));
+        told(&read)
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
     };
@@ -3726,8 +3775,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // what it said didn't change)
         "wait": s.shown.is_none(),
     });
-    *ctx.live.phone_seen.lock().unwrap() = Some(now);
-    let mut up = ctx.live.phone.lock().unwrap();
+    *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+    let mut up = ctx.live.phone.lock().unwrap_or_else(|e| e.into_inner());
     if up.as_ref() != Some(&v) {
         *up = Some(v.clone());
         ctx.live.phone_active.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3935,7 +3984,7 @@ fn has_colors(segs: &Segments) -> bool {
 /// The lines found told to the memory (the alternative translations' context, what's expected next);
 /// a line none of whose parts it had: not expected.
 fn tell_seen(memory: &Arc<Mutex<memory::Memory>>, c: &Config, area: &str, hits: &[String]) {
-    let mut m = memory.lock().unwrap();
+    let mut m = memory.lock().unwrap_or_else(|e| e.into_inner());
     if m.lang() != c.target_lang {
         return;
     }
@@ -3964,7 +4013,7 @@ fn send_line(ctx: &Context, c: &Config, present: &mpsc::Sender<PMsg>, jobs: &mps
         let ready_ms = job.en_start.elapsed().as_secs_f64() * 1000.0;
         perf_note(PerfKind::Ready, ready_ms);
         {
-            let mut m = ctx.memory.lock().unwrap();
+            let mut m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
             if m.lang() == c.target_lang {
                 m.record(true, ready_ms);
             }
@@ -4013,11 +4062,11 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         let Some(job) = lines_q.pop_front().or_else(|| menu_q.pop_back()) else { continue };
         // Skip text that was already replaced on screen while we were busy. (Pause-menu lines
         // aren't an area: each is translated once and kept, so never skip those.)
-        let current = |job: &Job| job.area == MENU_TEXT || latest.lock().unwrap().get(&job.area).copied() == Some(job.seq);
+        let current = |job: &Job| job.area == MENU_TEXT || latest.lock().unwrap_or_else(|e| e.into_inner()).get(&job.area).copied() == Some(job.seq);
         if !current(&job) {
             continue;
         }
-        let c = cfg.lock().unwrap().clone();
+        let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let status_sink = sink.clone();
         let status = move |s: String| {
             status_sink.emit("status-msg", serde_json::Value::String(s));
@@ -4053,7 +4102,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
             perf_note(PerfKind::Ready, ready_ms);
         }
         let mem_note = {
-            let mut m = memory.lock().unwrap();
+            let mut m = memory.lock().unwrap_or_else(|e| e.into_inner());
             if m.lang() == c.target_lang {
                 m.record(hit, ready_ms);
             }
@@ -4062,14 +4111,14 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         // pause-menu text: keep it for the menu page (it appears on the next read)
         if job.area == MENU_TEXT {
             let ar: String = result.as_ref().map(|segs| segs.iter().map(|s| s.0.as_str()).collect()).unwrap_or_default();
-            let mut mc = shared.menu_cache.lock().unwrap();
+            let mut mc = shared.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
             // (asked in another language than the one in use now: the menu asks again in this one)
             if mc.lang != c.target_lang {
                 continue;
             }
             if ar.trim().is_empty() {
                 // (an error, or nothing: asked again later, when it's read again — see ocr_loop)
-                shared.menu_failed.lock().unwrap().push(job.en.clone());
+                shared.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).push(job.en.clone());
             } else {
                 mc.map.insert(job.en.clone(), ar.trim().to_string());
             }
@@ -4088,7 +4137,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         let ev = line_event(&job, job_en_segments(&job), result, hit, stats);
         let (seq, en_start) = (job.seq, job.en_start);
         if ev.area == SCREEN_REASON && ev.error.is_none() {
-            *shared.screen_reason.lock().unwrap() = serde_json::to_value(&ev.segments).unwrap_or_default();
+            *shared.screen_reason.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::to_value(&ev.segments).unwrap_or_default();
             crate::live::push(&shared, SCREEN_REASON, &ev.en, &ev.en_segments, &ev.segments, ev.at);
         }
         if ev.area == SCREEN_REASON || ev.error.is_some() {
@@ -4187,7 +4236,7 @@ fn translate_spoken(
     let Some((name, color, _)) = named else { return (result, hit) };
     // (Gamefa: before `name` may go into `shown` below)
     let color = speaker::gamefa_color(&name, &color);
-    *LAST_SPEAKER.lock().unwrap() = Some((name.clone(), Instant::now()));
+    *LAST_SPEAKER.lock().unwrap_or_else(|e| e.into_inner()) = Some((name.clone(), Instant::now()));
     let mut reviewed = reviewed_name(memory, c, &name);
     // a role ("Cop:") is translated; outside Arabic, by the translator when no reviewed line has it
     if reviewed.is_none() && c.target_lang != "ar" && speaker::is_role(&name) {
@@ -4209,7 +4258,7 @@ fn translate_spoken(
 /// minute), else the name's letters alone.
 fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a str) -> Option<(String, String, &'a str)> {
     if let Some((name, rest)) = speaker::plain_name(en) {
-        let known = speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap().knows(rest);
+        let known = speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap_or_else(|e| e.into_inner()).knows(rest);
         if known {
             return Some((name, speaker::PLAIN_NAME_COLOR.to_string(), rest));
         }
@@ -4221,10 +4270,10 @@ fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a st
     let name = match speaker::known_name(read) {
         Some(n) => n,
         None => {
-            if !memory.lock().unwrap().knows(rest) {
+            if !memory.lock().unwrap_or_else(|e| e.into_inner()).knows(rest) {
                 return None;
             }
-            let last = LAST_SPEAKER.lock().unwrap().clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(60)).map(|(n, _)| n);
+            let last = LAST_SPEAKER.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(60)).map(|(n, _)| n);
             last.or_else(|| speaker::letters_only(read))?
         }
     };
@@ -4234,7 +4283,7 @@ fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a st
 /// The memory's lines a reading is made of (`Memory::pieces`) as one translation: two lines one under the
 /// other; the most trusted source of the two, and the first's key (told to the memory when shown).
 fn pieced(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &str, icons: &[String], phrases: &[(String, String)]) -> Option<(Segments, String, String)> {
-    let m = memory.lock().unwrap();
+    let m = memory.lock().unwrap_or_else(|e| e.into_inner());
     if m.lang() != c.target_lang {
         return None;
     }
@@ -4259,7 +4308,7 @@ fn pieced(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &str, icons: &[St
 /// people, one or two words, exactly, and a rest the memory knows, the whole line being none it knows.
 /// (name, its colour, the rest).
 fn colonless_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a str) -> Option<(String, String, &'a str)> {
-    let m = memory.lock().unwrap();
+    let m = memory.lock().unwrap_or_else(|e| e.into_inner());
     if m.lang() != c.target_lang || m.knows(en) {
         return None;
     }
@@ -4276,7 +4325,7 @@ fn colonless_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'
 
 /// A reviewed translation of a name alone ("Dobbs" -> "دوبس") from the downloaded translations.
 fn reviewed_name(memory: &Arc<Mutex<memory::Memory>>, c: &Config, name: &str) -> Option<String> {
-    let m = memory.lock().unwrap();
+    let m = memory.lock().unwrap_or_else(|e| e.into_inner());
     if m.lang() != c.target_lang {
         return None;
     }
@@ -4299,7 +4348,7 @@ fn translate_line(
     // (from the memory of the job's language only: just after a language switch the memory may
     // not have followed yet, and its lines would be in the other language)
     let mut remembered = {
-        let m = memory.lock().unwrap();
+        let m = memory.lock().unwrap_or_else(|e| e.into_inner());
         if m.lang() == c.target_lang { m.lookup(en, icons, phrases) } else { None }
     };
     // (not one that mangled a term that must stay, like GTA+ — made before terms were protected)
@@ -4359,7 +4408,7 @@ fn translate_line(
         },
     };
     if let (false, Ok(segs)) = (hit, &result) {
-        let mut m = memory.lock().unwrap();
+        let mut m = memory.lock().unwrap_or_else(|e| e.into_inner());
         // (translated for the language in use when the job started: if the player switched since,
         // it belongs to neither memory)
         // (not one that lost a term that must stay, like GTA+: it would be turned down when reused)
@@ -4727,10 +4776,10 @@ static ALONGSIDE_TRIED: Mutex<Option<(serde_json::Value, Instant)>> = Mutex::new
 /// it stops seeing them. `hidden`: the page up now has its own (drawn with it). Sent as "buttons".
 fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>, frame: &FrameData, ocr: &Ocr, hidden: bool, cache: &HashMap<String, String>, ask: &mut dyn FnMut(&str)) {
     let ids: Vec<String> = pages.map(|p| p.list.iter().filter(|i| i.alongside && p.page_on(&c.profile_opts, i)).map(|i| i.id.clone()).collect()).unwrap_or_default();
-    let mut up = ALONGSIDE.lock().unwrap();
+    let mut up = ALONGSIDE.lock().unwrap_or_else(|e| e.into_inner());
     let send = |l: Option<&screens::ScreenLayout>| {
         let v = l.and_then(|l| serde_json::to_value(l).ok());
-        *ctx.live.buttons.lock().unwrap() = v.clone();
+        *ctx.live.buttons.lock().unwrap_or_else(|e| e.into_inner()) = v.clone();
         ctx.live.buttons_active.store(v.is_some(), std::sync::atomic::Ordering::Relaxed);
         ctx.sink.emit("buttons", v.unwrap_or(serde_json::Value::Null));
     };
@@ -4744,7 +4793,7 @@ fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>,
     let known = move |en: &str| -> Option<String> {
         memory
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(en, &[], &[])
             .map(|(segs, _)| segs.iter().map(|s| s.0.as_str()).collect::<String>())
             .filter(|ar| !ar.trim().is_empty() && translate::keeps_terms(en, ar))
@@ -4800,7 +4849,7 @@ fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>,
                 // something else there: read again (not more than every 300 ms; a reading that found nothing, again
                 // in a second and a half)
                 let recent = up.as_ref().is_some_and(|u| now.duration_since(u.read_at) < Duration::from_millis(300));
-                let tried = ALONGSIDE_TRIED.lock().unwrap().as_ref().is_some_and(|(k, at)| *k == key && now.duration_since(*at) < Duration::from_millis(1500));
+                let tried = ALONGSIDE_TRIED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(k, at)| *k == key && now.duration_since(*at) < Duration::from_millis(1500));
                 if !recent && !tried {
                     match p.read(&id, frame, ocr, &key) {
                         Some(mut l) => {
@@ -4811,7 +4860,7 @@ fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>,
                             *up = Some(Alongside { id, key, layout: l, read_at: now, missed: None, settled: false });
                         }
                         None => {
-                            *ALONGSIDE_TRIED.lock().unwrap() = Some((key, now));
+                            *ALONGSIDE_TRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, now));
                             if up.take().is_some() {
                                 send(None);
                             }
@@ -4826,7 +4875,7 @@ fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>,
     let shown = ctx.live.buttons_active.load(std::sync::atomic::Ordering::Relaxed);
     match up.as_ref() {
         Some(u) if !hidden => {
-            if !shown || ctx.live.buttons.lock().unwrap().as_ref() != serde_json::to_value(&u.layout).ok().as_ref() {
+            if !shown || ctx.live.buttons.lock().unwrap_or_else(|e| e.into_inner()).as_ref() != serde_json::to_value(&u.layout).ok().as_ref() {
                 send(Some(&u.layout));
             }
         }
@@ -4839,11 +4888,11 @@ fn alongside_pages(ctx: &Context, c: &Config, pages: Option<&pagescript::Pages>,
 fn hide_screen(sink: &dyn Sink, shared: &Live, latest: &Mutex<HashMap<String, u64>>, screen: &mut Option<screens::ScreenLayout>) {
     *screen = None;
     // its reason may still be with the translator: translate_loop drops it when it comes
-    latest.lock().unwrap().remove(SCREEN_REASON);
+    latest.lock().unwrap_or_else(|e| e.into_inner()).remove(SCREEN_REASON);
     shared.screen_active.store(false, std::sync::atomic::Ordering::Relaxed);
-    *shared.screen.lock().unwrap() = None;
-    shared.screen_private.lock().unwrap().clear();
-    *shared.screen_reason.lock().unwrap() = serde_json::json!([]);
+    *shared.screen.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    shared.screen_private.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    *shared.screen_reason.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::json!([]);
     sink.emit("screen", serde_json::Value::Null);
 }
 
@@ -5079,7 +5128,7 @@ mod phone_page_tests {
     fn a_phone_s_messages_are_translated_the_memory_first() {
         let tmp = std::env::temp_dir().join(format!("vi-phone-page-{}", std::process::id()));
         let memory = Arc::new(Mutex::new(memory::Memory::load(tmp.clone(), "ar")));
-        memory.lock().unwrap().put("Thanks man.", &vec![("شكرًا يا رجل.".to_string(), None)], "reviewed");
+        memory.lock().unwrap_or_else(|e| e.into_inner()).put("Thanks man.", &vec![("شكرًا يا رجل.".to_string(), None)], "reviewed");
         let mut c = Config::default();
         c.engine = "libre".into();
         let item = |k: &'static str, from: &str, en: &str| Item { k, from: from.into(), color: if from.is_empty() { String::new() } else { "#5c8259".into() }, en: en.into(), emojis: Vec::new(), top: 0.0, left: 0.0 };
@@ -5150,7 +5199,7 @@ fn read_print(rgba: &[u8], fw: u32, fh: u32, a: &crate::config::Area) -> Vec<u8>
 /// The area's words from its last reading, while its picture is still the same (and that reading under two seconds
 /// old: read anew now and then all the same).
 fn same_read(id: &str, rgba: &[u8], fw: u32, fh: u32, a: &crate::config::Area) -> Option<(Vec<ocr::Word>, bool)> {
-    let last = LAST_READ.lock().unwrap();
+    let last = LAST_READ.lock().unwrap_or_else(|e| e.into_inner());
     let (print, words, sure, at) = last.as_ref()?.get(id)?;
     if at.elapsed() > Duration::from_secs(2) {
         return None;
@@ -5165,7 +5214,7 @@ fn same_read(id: &str, rgba: &[u8], fw: u32, fh: u32, a: &crate::config::Area) -
 
 fn keep_read(id: &str, rgba: &[u8], fw: u32, fh: u32, a: &crate::config::Area, words: &[ocr::Word], sure: bool) {
     let print = read_print(rgba, fw, fh, a);
-    LAST_READ.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (print, words.to_vec(), sure, Instant::now()));
+    LAST_READ.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(id.to_string(), (print, words.to_vec(), sure, Instant::now()));
 }
 
 /// A line's lone letter at its start or end, next to a word of two letters or more: a frame's edge read as a letter
@@ -5333,7 +5382,7 @@ mod dump_hit_tests {
         // not in the memory: left to the translator
         let (r, hit, _) = spoken("Something nobody said.");
         assert!(!hit && r.unwrap_err().to_string() == NOT_REMEMBERED);
-        let m = memory.lock().unwrap();
+        let m = memory.lock().unwrap_or_else(|e| e.into_inner());
         assert!(known_reading(&m, "subtitles", "|ason: Get in the car."));
         assert!(known_reading(&m, "subtitles", "Jason:Get in the car."));
     }
@@ -5355,7 +5404,7 @@ mod dump_hit_tests {
         assert!(jrx.try_recv().is_err(), "no translator job for a hit");
         // the next line, read in part: taken for the expected line, its whole Arabic shown
         let look = {
-            let m = memory.lock().unwrap();
+            let m = memory.lock().unwrap_or_else(|e| e.into_inner());
             assert!(known_reading(&m, "subtitles", "Yeah, like seven things my"));
             expected_line(&m, "subtitles", "Yeah, like seven things my").unwrap()
         };
@@ -5367,5 +5416,45 @@ mod dump_hit_tests {
         // a line the memory hasn't got: to the translator
         send_line(&ctx, &c, &ptx, &jtx, job(3, "Something nobody said.", Vec::new()));
         assert!(prx.try_recv().is_err() && jrx.try_recv().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod broken_reading_tests {
+    use super::*;
+
+    struct Heard(Mutex<Vec<(String, serde_json::Value)>>);
+    impl Sink for Heard {
+        fn emit(&self, event: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).push((event.to_string(), payload));
+        }
+    }
+
+    /// Gamefa, owner 2026-12-16, F157: the map's tabs stayed over the game: a reading that broke while a page was up.
+    #[test]
+    fn a_page_up_when_a_reading_breaks_is_taken_down_by_the_next() {
+        let dir = std::env::temp_dir().join(format!("gf-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let heard = Arc::new(Heard(Mutex::new(Vec::new())));
+        let live: Arc<Live> = Default::default();
+        let ctx = Context {
+            cfg: Arc::new(Mutex::new(Config::default())),
+            live: live.clone(),
+            memory: Arc::new(Mutex::new(memory::Memory::load(dir.clone(), "fa"))),
+            sink: heard.clone(),
+            paths: Paths { db: dir.join("db"), config: dir.join("c.json"), data: dir.clone() },
+        };
+        let mut r = start(ctx);
+        *live.screen.lock().unwrap_or_else(|e| e.into_inner()) = Some(serde_json::json!({ "id": "gta6_pause" }));
+        live.screen_active.store(true, std::sync::atomic::Ordering::Relaxed);
+        // (as a panic leaves it)
+        r.state = None;
+        r.step(Input::Nothing);
+        assert!(live.screen.lock().unwrap_or_else(|e| e.into_inner()).is_none());
+        assert!(!live.screen_active.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(heard.0.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(e, p)| e == "screen" && p.is_null()));
+        // and the reading goes on
+        assert!(r.state.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

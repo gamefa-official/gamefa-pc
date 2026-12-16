@@ -52,13 +52,13 @@ static SNAP_TR: std::sync::Mutex<Option<Translator>> = std::sync::Mutex::new(Non
 /// snapshot service (the reviewed translations of the memory first), `private` covered.
 pub fn now(frame: &FrameData, private: &[[f64; 4]], c: &Config, memory: &std::sync::Mutex<crate::memory::Memory>, paths: &crate::Paths, ocr: &dyn Fn() -> Result<Ocr>, id: String) -> Result<Snapshot> {
     let Some(_busy) = Busy::take() else { bail!("a snapshot is already being translated") };
-    let mut slot = SNAP_TR.lock().unwrap();
+    let mut slot = SNAP_TR.lock().unwrap_or_else(|e| e.into_inner());
     let tr = slot.get_or_insert_with(|| Translator::new(paths.model_dir()));
     let lang = c.target_lang.clone();
     // (the reviewed translations only: the memory's own lines come from whatever service was in use, and
     // the snapshot has its own; looked at line by line, not held while a translator is asked)
     let lookup = |en: &str| -> Option<Segments> {
-        let m = memory.lock().unwrap();
+        let m = memory.lock().unwrap_or_else(|e| e.into_inner());
         m.get(en, &[], &[]).filter(|(_, src)| src == "reviewed").map(|(segs, _)| crate::translate::polite(&lang, segs))
     };
     make(frame, private, Tools { cfg: c, tr, memory: &lookup, ocr }, id)

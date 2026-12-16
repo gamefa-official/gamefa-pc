@@ -1662,7 +1662,14 @@ fn preview_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared>) {
             let visible = app
                 .get_webview_window("main")
                 .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
-            shared.preview_paused.store(!visible, std::sync::atomic::Ordering::Relaxed);
+            // (Gamefa, owner 2026-12-16: the game in front and over this window: no picture made for a preview nobody sees)
+            let covered = capture::overlay_rect(&shared, true).is_some_and(|(x, y, w, h)| {
+                app.get_webview_window("main").is_some_and(|m| match (m.outer_position(), m.outer_size()) {
+                    (Ok(p), Ok(s)) => p.x >= x - 16 && p.y >= y - 16 && p.x + s.width as i32 <= x + w + 16 && p.y + s.height as i32 <= y + h + 16,
+                    _ => false,
+                })
+            });
+            shared.preview_paused.store(!visible || covered, std::sync::atomic::Ordering::Relaxed);
             let frame = shared.latest();
             let status = shared.status.lock().unwrap().clone();
             let port = cfg.lock().unwrap().obs_page_port;

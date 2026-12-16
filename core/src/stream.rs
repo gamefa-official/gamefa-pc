@@ -105,7 +105,7 @@ impl StreamMeter {
     }
     /// The codec and the decoder in use, as the line names them.
     pub fn set_names(&self, codec: &str, decoder: &str) {
-        *self.names.lock().unwrap() = (codec.to_string(), decoder.to_string());
+        *self.names.lock().unwrap_or_else(|e| e.into_inner()) = (codec.to_string(), decoder.to_string());
     }
 
     /// The rates since the last snapshot (the first: since the meter was made, as zero rates) and the
@@ -113,7 +113,7 @@ impl StreamMeter {
     pub fn snapshot(&self) -> StreamStats {
         let now = Instant::now();
         let counts = [&self.received, &self.bytes, &self.decoded, &self.decode_us, &self.shown].map(|a| a.load(Ordering::Relaxed));
-        let mut last = self.last.lock().unwrap();
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         let (secs, d) = match *last {
             Some((t, before)) => (now.duration_since(t).as_secs_f64(), std::array::from_fn::<u64, 5, _>(|i| counts[i].saturating_sub(before[i]))),
             None => (0.0, [0; 5]),
@@ -121,7 +121,7 @@ impl StreamMeter {
         *last = Some((now, counts));
         let rate = |n: u64| if secs > 0.0 { n as f64 / secs } else { 0.0 };
         let size = self.size.load(Ordering::Relaxed);
-        let (codec, decoder) = self.names.lock().unwrap().clone();
+        let (codec, decoder) = self.names.lock().unwrap_or_else(|e| e.into_inner()).clone();
         StreamStats {
             fps_received: rate(d[0]),
             fps_decoded: rate(d[2]),

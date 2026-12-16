@@ -399,6 +399,11 @@ impl Ocr {
         if paddle { self.pages() } else { self }
     }
 
+    /// Is there an accurate reader, ready now (`pages` is it then, not this one)?
+    pub fn pages_ready(&self) -> bool {
+        self.pages.as_deref().is_some_and(|p| p.engine.ready())
+    }
+
     /// The reader for the game's pages: the accurate one when the host gave one and it's ready, else
     /// this one.
     pub fn pages(&self) -> &Ocr {

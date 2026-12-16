@@ -1579,7 +1579,9 @@ function bindFx(c, a) {
 
 // Gamefa 0.1.61 (owner 2026-12-04: "by default only the subtitles and the mission under them; an option to translate
 // the phone and the menus"): one switch for the phone's messages (the phone area) and the game's menus (its pages)
-const GAMEFA_MORE_PAGES = ["pause_menu", "game_notices", "wasted"];
+// (0.2.20, owner 2026-12-16, F157/F158: "the menus should not be translated, it confuses": the menus a switch of their own, off
+// by default; the core's gamefa_menu_pages)
+const GAMEFA_MENU_PAGES = ["pause_menu", "pause_home", "pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs", "game_notices", "buttons", "weapon_wheel", "photo_mode", "place_lookup"];
 // 0.1.77: the areas each switch turns on and off (the same ones listed under it)
 const GAMEFA_INFO_AREAS = ["instructions", "mission_card", "help"];
 const GAMEFA_MORE_AREAS = ["phone", "notices", "car_card"];
@@ -1592,7 +1594,9 @@ function gamefaMoreDraw() {
   if (!el || !cfg) return;
   const gta = activeProfile()?.game === "gta6" || cfg.profile === "gta6";
   $("gf-more-box").hidden = !gta;
-  el.checked = gamefaAnyOn(GAMEFA_MORE_AREAS) || cfg.profile_opts?.more?.pause_menu === true;
+  el.checked = gamefaAnyOn(GAMEFA_MORE_AREAS) || cfg.phone_text !== false;
+  const menus = $("gf-menus");
+  if (menus) menus.checked = GAMEFA_MENU_PAGES.some((pg) => cfg.profile_opts?.more?.[pg] === true);
   const info = $("gf-info");
   if (info) info.checked = gamefaAnyOn(GAMEFA_INFO_AREAS);
 }
@@ -1605,13 +1609,22 @@ $("gf-more")?.addEventListener("change", async (e) => {
   const on = e.target.checked;
   if (on) {
     e.target.checked = false;
-    if (!(await ask("با روشن کردن «پیام‌های گوشی، منوها و اعلان‌ها» برنامه پیام‌های گوشی و منوهای بازی را هم می‌خواند و ممکن است زیرنویس کمی دیرتر برسد. روشن شود؟", "روشن کن"))) return;
+    if (!(await ask("با روشن کردن «پیام‌های گوشی و اعلان‌ها» برنامه پیام‌های گوشی بازی را هم می‌خواند و ممکن است زیرنویس کمی دیرتر برسد. روشن شود؟", "روشن کن"))) return;
     e.target.checked = true;
   }
   gamefaSetAreas(GAMEFA_MORE_AREAS, on);
+  // (the chats beside the game's phone and its message bubble go with it)
+  cfg.phone_text = on;
+  cfg.phone_bubble = on;
+  save();
+  renderAreas();
+  renderPages();
+});
+$("gf-menus")?.addEventListener("change", (e) => {
+  const on = e.target.checked;
   cfg.profile_opts = cfg.profile_opts || {};
   cfg.profile_opts.more = cfg.profile_opts.more || {};
-  for (const pg of GAMEFA_MORE_PAGES) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
+  for (const pg of GAMEFA_MENU_PAGES) { cfg.profile_opts.more[pg] = on; setShown("page", pg, on); }
   save();
   renderAreas();
   renderPages();

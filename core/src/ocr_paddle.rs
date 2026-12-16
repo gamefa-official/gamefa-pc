@@ -159,7 +159,7 @@ impl Reader {
             }
         }
         let img = image::RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| anyhow!("bad picture size"))?;
-        let res = reader.lock().unwrap().predict(vec![img]).map_err(|e| anyhow!("{e}"))?;
+        let res = reader.lock().unwrap_or_else(|e| e.into_inner()).predict(vec![img]).map_err(|e| anyhow!("{e}"))?;
         Ok(res.into_iter().next().map(|r| r.text_regions).unwrap_or_default())
     }
 }
@@ -221,7 +221,7 @@ impl TextEngine for Engine {
         if imgs.is_empty() {
             return Some(Ok(Vec::new()));
         }
-        let got = match rec.lock().unwrap().predict(imgs) {
+        let got = match rec.lock().unwrap_or_else(|e| e.into_inner()).predict(imgs) {
             Ok(g) => g,
             Err(e) => return Some(Err(anyhow!("{e}"))),
         };

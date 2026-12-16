@@ -21,7 +21,7 @@ static PERF: Mutex<Option<Perf>> = Mutex::new(None);
 const PERF_WINDOW: Duration = Duration::from_secs(60);
 
 pub fn perf_note(kind: PerfKind, ms: f64) {
-    let mut p = PERF.lock().unwrap();
+    let mut p = PERF.lock().unwrap_or_else(|e| e.into_inner());
     let p = p.get_or_insert_with(|| Perf { started: Instant::now(), samples: Default::default() });
     let q = &mut p.samples[kind as usize];
     let now = Instant::now();
@@ -34,7 +34,7 @@ pub fn perf_note(kind: PerfKind, ms: f64) {
 /// {"minutes", "read", "translate", "ready"}, each {"avg", "max", "n"} in ms over the last minute
 /// (null before anything was read).
 pub fn perf_status() -> serde_json::Value {
-    let p = PERF.lock().unwrap();
+    let p = PERF.lock().unwrap_or_else(|e| e.into_inner());
     let Some(p) = p.as_ref() else { return serde_json::json!(null) };
     let now = Instant::now();
     let stat = |k: PerfKind| {
