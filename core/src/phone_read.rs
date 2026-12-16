@@ -603,6 +603,9 @@ pub struct Item {
 pub fn notice(t: &str) -> Option<Option<String>> {
     let t = t.trim().trim_start_matches(['•', '@', '&', '(', ')', ' ']).trim().trim_end_matches('.');
     let low = t.to_lowercase();
+    if encrypted_note(t) {
+        return Some(None);
+    }
     if ["messages encrypted", "message encrypted", "new message", "new messages", "you have been added to the group chat", "you have been added to the group", "you were added to the group", "you were added to the group chat"]
         .contains(&low.as_str())
     {
@@ -613,6 +616,35 @@ pub fn notice(t: &str) -> Option<Option<String>> {
         .iter()
         .find_map(|end| t.strip_suffix(end))?;
     (!name.trim().is_empty() && name.split_whitespace().count() <= 3).then(|| Some(name.trim().to_string()))
+}
+
+/// "Messages encrypted", the note at the top of every chat of the game's phone, with its lock before it: also as the OCR
+/// reads the lock ("6 Messages encrypted", "G Messages encrypted", "6Messages encrypted") and the words ("(vfessagcs encrypted").
+pub fn encrypted_note(t: &str) -> bool {
+    let sq: String = t.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    if !(15..=20).contains(&sq.chars().count()) || t.split_whitespace().count() > 3 {
+        return false;
+    }
+    let Some(head) = sq.strip_suffix("encrypted") else { return false };
+    head.contains("essag") || head.contains("ssages")
+}
+
+/// Gamefa (owner 2026-12-16: "what is this encrypted message that comes?"): that note taken off the words read in the
+/// phone's area (read with the messages under it as one text, it went to the translator in front of them, and alone it
+/// stayed in English): its lock too, when it is alone in front.
+pub fn drop_encrypted_note(words: Vec<crate::ocr::Word>) -> Vec<crate::ocr::Word> {
+    let mut gone = vec![false; words.len()];
+    for i in 1..words.len() {
+        let (a, b) = (&words[i - 1], &words[i]);
+        if a.line == b.line && encrypted_note(&format!("{} {}", a.text, b.text)) {
+            gone[i - 1] = true;
+            gone[i] = true;
+            if i >= 2 && words[i - 2].line == a.line && words[i - 2].text.chars().count() <= 2 {
+                gone[i - 2] = true;
+            }
+        }
+    }
+    words.into_iter().zip(gone).filter(|(_, g)| !g).map(|(w, _)| w).collect()
 }
 
 /// An emoji's picture as compared: its coloured part, 12 × 12, each colour as a share of its overall light (a night's
@@ -1194,5 +1226,20 @@ mod emoji_tests {
         }
         eprintln!("right {right}, unknown {unknown}, wrong {wrong:?}");
         assert!(wrong.is_empty(), "taken for another emoji: {wrong:?}");
+    }
+
+    #[test]
+    fn the_encrypted_note_is_known_however_its_lock_is_read() {
+        for t in ["Messages encrypted", "6 Messages encrypted", "G Messages encrypted", "6Messages encrypted", "Ô Messages encrypted", "(vfessagcs encrypted", "'dessages encrypted"] {
+            assert_eq!(notice(t), Some(None), "{t}");
+        }
+        for t in ["The files are encrypted", "We know it's encrypted.", "Cal encrypted it", "encrypted", "Is this line encrypted?"] {
+            assert_eq!(notice(t), None, "{t}");
+        }
+        let ws = |rows: &[&str]| rows.iter().enumerate().flat_map(|(l, r)| r.split(' ').map(move |t| crate::ocr::Word { text: t.into(), rect: (0, 0, 10, 10), line: l as u32 })).collect::<Vec<_>>();
+        let left = |rows: &[&str]| drop_encrypted_note(ws(rows)).iter().map(|w| w.text.clone()).collect::<Vec<_>>().join(" ");
+        assert_eq!(left(&["6 Messages encrypted", "Check out the chain."]), "Check out the chain.");
+        assert_eq!(left(&["G Messages encrypted"]), "");
+        assert_eq!(left(&["The files are encrypted"]), "The files are encrypted");
     }
 }
