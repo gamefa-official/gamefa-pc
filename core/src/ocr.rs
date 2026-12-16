@@ -1913,6 +1913,104 @@ pub fn name_color(crop: &Crop, words: &[Word]) -> Option<(String, String)> {
     let (n, name_text, name_rect) = name_words(words)?;
     let line = top_line(words);
     let rest: Vec<&Word> = line[n..].iter().take(4).copied().collect();
+    let name = name_tint(crop, &[name_rect], &rest.iter().map(|w| w.rect).collect::<Vec<_>>())?;
+    Some((name_text, format!("#{:02x}{:02x}{:02x}", name.0, name.1, name.2)))
+}
+
+/// A row's first word is one of these and nothing else: said to someone as often as a name ("Man, I hate…").
+const CALLED: &[&str] = &["man", "girl", "boy", "ma", "mom", "dad", "mother", "father", "officer", "doctor", "driver", "sir", "lady", "woman", "kid", "dude", "bro", "guy", "everyone", "all", "police", "cop", "cops", "security", "boss", "guard", "guards", "soldier", "stranger", "friend", "neighbor", "nurse", "chef", "host", "model", "radio", "runner", "shooter", "sniper", "robber", "thief", "dog", "cat", "bird", "ghost", "demon", "computer", "robot"];
+
+/// Gamefa (owner 2026-12-16: "Dunk's lines: sometimes the name is taken for a part of the sentence"): the colon the OCR
+/// lost or misread after a speaker's name put back in the subtitle's words ("Dunk Later." / "Dunk; Later." / "Dunk :
+/// Later." -> "Dunk: Later."), before anything looks at the line: translated without the name, and dubbed (the dub knows
+/// its speaker by the colon). `known`: one of the game's speakers. `names_on`: names with their colon were read here
+/// lately (the game's Speaker Names on); `lately`: this very name was one of them. A name that is part of the sentence stays: "Dunk, you're good.", "Dunk will pay".
+///  - ";" or a colon apart: always (no one writes a name that way);
+///  - the name in a colour of its own, the words after it white: yes, but after a comma only before a capital;
+///  - no colour seen: only a name read with its colon lately, at the top row, before a capital ("Dunk Later.", "Dunk.
+///    Later."), not before another name.
+pub fn restore_name_colons(crop: Option<&Crop>, words: Vec<Word>, known: &dyn Fn(&str) -> bool, names_on: bool, lately: &dyn Fn(&str) -> bool) -> Vec<Word> {
+    let mut rows: std::collections::BTreeMap<u32, Vec<usize>> = std::collections::BTreeMap::new();
+    for (i, w) in words.iter().enumerate() {
+        rows.entry(w.line).or_default().push(i);
+    }
+    let top = rows.keys().next().copied();
+    let mut out = words;
+    let mut gone: Vec<usize> = Vec::new();
+    let mark = |c: char| matches!(c, '.' | ',' | ';' | ':' | '…' | '•');
+    for (row, mut idx) in rows {
+        idx.sort_by_key(|&i| out[i].rect.0);
+        if name_len(&idx.iter().map(|&i| out[i].text.as_str()).collect::<Vec<_>>()).is_some() {
+            continue; // (its colon is there)
+        }
+        for n in (1..=3usize).rev() {
+            if idx.len() <= n {
+                continue;
+            }
+            let last = out[idx[n - 1]].text.clone();
+            let bare = last.trim_end_matches(mark);
+            if bare.is_empty() {
+                continue;
+            }
+            let mut sep = last[bare.len()..].to_string();
+            let head = idx[..n - 1].iter().map(|&i| out[i].text.as_str()).chain([bare]).collect::<Vec<_>>().join(" ");
+            let name = joined_name(&head);
+            if !name.chars().next().is_some_and(|c| c.is_uppercase()) || !known(&name) {
+                continue;
+            }
+            // (the mark read as a word of its own: "Dunk : Later.")
+            let mut from = n;
+            let lone = &out[idx[n]].text;
+            let alone = !lone.is_empty() && lone.chars().all(mark);
+            if alone {
+                sep.push_str(lone);
+                from += 1;
+            }
+            let rest = &idx[from..];
+            let Some(&first) = rest.first() else { break };
+            if rest.iter().map(|&i| out[i].text.chars().filter(|c| c.is_alphabetic()).count()).sum::<usize>() < 2 {
+                break;
+            }
+            let next = out[first].text.trim_start_matches(|c: char| !c.is_alphanumeric());
+            let capital = next.chars().next().is_some_and(|c| c.is_uppercase());
+            let called = n == 1 && CALLED.contains(&name.to_lowercase().as_str());
+            let yes = if sep.contains([';', ':']) {
+                true
+            } else {
+                let tint = crop.is_some_and(|c| {
+                    let name_rects: Vec<_> = idx[..n].iter().map(|&i| out[i].rect).collect();
+                    let rest_rects: Vec<_> = rest.iter().take(4).map(|&i| out[i].rect).collect();
+                    name_tint(c, &name_rects, &rest_rects).is_some()
+                });
+                // (another name after it, or the game's own note about a person: "Dunk Call Ended", "Dunk Bucked You $850")
+                let then = rest.iter().take(2).map(|&i| out[i].text.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()).collect::<Vec<_>>().join(" ");
+                let another = known(next.trim_end_matches(mark)) || ["bucked you", "call ended", "incoming call", "new contact", "new message"].contains(&then.as_str()) || then == "dialing" || then == "call";
+                if sep.contains(',') {
+                    tint && names_on && capital && !called && !another
+                } else if tint && names_on && !called && (capital || Some(row) == top) {
+                    true
+                } else {
+                    lately(&name) && Some(row) == top && capital && !called && !another
+                }
+            };
+            if yes {
+                out[idx[n - 1]].text = format!("{bare}:");
+                if alone {
+                    gone.push(idx[n]);
+                }
+            }
+            break;
+        }
+    }
+    if !gone.is_empty() {
+        out = out.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, w)| w).collect();
+    }
+    out
+}
+
+/// The colour of a name drawn in one of its own: the brightest letter pixels of the name against those of the words
+/// after it; None for a white one, or a whole line of that colour.
+fn name_tint(crop: &Crop, name_rects: &[(u32, u32, u32, u32)], rest_rects: &[(u32, u32, u32, u32)]) -> Option<(i32, i32, i32)> {
     let letters = |rects: &[(u32, u32, u32, u32)]| -> Option<(i32, i32, i32)> {
         let mut px: Vec<(i32, i32, i32)> = Vec::new();
         for &(x0, y0, w, h) in rects {
@@ -1938,12 +2036,12 @@ pub fn name_color(crop: &Crop, words: &[Word]) -> Option<(String, String)> {
         };
         Some((med(|p| p.0), med(|p| p.1), med(|p| p.2)))
     };
-    let name = letters(&[name_rect])?;
+    let name = letters(name_rects)?;
     let chroma = name.0.max(name.1).max(name.2) - name.0.min(name.1).min(name.2);
     if chroma < 22 {
         return None; // white or grey: not a coloured name
     }
-    if let Some(other) = letters(&rest.iter().map(|w| w.rect).collect::<Vec<_>>()) {
+    if let Some(other) = letters(rest_rects) {
         // (tinted against the words after it: Peggy's pale green 211,232,201 against 220,220,218)
         let other_chroma = other.0.max(other.1).max(other.2) - other.0.min(other.1).min(other.2);
         let diff = (name.0 - other.0).abs().max((name.1 - other.1).abs()).max((name.2 - other.2).abs());
@@ -1951,7 +2049,7 @@ pub fn name_color(crop: &Crop, words: &[Word]) -> Option<(String, String)> {
             return None; // the whole line is that colour: not a name of its own
         }
     }
-    Some((name_text, format!("#{:02x}{:02x}{:02x}", name.0, name.1, name.2)))
+    Some(name)
 }
 
 // ------------------------------------------------------------------------------------- button icons
@@ -2874,5 +2972,81 @@ mod centered_tests {
     fn text_only_at_the_side_is_not_a_subtitle() {
         let ws = vec![w("Browse", 1400, 10, 90)];
         assert!(centered_words(&ws, 192.0, 1920.0).is_empty());
+    }
+
+    /// Rows of words as the OCR gives them, the first `tinted` words of each row drawn yellow, the rest white.
+    fn colon_case(rows: &[&str], tinted: usize, names_on: bool, lately: &[&str]) -> String {
+        let (w0, h0) = (1200u32, 200u32);
+        let mut crop = Crop { w: w0, h: h0, rgba: vec![20; (w0 * h0 * 4) as usize] };
+        let mut ws = Vec::new();
+        for (l, row) in rows.iter().enumerate() {
+            let mut x = 20;
+            for (i, t) in row.split(' ').enumerate() {
+                let (wd, y) = (t.chars().count() as u32 * 12, 20 + l as u32 * 50);
+                let c: [u8; 3] = if i < tinted { [240, 200, 90] } else { [235, 235, 235] };
+                for yy in y..y + 20 {
+                    for xx in (x..x + wd).filter(|v| v % 3 == 0) {
+                        let at = ((yy * w0 + xx) * 4) as usize;
+                        crop.rgba[at..at + 3].copy_from_slice(&c);
+                    }
+                }
+                ws.push(Word { text: t.into(), rect: (x, y, wd, 20), line: l as u32 });
+                x += wd + 10;
+            }
+        }
+        let got = restore_name_colons(Some(&crop), ws, &|n| crate::speaker::is_known(n), names_on, &|n| lately.contains(&n));
+        clean(&got)
+    }
+
+    #[test]
+    fn a_lost_colon_comes_back_after_a_speaker() {
+        let d = &["Dunk", "Lucia", "Dre'Quan"][..];
+        // no colour seen: the name read with its colon lately, a capital after it
+        for (read, want) in [
+            ("Dunk Later.", "Dunk: Later."),
+            ("Dunk Whoa.", "Dunk: Whoa."),
+            ("Dunk. But, the good news is,", "Dunk: But, the good news is,"),
+            ("Dunk; Later.", "Dunk: Later."),
+            ("Dunk : Later.", "Dunk: Later."),
+            ("Dunk When the homies saw the seals those boxes, yo.", "Dunk: When the homies saw the seals those boxes, yo."),
+            ("Dunk: Later.", "Dunk: Later."),
+        ] {
+            assert_eq!(colon_case(&[read], 0, true, d), want);
+        }
+        // the name in its colour: before a small letter too, and never read before
+        assert_eq!(colon_case(&["Dunk drop the trailer and l get you paid."], 1, true, &[]), "Dunk: drop the trailer and l get you paid.");
+        assert_eq!(colon_case(&["Dunk, That's how I do it"], 1, true, &[]), "Dunk: That's how I do it");
+        // ";" : also with nothing read before
+        assert_eq!(colon_case(&["Lucia; What?"], 0, false, &[]), "Lucia: What?");
+    }
+
+    #[test]
+    fn a_name_in_the_sentence_stays_one() {
+        let d = &["Dunk", "Lucia", "Jason"][..];
+        for read in [
+            "Dunk, you're good. You've helped me enough.",
+            "Dunk, if you go back in there, those Kolts will kill you,",
+            "Dunk! Let's go!",
+            "Dunk will pay what little he can",
+            "Dunk's trailer is over there",
+            "Lucia and Jason check out an antique store",
+            "Jason Lucia",
+            "Lucia Jason, wait!",
+            "Follow Dunk",
+            "Everyone Down on the floor!",
+            "Man I hate this job",
+            "Dunk?",
+            "Dunk Call Ended",
+            "Dunk Bucked You $850",
+            "Dunk Incoming Call...",
+        ] {
+            assert_eq!(colon_case(&[read], 0, true, d), read);
+        }
+        // not read with its colon lately (Speaker Names off): nothing changes
+        assert_eq!(colon_case(&["Dunk Later."], 0, false, &[]), "Dunk Later.");
+        // the second row of a line, a name starting it
+        assert_eq!(colon_case(&["Lucia: I told you about", "Dunk He's a good guy"], 0, true, d), "Lucia: I told you about Dunk He's a good guy");
+        // in its colour but said to: "Dunk, you're good." keeps its comma
+        assert_eq!(colon_case(&["Dunk, you're good."], 1, true, d), "Dunk, you're good.");
     }
 }

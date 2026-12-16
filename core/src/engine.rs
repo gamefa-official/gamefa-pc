@@ -2663,6 +2663,17 @@ impl Reader {
                         }
                         words = lifted;
                     }
+                    // (Gamefa: a speaker's colon the OCR lost put back: see restore_name_colons)
+                    if c.game() == "gta6" {
+                        // (by the colons really read, not the ones put back; kept ten minutes)
+                        let mut read = NAMES_READ.lock().unwrap();
+                        read.retain(|(_, t)| now.saturating_duration_since(*t) < Duration::from_secs(600));
+                        if let Some(n) = ocr::split_name(&ocr::clean(&words)).map(|(n, _)| n.trim_end_matches(':').to_string()).filter(|n| speaker::is_known(n)) {
+                            read.retain(|(m, _)| *m != n);
+                            read.push((n, now));
+                        }
+                        words = ocr::restore_name_colons(crop.as_ref(), words, &|n| speaker::is_known(n), !read.is_empty(), &|n| read.iter().any(|(m, _)| m == n));
+                    }
                     text = ocr::clean(&words);
                     let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
                     lines_now = (0..n).map(|l| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>())).collect();
@@ -4044,6 +4055,9 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         }
     }
 }
+
+/// The speakers whose names were read with their colon in the subtitles lately, and when (the game's Speaker Names on).
+static NAMES_READ: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// The speaker last named in front of a line, and when: a garbled name nothing else is known for
 /// is taken for them (the same conversation going on).
