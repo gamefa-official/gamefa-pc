@@ -13,6 +13,9 @@ use crate::config::Config;
 #[cfg_attr(windows, path = "capture_windows.rs")]
 #[cfg_attr(not(windows), path = "capture_xcap.rs")]
 mod platform;
+#[cfg(windows)]
+#[path = "print_window.rs"]
+mod print_window;
 /// Prefix that marks a whole screen (not a window) in the config's source and overlay fields.
 pub const SCREEN_PREFIX: &str = "screen:";
 
@@ -58,6 +61,9 @@ pub struct Shared {
     /// The source is read from the screen's pixels (the compatibility capture, where Windows Graphics
     /// Capture can't start): the overlays keep out of screen captures too, for the same reason.
     pub compat_capture: std::sync::atomic::AtomicBool,
+    /// Gamefa: how the window is read now, and whether Windows keeps the overlays out of screen captures (support's report).
+    pub capture_how: Mutex<String>,
+    pub overlay_hide: Mutex<String>,
     /// The virtual camera's state for the Show on tab ("" while it's off).
     pub vcam_status: Mutex<String>,
     /// The capture card's sound: what it's doing ("" while it's off or there's no card).
@@ -305,6 +311,9 @@ impl Shared {
         self.frame.lock().unwrap().clone()
     }
     /// Time for the next full frame (the one text is read from)?
+    pub fn set_capture_how(&self, how: &str) {
+        *self.capture_how.lock().unwrap_or_else(|e| e.into_inner()) = how.into();
+    }
     pub fn full_due(&self, last: Instant) -> bool {
         last.elapsed() >= Duration::from_millis(self.capture_ms.load(Ordering::Relaxed).max(15))
     }

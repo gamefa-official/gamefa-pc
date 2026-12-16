@@ -1,0 +1,23 @@
+# The game window's own picture without what lies over it (src-tauri/src/print_window.rs), tried on real Windows. By hand.
+name: Gamefa capture check
+on:
+  workflow_dispatch:
+  push:
+    branches: [vi-205]
+    paths: ['src-tauri/src/print_window.rs', 'tools/capture-check/**']
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: cargo test --release
+        working-directory: tools/capture-check
+      - run: cargo run --release
+        working-directory: tools/capture-check

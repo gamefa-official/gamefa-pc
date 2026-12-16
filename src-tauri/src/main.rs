@@ -919,6 +919,7 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             // (0.2.21: what the game's frame drops can come from)
             "load": { "capture_fps": c.capture_fps, "interval_ms": c.interval_ms, "cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
                 "frame": state.shared.latest().map(|f| format!("{}x{}", f.w, f.h)), "compat_capture": state.shared.compat_capture.load(std::sync::atomic::Ordering::Relaxed),
+                "capture_how": state.shared.capture_how.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_hide": state.shared.overlay_hide.lock().map(|s| s.clone()).unwrap_or_default(),
                 "pages": c.profile_opts.more.iter().filter(|(_, on)| **on).map(|(k, _)| k.clone()).collect::<Vec<_>>() },
             "os": sysinfo_line(),
         })

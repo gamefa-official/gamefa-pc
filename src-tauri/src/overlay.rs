@@ -137,11 +137,16 @@ pub fn position_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared
         // (a screen as the source: the overlays don't show up in screen captures, so the app never
         // reads its own Arabic back)
         let hide_from_capture = shared.reading_screen.load(Ordering::Relaxed) || shared.compat_capture.load(Ordering::Relaxed);
-        if hide_from_capture != hidden_from_capture {
+        // (Gamefa, F167: looked at again now and then, and Windows' answer kept for support: it was taken for granted)
+        if hide_from_capture != hidden_from_capture || (hide_from_capture && tick % 13 == 0) {
+            let first = hide_from_capture != hidden_from_capture;
             hidden_from_capture = hide_from_capture;
             for (label, win) in app.webview_windows() {
-                if label.starts_with("ov-") {
+                if label.starts_with("ov-") && (first || !win_ops::hidden_from_capture(&win)) {
                     let _ = win.set_content_protected(hide_from_capture);
+                    if hide_from_capture {
+                        *shared.overlay_hide.lock().unwrap_or_else(|e| e.into_inner()) = win_ops::hide_answer(&win);
+                    }
                 }
             }
         }
@@ -252,6 +257,23 @@ mod win_ops {
         win.hwnd().ok().map(|h| HWND(h.0 as *mut _))
     }
 
+    /// Windows keeps this overlay out of screen captures (WDA_EXCLUDEFROMCAPTURE, Windows 10 2004 on).
+    pub fn hidden_from_capture(win: &tauri::WebviewWindow) -> bool {
+        let Some(h) = hwnd(win) else { return false };
+        let mut a = 0u32;
+        unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowDisplayAffinity(h, &mut a) }.is_ok() && a == 0x11
+    }
+    /// Asked of Windows itself, with its answer.
+    pub fn hide_answer(win: &tauri::WebviewWindow) -> String {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
+        let Some(h) = hwnd(win) else { return "no window".into() };
+        match unsafe { SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE) } {
+            Ok(()) if hidden_from_capture(win) => "hidden".into(),
+            Ok(()) => "said yes, not hidden".into(),
+            Err(e) => format!("refused: {e}"),
+        }
+    }
+
     /// Never take focus from the game, even when shown or clicked.
     pub fn never_focus(win: &tauri::WebviewWindow) {
         if let Some(h) = hwnd(win) {
@@ -290,6 +312,13 @@ mod win_ops {
 /// Linux and macOS: Tauri's own window calls (unfocusable, always on top, click-through once shown).
 #[cfg(not(windows))]
 mod win_ops {
+    pub fn hidden_from_capture(_win: &tauri::WebviewWindow) -> bool {
+        true
+    }
+    pub fn hide_answer(_win: &tauri::WebviewWindow) -> String {
+        String::new()
+    }
+
     pub fn never_focus(win: &tauri::WebviewWindow) {
         let _ = win.set_focusable(false);
     }

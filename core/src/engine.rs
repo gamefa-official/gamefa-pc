@@ -5315,8 +5315,15 @@ fn drop_frame_letters(mut words: Vec<ocr::Word>) -> Vec<ocr::Word> {
 /// leftovers of the reading: a lone lowercase Latin piece of 1-3 letters at a line's start or end ("er" of "later"), and
 /// the "@" / "©" / "®" OCR makes of a button icon. Only in Persian text: English lines are as read.
 /// Gamefa: a translation with no Persian (or Arabic) letter in it, several English words: not translated.
-fn still_english(segs: &Segments) -> bool {
+pub(crate) fn still_english(segs: &Segments) -> bool {
     let t: String = segs.iter().filter(|(_, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:"))).map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+    english_text(&t)
+}
+
+/// `still_english` of a plain text.
+pub(crate) fn english_text(t: &str) -> bool {
+    // (F166: the speaker's name is in Persian whatever became of the line: only what's said is looked at)
+    let t = t.split_once(':').filter(|(n, _)| n.chars().count() <= 30).map_or(t, |(_, said)| said);
     !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count() >= 3
 }
 
@@ -5392,6 +5399,8 @@ mod gamefa_tidy_tests {
         use super::{ps5_menu_words, same_words, still_english};
         let s = |t: &str| vec![(t.to_string(), None)];
         assert!(still_english(&s("Vicki, Jason, Lucia thanks again for everythin... Donnie L mk how it goes Messages")));
+        assert!(still_english(&[("هلیفکس:".to_string(), Some("#8ceeff".into())), (" I intend to what's what for you and let you know.".to_string(), None)].to_vec()));
+        assert!(!still_english(&s("لوسیا: اوه لعنتی")));
         assert!(!still_english(&s("ویکی، thanks again for everything")) && !still_english(&s("OK")) && !still_english(&s("GTA$ 500")));
         let lucia = "Lucia Hey man, we're in Vice now, let us know if you've got anything cooking.";
         assert!(same_words(lucia, "Hey man, we're in Vice now, let us know if you've got anything cooking."));

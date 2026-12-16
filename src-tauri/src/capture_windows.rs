@@ -31,13 +31,15 @@ pub struct WindowCapture(CaptureMethod);
 enum CaptureMethod {
     Native(CaptureControl<Handler, BoxError>),
     Gdi { stop: Arc<AtomicBool>, thread: Option<JoinHandle<()>>, shared: Arc<Shared> },
+    /// the window's own picture (`start_own`)
+    Own { stop: Arc<AtomicBool>, thread: Option<JoinHandle<()>> },
 }
 
 impl WindowCapture {
     pub fn is_finished(&self) -> bool {
         match &self.0 {
             CaptureMethod::Native(c) => c.is_finished(),
-            CaptureMethod::Gdi { thread, .. } => thread.as_ref().is_none_or(JoinHandle::is_finished),
+            CaptureMethod::Gdi { thread, .. } | CaptureMethod::Own { thread, .. } => thread.as_ref().is_none_or(JoinHandle::is_finished),
         }
     }
     /// Read from the screen's pixels (the compatibility capture), not by Windows Graphics Capture.
@@ -48,6 +50,12 @@ impl WindowCapture {
         match self.0 {
             CaptureMethod::Native(c) => {
                 let _ = c.stop();
+            }
+            CaptureMethod::Own { stop, thread } => {
+                stop.store(true, Ordering::Relaxed);
+                if let Some(thread) = thread {
+                    let _ = thread.join();
+                }
             }
             CaptureMethod::Gdi { stop, thread, shared } => {
                 stop.store(true, Ordering::Relaxed);
@@ -121,6 +129,63 @@ fn start_gdi(
     Ok(WindowCapture(CaptureMethod::Gdi { stop, thread: Some(thread), shared }))
 }
 
+/// The window's own picture (print_window) came black or stood still on this PC: not used again until the app is restarted.
+static OWN_PICTURE_BAD: AtomicBool = AtomicBool::new(false);
+
+/// The window's own picture, drawn by Windows without what lies over it (print_window): where Windows Graphics Capture would
+/// put its yellow frame round the game (Windows 10) or can't start. The app's Persian over the game is never in it.
+fn start_own(shared: Arc<Shared>, hwnd: isize) -> anyhow::Result<WindowCapture> {
+    let mut reader = super::print_window::Reader::new(hwnd);
+    if let Some((w, h, first)) = reader.read() {
+        shared.put_preview(shrink(&first, w, h, w as usize * 4, false));
+        shared.put_full(w, h, first);
+    } else if client_rect(hwnd).is_some() {
+        anyhow::bail!("PrintWindow gave nothing");
+    }
+    shared.set_capture_how("the window's own picture");
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, s) = (stop.clone(), shared.clone());
+    let thread = std::thread::Builder::new().name("gamefa-window-picture".to_string()).spawn(move || {
+        let (mut last_full, mut last_preview, mut looked) = (Instant::now(), Instant::now(), Instant::now());
+        let mut health = super::print_window::Health::default();
+        while !stopped.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(12));
+            if !unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() } {
+                break;
+            }
+            let (full, preview) = (s.full_due(last_full), s.preview_due(last_preview));
+            if !full && !preview {
+                continue;
+            }
+            let Some((w, h, rgba)) = reader.read() else {
+                last_full = Instant::now(); // (minimised: asked again at the next turn, not every 12 ms)
+                continue;
+            };
+            if looked.elapsed() > Duration::from_secs(2) {
+                looked = Instant::now();
+                if let Some((x, y, cw, ch)) = focused_client_rect(hwnd).filter(|r| (r.2 as u32, r.3 as u32) == (w, h)) {
+                    let screen: Option<Vec<Vec<u8>>> = super::print_window::ROWS.iter().map(|r| grab_screen_region(x, y + ((ch as f64 * r) as i32).min(ch - 1), cw, 1)).collect();
+                    if screen.is_some_and(|rows| health.look(super::print_window::rows_of(&rgba, w, h), rows.concat())) {
+                        // (the manager starts again: with Windows' frame, else from the screen)
+                        OWN_PICTURE_BAD.store(true, Ordering::Relaxed);
+                        s.set_status("The window's own picture is black or stands still: another way".to_string());
+                        break;
+                    }
+                }
+            }
+            if preview {
+                s.put_preview(shrink(&rgba, w, h, w as usize * 4, false));
+                last_preview = Instant::now();
+            }
+            if full {
+                s.put_full(w, h, rgba);
+                last_full = Instant::now();
+            }
+        }
+    })?;
+    Ok(WindowCapture(CaptureMethod::Own { stop, thread: Some(thread) }))
+}
+
 /// Ask Windows once for capture without its yellow border round the captured window or screen:
 /// `IsBorderRequired` = false (Windows 11) only takes the border away for an app that asked for
 /// borderless capture (`GraphicsCaptureAccess`; a desktop app like this one is allowed without a
@@ -159,7 +224,8 @@ pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowC
     // Hide the yellow capture border where Windows allows it (`border_settings`); fall back if refused.
     // Gamefa PC 0.1.19 (owner 2026-11-23, picture F008): gamefa-chiaki's window is never captured with a frame (read
     // from the screen instead, below), until the PS5 is in the app (checklist W3).
-    let frameless_only = title.contains("chiaki-ng:gamefa");
+    // (0.2.23, F167: its own picture first, see print_window; the frame only when the graphics driver gives none of it)
+    let frameless_only = title.contains("chiaki-ng:gamefa") && !OWN_PICTURE_BAD.load(Ordering::Relaxed);
     let mut last_err = String::new();
     for (border, framed) in border_settings().into_iter().zip([false, true]) {
         if framed && frameless_only {
@@ -176,7 +242,10 @@ pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowC
             (shared.clone(), hdr),
         );
         match Handler::start_free_threaded(settings) {
-            Ok(c) => return Ok((WindowCapture(CaptureMethod::Native(c)), hwnd)),
+            Ok(c) => {
+                shared.set_capture_how(if framed { "windows capture, framed" } else { "windows capture" });
+                return Ok((WindowCapture(CaptureMethod::Native(c)), hwnd));
+            }
             Err(e) => last_err = format!("Capture failed: {e}"),
         }
     }
@@ -184,6 +253,13 @@ pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowC
     // fallback rather than displaying ItemConvertFailed forever.
     eprintln!("VI Translator: native window capture failed for {title:?}: {last_err}; trying GDI");
     let alive = move || unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(HWND(hwnd as *mut _))).as_bool() };
+    if !OWN_PICTURE_BAD.load(Ordering::Relaxed) {
+        match start_own(shared.clone(), hwnd) {
+            Ok(c) => return Ok((c, hwnd)),
+            Err(e) => eprintln!("VI Translator: the window's own picture: {e:#}"),
+        }
+    }
+    shared.set_capture_how("screen");
     // (only while it's the window in front: what covers it is never read)
     match start_gdi(shared, alive, move || focused_client_rect(hwnd)) {
         Ok(c) => Ok((c, hwnd)),

@@ -510,6 +510,10 @@ impl Memory {
         let kind = format!("memory/{lang}");
         let mut map: HashMap<String, Entry> = HashMap::new();
         let add = |e: Entry, map: &mut HashMap<String, Entry>| {
+            // (Gamefa, F166: an English line once kept as its own translation: not known, asked again)
+            if !trusted(&e.source) && crate::engine::english_text(&e.ar) {
+                return;
+            }
             // later lines win unless a better source is already there
             let keep_old = map.get(&e.en).is_some_and(|old: &Entry| rank(&old.source) > rank(&e.source));
             if !keep_old {
@@ -1116,6 +1120,9 @@ impl Memory {
             return;
         }
         if self.map.get(&key).is_some_and(|old| rank(&old.source) > rank(source)) {
+            return;
+        }
+        if !trusted(source) && crate::engine::still_english(segs) {
             return;
         }
         // (a machine translation of a reading a reviewed line is near: not kept. Kept, it was found
