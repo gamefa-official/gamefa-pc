@@ -34,6 +34,26 @@
     }
     return prev[y.length] <= n / 6;
   }
+  // 0.2.23 (owner 2026-12-16: "the dialogues must not come twice either"): the same line with some words not read the first
+  // time, or read with the next words: nearly all the words of the shorter one, in their order, in the longer one, and the
+  // shorter at least 60% of it; or the very same Persian.
+  const bodyOf = (s) => { const c = s.slice(0, 48).indexOf(": "); return c >= 0 ? s.slice(c + 2) : s; };
+  const wordsOf = (s) => bodyOf(s).toLowerCase().replace(/[‘’']/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  function partOf(a, b) {
+    let x = wordsOf(a), y = wordsOf(b);
+    const size = (w) => w.join("").length;
+    if (size(x) > size(y)) [x, y] = [y, x];
+    if (x.length < 3 || size(x) < 10 || size(x) < 0.6 * size(y)) return false;
+    let row = new Array(y.length + 1).fill(0); // the longest run of words the two share, in order
+    for (const w of x) {
+      const next = [0];
+      for (let j = 1; j <= y.length; j++) next[j] = w === y[j - 1] ? row[j - 1] + 1 : Math.max(row[j], next[j - 1]);
+      row = next;
+    }
+    return row[y.length] >= 0.85 * x.length;
+  }
+  const faOf = (s) => bodyOf(s).replace(/[^\u0621-\u06ff0-9]+/g, "");
+  const sameLine = (a, b) => similar(a.en, b.en) || partOf(a.en, b.en) || (faOf(a.fa).length >= 8 && faOf(a.fa) === faOf(b.fa));
   // a name and a colon near the start ("Jason: …", "EESAME Jason: …", "Kolt & Associates: …")
   const NAMED = /^.{1,46}?[A-Za-z]:\s/;
 
@@ -57,7 +77,7 @@
   }
 
   const queue = []; // {en, fa, at, state: "asking" | "ready" | "failed", url, asked}
-  const said = []; // [english, when] of the last 30 s
+  const said = []; // {en, fa, at, named} of the last 30 s
   let player = null;
   let curAt = 0; // when the line now spoken appeared
   let curRate = 1;
@@ -177,8 +197,10 @@
     // message notices, the cards or the tips (as Android's GameAreas)
     if (["help", "instructions", "__screen_reason", "phone", "notices", "mission_card", "car_card"].includes(ev.area)) return;
     const ens = linesOf(ev.en_segments), fas = linesOf(ev.segments);
-    if (ens.length > 1 && ens.length === fas.length) {
-      ens.forEach((en, i) => heard(en, fas[i]));
+    if (ens.length > 1) {
+      // (0.2.23: not as many Persian lines as English ones: the whole block was said as one, the lines already said too;
+      // now each line by its own name, its Persian the server's)
+      ens.forEach((en, i) => heard(en, ens.length === fas.length ? fas[i] : null));
     } else {
       heard(String(ev.en), textOf(ev.segments).trim());
     }
@@ -190,17 +212,19 @@
     return c >= 0 && en.slice(0, c).toUpperCase().split(/[^A-Z]+/).some((w) => NO_DUB.has(w));
   }
   function heard(en, fa) {
-    if (!en || !/[؀-ۿ]/.test(fa)) return;
+    if (!en || (fa !== null && !/[؀-ۿ]/.test(fa))) return;
+    fa = fa || "";
     const now = Date.now();
     if (!similar(newestText, en)) {
       newestText = en;
       newestAt = now;
     }
     // (the game shows a line for seconds and it is read again, sometimes a letter different: once)
-    while (said.length && now - said[0][1] > 30000) said.shift();
-    if (said.some((x) => similar(x[0], en))) return;
-    said.push([en, now]);
     const named = NAMED.test(en) && !languageTag(en);
+    while (said.length && now - said[0].at > 30000) said.shift();
+    // (read without its name's colon first, it had no voice: with the name it is said)
+    if (said.some((x) => (x.named || !named) && sameLine(x, { en, fa }))) return;
+    said.push({ en, fa, at: now, named });
     countNames(en, named);
     if (!named) return;
     // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said

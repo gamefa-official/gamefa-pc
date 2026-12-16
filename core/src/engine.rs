@@ -951,6 +951,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                             keepers.remove(&area);
                         }
                         gamefa_tidy(&mut ev.segments);
+                        one_of_each(&mut ev.segments, &mut ev.en_segments);
                         // (Gamefa, F161: a line the translator gave back in English: the same English over the game's: not shown)
                         if ev.error.is_none() && still_english(&ev.segments) {
                             ev.segments.clear();
@@ -5327,6 +5328,35 @@ pub(crate) fn english_text(t: &str) -> bool {
     !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count() >= 3
 }
 
+/// Gamefa (owner 2026-12-16: "the dialogues must not come twice either"): a line up twice in one block, the same Persian
+/// under itself (a line read in two ways across two parts of the picture): once. A short one ("نه!") may well be said twice.
+fn one_of_each(segs: &mut Segments, en: &mut Segments) {
+    let lines = |s: &Segments| -> Vec<Segments> {
+        let mut out: Vec<Segments> = vec![Vec::new()];
+        for x in s {
+            if x.0 == "\n" && x.1.is_none() {
+                out.push(Vec::new());
+            } else {
+                out.last_mut().unwrap().push(x.clone());
+            }
+        }
+        out
+    };
+    let key = |l: &Segments| l.iter().filter(|(_, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:"))).flat_map(|(t, _)| t.chars()).filter(|c| c.is_alphanumeric()).collect::<String>();
+    let all = lines(segs);
+    let keys: Vec<String> = all.iter().map(key).collect();
+    let keep: Vec<bool> = keys.iter().enumerate().map(|(i, k)| k.chars().count() < 10 || !keys[..i].contains(k)).collect();
+    if keep.iter().all(|k| *k) {
+        return;
+    }
+    let only = |all: Vec<Segments>| all.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(l, _)| l).collect::<Vec<_>>().join(&("\n".to_string(), None));
+    let en_all = lines(en);
+    if en_all.len() == all.len() {
+        *en = only(en_all);
+    }
+    *segs = only(all);
+}
+
 /// Gamefa, F164: one reading's words are mostly the other's (a name or a word more or less).
 fn same_words(a: &str, b: &str) -> bool {
     let set = |s: &str| -> std::collections::HashSet<String> {
@@ -5393,6 +5423,16 @@ mod gamefa_tidy_tests {
         let mut s: Vec<(String, Option<String>)> = v.iter().map(|t| (t.to_string(), None)).collect();
         gamefa_tidy(&mut s);
         s.into_iter().map(|x| x.0).collect()
+    }
+    #[test]
+    fn a_line_once_in_its_block() {
+        let s = |t: &[&str]| t.iter().map(|t| (t.to_string(), None)).collect::<crate::translate::Segments>();
+        let (mut fa, mut en) = (s(&["جیسون: ", "بهترین لحظه‌م نبود", "\n", "لوسیا: باشه", "\n", "جیسون: بهترین لحظه‌م نبود."]), s(&["Jason: That wasn't my finest hour", "\n", "Lucia: Okay", "\n", "Jason: That wasnt my finest hour."]));
+        super::one_of_each(&mut fa, &mut en);
+        assert_eq!((fa, en), (s(&["جیسون: ", "بهترین لحظه‌م نبود", "\n", "لوسیا: باشه"]), s(&["Jason: That wasn't my finest hour", "\n", "Lucia: Okay"])));
+        let (mut fa, mut en) = (s(&["نه!", "\n", "نه!"]), s(&["No!", "\n", "No!"]));
+        super::one_of_each(&mut fa, &mut en);
+        assert_eq!(fa.len(), 3);
     }
     #[test]
     fn one_text_one_translation() {
