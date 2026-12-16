@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [vi-205]
-    paths: ['src-tauri/src/print_window.rs', 'tools/capture-check/**']
+    paths: ['src-tauri/src/print_window.rs', 'src-tauri/src/awake.rs', 'tools/capture-check/**']
 permissions:
   contents: read
 jobs:
@@ -19,5 +19,12 @@ jobs:
       - uses: actions/checkout@v5
       - run: cargo test --release
         working-directory: tools/capture-check
-      - run: cargo run --release
+      - run: cargo run --release --bin capture-check
+        working-directory: tools/capture-check
+      # a screen saver after one minute: it comes without awake.rs, and not with it
+      - run: |
+          Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name 'SCRNSAVE.EXE' -Value "$env:SystemRoot\System32\scrnsave.scr"
+          Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name ScreenSaveActive -Value 1
+          cargo run --release --bin awake-check
+          exit $LASTEXITCODE
         working-directory: tools/capture-check

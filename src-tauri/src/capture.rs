@@ -14,6 +14,9 @@ use crate::config::Config;
 #[cfg_attr(not(windows), path = "capture_xcap.rs")]
 mod platform;
 #[cfg(windows)]
+#[path = "awake.rs"]
+mod awake;
+#[cfg(windows)]
 #[path = "print_window.rs"]
 mod print_window;
 /// Prefix that marks a whole screen (not a window) in the config's source and overlay fields.
@@ -535,6 +538,8 @@ pub fn run_manager(shared: Arc<Shared>, cfg: Arc<Mutex<Config>>) {
     let mut video: Option<(String, crate::video_source::VideoCapture)> = None;
     #[cfg(target_os = "macos")]
     let (mut awake, mut pictured) = (None, (0u64, None::<Instant>));
+    #[cfg(windows)]
+    let (mut awake, mut pictured, mut texted) = (awake::Awake::default(), (0u64, None::<Instant>), None::<Instant>);
     loop {
         let (want, obs_port, obs_password, source_crop, overlay_window, overlay_crop, picture_4k) = {
             let c = cfg.lock().unwrap();
@@ -555,6 +560,26 @@ pub fn run_manager(shared: Arc<Shared>, cfg: Arc<Mutex<Config>>) {
             keep_awake(pictured.1.is_some_and(|t| t.elapsed() < Duration::from_secs(60)), &mut awake);
         }
         let screen = want.strip_prefix(SCREEN_PREFIX).map(str::to_string);
+        #[cfg(windows)]
+        {
+            let seq = shared.seq.load(Ordering::Relaxed);
+            if seq != pictured.0 {
+                pictured = (seq, Some(Instant::now()));
+            }
+            if !shared.on_screen.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                texted = Some(Instant::now());
+            }
+            let within = |t: Option<Instant>, secs: u64| t.is_some_and(|t| t.elapsed() < Duration::from_secs(secs));
+            // (a game page that stands still sends no new picture: its window in front is enough)
+            let hwnd = shared.hwnd.load(Ordering::Relaxed);
+            let playing = if screen.is_some() {
+                // a whole screen as the source always moves (its clock): playing while the game's text is read on it
+                within(texted, 600)
+            } else {
+                within(pictured.1, 60) || (hwnd != 0 && platform::foreground_window() == hwnd)
+            };
+            awake.set(playing);
+        }
         let is_window = !want.starts_with(crate::obs::PREFIX) && !want.starts_with(crate::device::PREFIX) && !want.starts_with(crate::ps5::PREFIX)
             && !want.starts_with(crate::xbox_native::PREFIX) && !want.starts_with(crate::video_source::PREFIX);
         shared.reading_screen.store(screen.is_some(), Ordering::Relaxed);
