@@ -1227,6 +1227,9 @@ fn gamefa_above_subtitles(a: &mut Area) {
     a.out_halign = "center".into();
 }
 
+/// Where the mission line's Persian at the top of the picture ends (two lines of it).
+const MISSION_BOTTOM: f64 = 0.13;
+
 /// The height of GTA VI's top-left instructions area (and the one before `DEFAULTS_VERSION` 3).
 const HELP_H: f64 = 0.30;
 const OLD_HELP_H: f64 = 0.20;
@@ -1771,19 +1774,21 @@ impl Config {
                 look.apply(a, &style);
             }
         }
-        // Gamefa (owner 2026-12-07, F144: "the mission written like the game's own by default, and always under the
-        // subtitles"): GTA VI's bottom instructions' Persian with no box, like the game (white, its words coloured),
-        // right under the subtitles' Persian wherever that is (their place, «بالا / پایین» included)
+        // Gamefa (owner 2026-12-07, F144: "the mission written like the game's own by default"): GTA VI's bottom
+        // instructions' Persian with no box, like the game (white, its words coloured). Its place (owner 2026-12-17:
+        // "its translation at the very top of the screen, so the two never meet"; under the subtitles' Persian before):
+        // a header, centred, clear of the help box on the left; subtitles the player put at the top start under it.
         if active.game == "gta6" {
-            let sub = self.areas.iter().find(|a| a.id == "subtitles").map(|a| (a.out_y + a.out_h).clamp(0.0, 0.93));
-            if let Some(bottom) = sub {
-                for a in self.areas.iter_mut().filter(|a| a.id == "instructions") {
-                    a.placement = "custom".into();
-                    (a.out_x, a.out_y, a.out_w, a.out_h) = (0.10, bottom, 0.80, 0.06);
-                    a.out_valign = "top".into();
-                    a.out_halign = "center".into();
-                    a.background = "none".into();
-                }
+            for a in self.areas.iter_mut().filter(|a| a.id == "instructions") {
+                a.placement = "custom".into();
+                (a.out_x, a.out_y, a.out_w, a.out_h) = (0.15, 0.03, 0.70, 0.10);
+                a.out_valign = "top".into();
+                a.out_halign = "center".into();
+                a.background = "none".into();
+            }
+            for a in self.areas.iter_mut().filter(|a| a.id == "subtitles" && a.placement == "custom") {
+                let top = if a.out_valign == "top" { MISSION_BOTTOM } else { 0.0 };
+                a.out_y = a.out_y.max(top).min((1.0 - a.out_h).max(0.0));
             }
         }
         self.fx_view = self.fx_all();
@@ -2710,6 +2715,20 @@ mod gamefa_look_tests {
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
         assert!((b.out_y - 0.76).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+    }
+
+    #[test]
+    fn the_mission_is_a_header_and_never_meets_the_subtitles() {
+        for (place, shift) in [("", 0), ("game", 0), ("game", 40), ("game", -20), ("middle", 10), ("top", 0), ("top", 40), ("top", -20)] {
+            let mut c = Config::default();
+            c.gamefa_look = Some(GamefaLook { place: place.into(), shift, ..Default::default() });
+            c.normalize();
+            c.normalize();
+            let at = |id: &str| c.areas.iter().find(|a| a.id == id).cloned().expect("area");
+            let (m, s) = (at("instructions"), at("subtitles"));
+            assert_eq!((m.placement.as_str(), m.out_valign.as_str(), m.out_y), ("custom", "top", 0.03));
+            assert!(s.out_y + 1e-9 >= m.out_y + m.out_h, "{place} {shift}: {}", s.out_y);
+        }
     }
 
     #[test]

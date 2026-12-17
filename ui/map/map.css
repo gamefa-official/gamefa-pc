@@ -17,11 +17,41 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 #mapview, #map { position: fixed; inset: 0; }
 #map { background: #2890b0; }
 #top { position: fixed; top: 8px; left: 8px; right: 8px; display: flex; gap: 6px; z-index: 1000; }
-#top input { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
-#top button, #top input { box-shadow: 0 2px 8px #0008; }
-#results { position: fixed; top: 54px; left: 8px; right: 8px; max-height: 45vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; z-index: 1001; }
-#results div { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+/* (owner 2026-12-17) the bar: a picture and its word, all the same size, big enough to tap */
+#top .gap { flex: 1; }
+#top button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; flex: 0 1 62px; min-width: 0; height: 52px; padding: 4px 2px; border-radius: 13px; box-shadow: 0 2px 8px #0008; cursor: pointer; }
+#top button span { font-size: 11.5px; line-height: 1.3; white-space: nowrap; }
+#top button:active { background: #2a303a; }
+#top svg, .pad svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#top svg { width: 24px; height: 24px; flex: none; }
+#open-cheats svg { color: #ff5d76; } #open-troph svg { color: #f2c53d; } #open-dl svg { color: #58c99a; } #open-q svg { color: #7db7ff; }
+/* the search, a popup over the map */
+#find { position: fixed; inset: 0; background: #000a; z-index: 1004; display: flex; justify-content: center; align-items: flex-start; padding: 10px; }
+#find-box { width: 100%; max-width: 560px; max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: 0 10px 40px #000c; }
+#q, #cheats-q { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font-size: 16px; outline: none; }
+#q:focus, #cheats-q:focus { border-color: var(--red); }
+#q { margin: 12px 12px 8px; }
+#results { overflow: auto; padding: 0 12px 12px; }
+#results button { display: block; width: 100%; text-align: right; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 11px 4px; cursor: pointer; }
+#results b { display: block; text-align: right; }
 #results small { color: var(--muted); display: block; }
+/* the cheat codes */
+#cheats { position: fixed; top: 0; bottom: 0; right: 0; width: min(420px, 92vw); border-left: 1px solid var(--line); background: var(--panel); z-index: 1002; display: flex; flex-direction: column; }
+#cheats-body { overflow: auto; padding: 12px 14px 40px; }
+#cheats-how { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; }
+#cheats-how summary { cursor: pointer; font-weight: bold; }
+#cheats-how ol { margin: 8px 0 0; padding-right: 20px; line-height: 1.9; font-size: 14px; }
+#cheats-warn { margin: 10px 0; padding: 10px 12px; border-radius: 12px; background: #3a2a12; color: #ffd9a0; line-height: 1.8; font-size: 14px; }
+#cheats-q { width: 100%; }
+#cheats-list h3 { font-size: 16px; margin: 20px 0 2px; }
+.cheat { border-bottom: 1px solid var(--line); padding: 12px 0; }
+.cheat b { font-size: 16px; }
+.cheat .en { color: var(--muted); margin-right: 8px; display: inline-block; }
+.cheat .what { margin: 2px 0 0; font-size: 14px; color: #c9d1dc; }
+.cheat .lock { color: var(--muted); display: block; line-height: 1.7; }
+.pad { display: flex; gap: 4px; margin: 9px 0 7px; justify-content: flex-end; }
+.pad i { flex: 0 1 30px; min-width: 0; aspect-ratio: 1; border-radius: 8px; background: #262d38; border: 1px solid #3a4352; display: grid; place-items: center; }
+.pad svg { width: 18px; height: 18px; stroke-width: 2.6; }
 /* (Gamefa PC: the categories a side panel, the map beside it; the phone's is the whole screen) */
 #cats { position: fixed; top: 0; bottom: 0; right: 0; width: min(360px, 88vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 1002; display: flex; flex-direction: column; }
 .cats-head { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid var(--line); }
@@ -63,7 +93,7 @@ button { background: var(--panel); border: 1px solid var(--line); border-radius:
 #error .err-close { margin-top: 10px; padding: 6px 22px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel-2, #262b35); color: inherit; font: inherit; cursor: pointer; }
 
 /* (owner 2026-12-05) the map still loading: a small ring in the top-left corner, under the bar, out of the way */
-#tload { position: fixed; top: 62px; left: 10px; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.25); border-top-color: #e2223b; z-index: 1001; pointer-events: none; animation: tl .8s linear infinite; }
+#tload { position: fixed; top: 70px; left: 10px; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,.25); border-top-color: #e2223b; z-index: 1001; pointer-events: none; animation: tl .8s linear infinite; }
 #tload[hidden] { display: none; }
 @keyframes tl { to { transform: rotate(360deg); } }
 

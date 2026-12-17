@@ -14,6 +14,7 @@ fn page(name: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match name {
         "" | "index.html" => ("text/html; charset=utf-8", include_bytes!("../../ui/map/index.html")),
         "map.js" => ("application/javascript; charset=utf-8", include_bytes!("../../ui/map/map.js")),
+        "cheats.js" => ("application/javascript; charset=utf-8", include_bytes!("../../ui/map/cheats.js")),
         "map.css" => ("text/css; charset=utf-8", include_bytes!("../../ui/map/map.css")),
         "leaflet.js" => ("application/javascript; charset=utf-8", include_bytes!("../../ui/map/leaflet.js")),
         "leaflet.css" => ("text/css; charset=utf-8", include_bytes!("../../ui/map/leaflet.css")),

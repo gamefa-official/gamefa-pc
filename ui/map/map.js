@@ -149,6 +149,9 @@ function setup() {
   setTimeout(syncTicks, 0);
   $("open-troph").hidden = !(data.trophies && data.trophies.length);
   $("open-dl").hidden = !app;
+  $("open-cheats").hidden = !cheatsOf();
+  $("cheats").hidden = true;
+  findClose();
   $("dl").hidden = true;
   $("troph").hidden = true;
   hideDone = store.get("hidedone." + game, false);
@@ -538,7 +541,8 @@ const norm = (s) => String(s || "").toLowerCase().replace(/[يى]/g, "ی").repla
 function search(q) {
   const r = $("results");
   q = norm(q);
-  if (q.length < 2) { r.hidden = true; return; }
+  r.innerHTML = "";
+  if (q.length < 2) { r.innerHTML = `<p class="muted">دست‌کم دو حرف بنویسید؛ فارسی یا انگلیسی.</p>`; return; }
   const hits = [];
   for (const m of data.markers) {
     const t = types.get(m[3]) || {};
@@ -548,16 +552,14 @@ function search(q) {
       if (hits.length >= 60) break;
     }
   }
-  r.innerHTML = "";
-  if (!hits.length) r.innerHTML = `<div class="muted">چیزی پیدا نشد.</div>`;
+  if (!hits.length) r.innerHTML = `<p class="muted">چیزی پیدا نشد.</p>`;
   for (const m of hits) {
-    const d = document.createElement("div");
+    const d = document.createElement("button");
     d.innerHTML = `<b dir="ltr"></b><small></small>`;
     d.querySelector("b").textContent = m[4];
     d.querySelector("small").textContent = (types.get(m[3]) || {}).fa || "";
     d.onclick = () => {
-      r.hidden = true;
-      $("q").blur();
+      findClose();
       on.add(m[3]);
       store.set("on2." + game, [...on]);
       map.flyTo([m[1], m[2]], Math.max(map.getZoom(), 15));
@@ -566,12 +568,68 @@ function search(q) {
     };
     r.appendChild(d);
   }
-  r.hidden = false;
 }
+function findClose() { clearTimeout(qt); $("q").blur(); $("find").hidden = true; }
+$("open-q").onclick = () => {
+  panels();
+  $("find").hidden = false;
+  search($("q").value);
+  $("q").focus();
+  $("q").select();
+};
+$("close-q").onclick = findClose;
+$("find").onclick = (e) => { if (e.target === $("find")) findClose(); };
+$("q").onkeydown = (e) => { if (e.key === "Escape") findClose(); else if (e.key === "Enter") $("q").blur(); };
+// (one panel at a time)
+function panels() { for (const id of ["cats", "troph", "dl", "cheats"]) $(id).hidden = true; }
+
+// ---- (owner 2026-12-17: "a part for cheat codes, GTA VI's for now"): the codes of the game this map is of
+function cheatsOf() {
+  const g = (MAPS.get(game) || {}).g;
+  return (data && data.cheats) || (g && CHEATS[g.id]) || null;
+}
+const WAY = { U: ["بالا", 0], R: ["راست", 90], D: ["پایین", 180], L: ["چپ", 270] };
+function pad(c) {
+  return [...c].map((w) => `<i><svg viewBox="0 0 24 24" style="transform:rotate(${WAY[w][1]}deg)"><path d="M12 19V5M6 11l6-6 6 6"/></svg></i>`).join("");
+}
+function cheats() {
+  const c = cheatsOf(), list = $("cheats-list"), q = norm($("cheats-q").value);
+  list.innerHTML = "";
+  if (!c) return;
+  const ol = $("cheats-how").querySelector("ol");
+  ol.innerHTML = "";
+  for (const t of c.how || []) { const li = document.createElement("li"); li.textContent = t; ol.appendChild(li); }
+  $("cheats-warn").textContent = c.warn || "";
+  $("cheats-warn").hidden = !c.warn;
+  $("cheats-n").textContent = `${((MAPS.get(game) || {}).g || {}).name || ""}\u200f · ${fa(c.groups.reduce((n, g) => n + g.l.length, 0))} کد`;
+  for (const g of c.groups) {
+    const hits = g.l.filter((x) => !q || norm([x.n, x.e, x.d, g.n].join(" ")).includes(q));
+    if (!hits.length) continue;
+    const h = document.createElement("h3");
+    h.textContent = g.n;
+    list.appendChild(h);
+    for (const x of hits) {
+      const d = document.createElement("div");
+      d.className = "cheat";
+      d.innerHTML = `<b></b><small class="en" dir="ltr"></small><p class="what"></p><div class="pad" dir="ltr" role="img"></div><small class="lock"></small>`;
+      d.querySelector("b").textContent = x.n;
+      d.querySelector(".en").textContent = x.e;
+      if (x.d) d.querySelector(".what").textContent = x.d; else d.querySelector(".what").remove();
+      d.querySelector(".pad").innerHTML = pad(x.c);
+      d.querySelector(".pad").setAttribute("aria-label", [...x.c].map((w) => WAY[w][0]).join("، "));
+      d.querySelector(".lock").textContent = "شرط باز شدن: " + x.u;
+      list.appendChild(d);
+    }
+  }
+  if (!list.firstChild) list.innerHTML = `<p class="muted">کدی با این نام نیست.</p>`;
+}
+$("open-cheats").onclick = () => { panels(); $("cheats-q").value = ""; cheats(); $("cheats").hidden = false; $("cheats-body").scrollTop = 0; };
+$("close-cheats").onclick = () => { $("cheats").hidden = true; };
+$("cheats-q").oninput = () => cheats();
 
 $("back").onclick = () => boxes((MAPS.get(game) || {}).g?.maps ? MAPS.get(game).g : null);
-$("open-cats").onclick = () => { $("troph").hidden = true; $("dl").hidden = true; $("cats").hidden = false; };
-$("open-troph").onclick = () => { $("cats").hidden = true; $("dl").hidden = true; trophies(); $("troph").hidden = false; };
+$("open-cats").onclick = () => { panels(); $("cats").hidden = false; };
+$("open-troph").onclick = () => { panels(); trophies(); $("troph").hidden = false; };
 $("close-troph").onclick = () => { $("troph").hidden = true; };
 
 // ---- (owner 2026-12-05: "the whole map downloadable by whoever wants it, for speed"): every tile of this map, its
@@ -588,6 +646,7 @@ const app = window.GfMapApp ? {
   stop: async () => fetch(`${BASE}dl/stop`),
   drop: async (g) => fetch(`${BASE}dl/drop?g=${g}`),
 } : null;
+let qt = 0;
 let dlTimer = 0, dlSpec = null;
 function tileSpec() {
   const v = data.view, area = map.options.maxBounds, out = [];
@@ -626,7 +685,7 @@ async function dlShow() {
 }
 $("open-dl").onclick = () => {
   if (!app || !map) return;
-  $("cats").hidden = true; $("troph").hidden = true;
+  panels();
   dlSpec = tileSpec();
   $("dl").hidden = false;
   dlShow();
@@ -647,7 +706,6 @@ $("close-cats").onclick = () => { $("cats").hidden = true; };
 $("all-on").onclick = () => { on = new Set(data.types.filter((t) => t.n).map((t) => t.id)); store.set("on2." + game, [...on]); cats(); draw(); };
 $("all-off").onclick = () => { on = new Set(); store.set("on2." + game, []); cats(); redraw(); };
 $("hide-done").onchange = (e) => { hideDone = e.target.checked; store.set("hidedone." + game, hideDone); redraw(); };
-let qt = 0;
 $("q").oninput = (e) => { clearTimeout(qt); qt = setTimeout(() => search(e.target.value), 200); };
 
 // the app's back key: the categories, the card, then the games' boxes; false: the app closes the map
@@ -655,10 +713,11 @@ $("viewer").onclick = () => { $("viewer").hidden = true; };
 window.gfBack = function () {
   if (!$("error").hidden) { $("error").hidden = true; return true; }
   if (!$("viewer").hidden) { $("viewer").hidden = true; return true; }
+  if (!$("find").hidden) { findClose(); return true; }
+  if (!$("cheats").hidden) { $("cheats").hidden = true; return true; }
   if (!$("troph").hidden) { $("troph").hidden = true; return true; }
   if (!$("dl").hidden) { $("dl").hidden = true; return true; }
   if (!$("cats").hidden) { $("cats").hidden = true; return true; }
-  if (!$("results").hidden) { $("results").hidden = true; return true; }
   if (!$("card").hidden) { $("card").hidden = true; return true; }
   if (!$("mapview").hidden) { $("back").onclick(); return true; }
   if (boxesOf) { boxes(); return true; }
