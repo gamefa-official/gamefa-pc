@@ -190,7 +190,8 @@ fn start_own(shared: Arc<Shared>, hwnd: isize) -> anyhow::Result<WindowCapture> 
 /// the Persian over the game blink. Windows older than it, or a picture it can't give (HDR): the next way.
 fn start_remote(shared: Arc<Shared>, hwnd: isize) -> Option<WindowCapture> {
     let mut remote = super::remote_frame::Remote::open()?;
-    let pid = process_of(hwnd);
+    let mut pid = 0;
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) };
     remote.ask(80);
     // (the window is there a moment before its stream)
     let t = Instant::now();
