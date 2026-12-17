@@ -289,6 +289,8 @@
   // login screen (full screen has no window frame to close)
   const site = document.getElementById("gamefa-site");
   if (site) site.onclick = () => invoke("gamefa_open_site").catch(() => {});
+  const tg = document.getElementById("gamefa-telegram");
+  if (tg) tg.onclick = () => invoke("gamefa_open_telegram").catch(() => {});
   for (const id of ["gamefa-quit-top", "gamefa-quit-gate"]) {
     const b = document.getElementById(id);
     if (b) b.onclick = () => invoke("gamefa_quit").catch(() => {});
