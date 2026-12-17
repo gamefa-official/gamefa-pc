@@ -1,6 +1,7 @@
 # Rust / Tauri build output
 /target/
 /src-tauri/target/
+/tools/capture-check/target/
 /src-tauri/gen/schemas/
 
 # local data and editors

@@ -2917,6 +2917,11 @@ impl Reader {
                 if area.id == "car_card" && !c.phone && (cut_piece(&text) || mission_now.as_ref().is_some_and(|m| piece_of(&text, m))) {
                     text.clear();
                 }
+                // (Gamefa, F172: "یه لحظه" over a bus, its advertisement's "Drink in every moment": a framed sign of the street in the
+                // card's place. The card itself is its name in capitals and then sentences)
+                if area.id == "mission_card" && !mission_card_text(&text) {
+                    text.clear();
+                }
                 if area.id == "mission_card" {
                     // (and as it was, over a reading that missed it)
                     mission_now = Some(text.clone()).filter(|t| !t.is_empty()).or_else(|| Some(st.current.clone()).filter(|t| !t.is_empty()));
@@ -3684,7 +3689,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner()), s, now))
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
-    let Some((scr, (sig, _))) = found else {
+    let Some((scr, (sig, detail))) = found else {
         // (missed in a frame or two: what's shown stays up for a moment)
         // (Gamefa, F160: counted from the first frame it was missed in: a reading of two seconds between two frames made one
         // blurred frame after it the phone put away)
@@ -3712,7 +3717,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         let mut tried = PHONE_BUTTONS_AT.lock().unwrap_or_else(|e| e.into_inner());
         // (F170: found, they're looked for again only every four seconds — each time a good part of a second of a small
         // processor — and not while the chat itself is being read)
-        let again = Duration::from_millis(if tried.1 { 4000 } else { 1000 });
+        // (F171: the list of chats up: soon again — one opened there waited four seconds to be read)
+        let again = Duration::from_millis(if tried.1 && !guard.as_ref().is_some_and(|s| s.list) { 4000 } else { 1000 });
         if !told(&read) && ocr.pages_ready() && !ocr::Apart::busy() && tried.0.is_none_or(|t| since(t) >= again) {
             read = crate::phone::read_buttons(ocr.pages(), &f.rgba, f.w, f.h);
             *tried = (Some(now), told(&read));
@@ -3774,7 +3780,11 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                     let inner = |x: &[String]| if x.len() >= 3 { x[1..x.len() - 1].to_vec() } else { x.to_vec() };
                     let (a, b) = (inner(&a), inner(&b));
                     let like = |a: &String, b: &String| a == b || ocr::similar(a, b);
-                    (a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| like(a, b)))
+                    // (Gamefa, F171: the last one aside only when it's the same one cut off: an answer sent took the place of
+                    // the button it was picked with, and the old one stayed up in Persian)
+                    let (la, lb) = (starts(old).pop().unwrap_or_default(), starts(&v).pop().unwrap_or_default());
+                    let last_same = like(&la, &lb) || la.starts_with(&lb) || lb.starts_with(&la);
+                    (a.len() == b.len() && last_same && a.iter().zip(&b).all(|(a, b)| like(a, b)))
                         // (Gamefa, F160: the same chat with one message this reading missed: what's shown stays)
                         || (b.len() >= 2 && a.len() == b.len() + 1 && b.iter().all(|n| a.iter().any(|o| like(o, n))))
                         // (F170: or several, a reading of a phone that sways or is dim: every message it has is up already.
@@ -3809,6 +3819,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     if s.pending.is_some() && s.shown_at.is_some_and(|t| since(t) >= SHOWN_FOR) {
         (s.shown, s.shown_at) = (s.pending.take(), Some(now));
     }
+    s.watch.detail(detail, now);
     let due = s.watch.due(sig, now);
     if due && s.rx.is_none() && is_phone && !s.list {
         if let Some(shot) = pr::shot(f, scr) {
@@ -5369,6 +5380,14 @@ fn cut_piece(t: &str) -> bool {
     t.chars().find(|c| c.is_alphanumeric()).is_some_and(|c| c.is_ascii_lowercase())
 }
 
+/// A mission card's words, not a sign's (F172): "TALK TO BOOBIE Jason only, Boobie has work for you. …".
+fn mission_card_text(t: &str) -> bool {
+    let words: Vec<&str> = t.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphabetic())).collect();
+    let lower = words.iter().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count();
+    let caps = words.first().is_some_and(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2 && !w.chars().any(|c| c.is_lowercase()));
+    !cut_piece(t) && (caps && words.len() >= 4 && lower >= 2 || words.len() >= 7 && lower >= 4 && ocr::reads_as_sentences(t))
+}
+
 /// Whether `t` is only a part of what's read in `whole`: its words, one after another.
 fn piece_of(t: &str, whole: &str) -> bool {
     let words = |t: &str| -> Vec<String> { t.split_whitespace().map(|w| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect() };
@@ -5504,6 +5523,11 @@ mod gamefa_tidy_tests {
         assert!(still_english(&s("him at")) && !still_english(&s("Declasse Yosemite 1500")));
         assert!(super::piece_of("him at", "TALK TO BOOBIE Jason only Boobie has work for you. Go see him at the Jack of Hearts."));
         assert!(!super::piece_of("DECLASSE YOSEMITE 1500", "Go see him at the Jack of Hearts.") && !super::piece_of("him at", "him at"));
+        for sign in ["moment", "Drink in every moment", "JOY E a E NOS", "a moment.", "Vice City Transit Patriot BEER"] {
+            assert!(!super::mission_card_text(sign), "{sign}");
+        }
+        assert!(super::mission_card_text("TALK TO BOOBIE Jason only Boobie has work for you. Go see him at the Jack of Hearts."));
+        assert!(super::mission_card_text("ROB A STORE Rob the store."));
         assert!(super::cut_piece("him at") && !super::cut_piece("Declasse Yosemite") && !super::cut_piece("1500 hp"));
         assert!(!still_english(&s("ویکی، thanks again for everything")) && !still_english(&s("OK")) && !still_english(&s("GTA$ 500")));
         let lucia = "Lucia Hey man, we're in Vice now, let us know if you've got anything cooking.";

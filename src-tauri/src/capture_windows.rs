@@ -186,6 +186,78 @@ fn start_own(shared: Arc<Shared>, hwnd: isize) -> anyhow::Result<WindowCapture> 
     Ok(WindowCapture(CaptureMethod::Own { stop, thread: Some(thread) }))
 }
 
+/// The game's picture from gamefa-chiaki itself (remote_frame, 0.2.29, F171): no reading of the window or the screen, which made
+/// the Persian over the game blink. Windows older than it, or a picture it can't give (HDR): the next way.
+fn start_remote(shared: Arc<Shared>, hwnd: isize) -> Option<WindowCapture> {
+    let mut remote = super::remote_frame::Remote::open()?;
+    let pid = process_of(hwnd);
+    remote.ask(80);
+    // (the window is there a moment before its stream)
+    let t = Instant::now();
+    while !remote.given_by(pid) {
+        if t.elapsed() > Duration::from_secs(3) || !unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() } {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if remote.cant() {
+        return None;
+    }
+    shared.set_capture_how("the remote's own frames");
+    let stop = Arc::new(AtomicBool::new(false));
+    let (stopped, s) = (stop.clone(), shared);
+    let thread = std::thread::Builder::new().name("gamefa-remote-frames".to_string()).spawn(move || {
+        let (mut last_full, mut last_preview) = (Instant::now(), Instant::now());
+        let started = last_full;
+        let mut size = (0, 0);
+        while !stopped.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(8));
+            if !unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() } || !remote.given_by(pid) {
+                break;
+            }
+            if remote.cant() {
+                // (the manager starts again, another way)
+                REMOTE_CANT.store(true, Ordering::Relaxed);
+                break;
+            }
+            let full_ms = s.capture_ms.load(Ordering::Relaxed).max(15);
+            let want = if s.watching() { full_ms.min(s.preview_interval().as_millis() as u64) } else { full_ms };
+            remote.ask(want as u32);
+            let Some(p) = remote.take() else {
+                // (a minute and not one picture: it doesn't work here)
+                if size.0 == 0 && started.elapsed() > Duration::from_secs(60) {
+                    REMOTE_CANT.store(true, Ordering::Relaxed);
+                    break;
+                }
+                continue;
+            };
+            // (minimised: as it was shown last)
+            if let Some((_, _, w, h)) = client_rect(hwnd).filter(|r| r.2 > 50 && r.3 > 50) {
+                size = (w as u32, h as u32);
+            }
+            let (cw, ch) = if size.0 > 0 { size } else { (p.w, p.h) };
+            let full = last_full.elapsed() + Duration::from_millis(12) >= Duration::from_millis(full_ms);
+            let preview = s.preview_due(last_preview);
+            if !full && !preview {
+                continue;
+            }
+            let (w, h, rgba) = p.rgba(cw, ch);
+            if preview {
+                s.put_preview(shrink(&rgba, w, h, w as usize * 4, false));
+                last_preview = Instant::now();
+            }
+            if full {
+                s.put_full(w, h, rgba);
+                last_full = Instant::now();
+            }
+        }
+    });
+    Some(WindowCapture(CaptureMethod::Own { stop, thread: thread.ok() }))
+}
+
+/// gamefa-chiaki's picture can't be had from itself on this PC (HDR, an unknown format).
+static REMOTE_CANT: AtomicBool = AtomicBool::new(false);
+
 /// Ask Windows once for capture without its yellow border round the captured window or screen:
 /// `IsBorderRequired` = false (Windows 11) only takes the border away for an app that asked for
 /// borderless capture (`GraphicsCaptureAccess`; a desktop app like this one is allowed without a
@@ -219,6 +291,11 @@ fn border_settings() -> [DrawBorderSettings; 2] {
 pub fn start_window(title: &str, shared: Arc<Shared>) -> anyhow::Result<(WindowCapture, isize)> {
     let win = find(title).ok_or_else(|| anyhow::anyhow!("{}", crate::gamefa_window_missing(title)))?;
     let hwnd = win.as_raw_hwnd() as isize;
+    if title.contains("chiaki-ng:gamefa") && !REMOTE_CANT.load(Ordering::Relaxed) {
+        if let Some(c) = start_remote(shared.clone(), hwnd) {
+            return Ok((c, hwnd));
+        }
+    }
     // on an HDR screen: its frames in HDR, for the game's colours (see `hdr_white`)
     let hdr = window_screen(hwnd).and_then(|d| hdr_white(&d));
     // Hide the yellow capture border where Windows allows it (`border_settings`); fall back if refused.

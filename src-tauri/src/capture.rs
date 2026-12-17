@@ -19,6 +19,9 @@ mod awake;
 #[cfg(windows)]
 #[path = "print_window.rs"]
 mod print_window;
+#[cfg(windows)]
+#[path = "remote_frame.rs"]
+mod remote_frame;
 /// Prefix that marks a whole screen (not a window) in the config's source and overlay fields.
 pub const SCREEN_PREFIX: &str = "screen:";
 

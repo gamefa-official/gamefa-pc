@@ -119,13 +119,15 @@ pub struct Watch {
     asked_at: Option<Instant>,
     wait: Duration,
     moved: bool,
+    /// (Gamefa, F171) the screen's detail as it usually is
+    usual: f64,
 }
 
 const WAIT: Duration = Duration::from_millis(2500);
 
 impl Default for Watch {
     fn default() -> Self {
-        Watch { seen: Vec::new(), seen_at: None, still_from: None, asked_at: None, wait: WAIT, moved: false }
+        Watch { seen: Vec::new(), seen_at: None, still_from: None, asked_at: None, wait: WAIT, moved: false, usual: 0.0 }
     }
 }
 
@@ -145,6 +147,19 @@ impl Watch {
         let since = |t: Option<Instant>| t.map(|t| now.saturating_duration_since(t));
         let still = since(self.still_from).is_some_and(|d| d >= Duration::from_millis(500));
         still && since(self.asked_at).is_none_or(|d| d >= if self.moved { Duration::from_millis(1000) } else { self.wait })
+    }
+    /// Gamefa (owner 2026-12-17, F171: a message sent or come was up in Persian five to ten seconds later): a chat that
+    /// changes fades its messages in — for a moment its detail is half of what it is (0.042, then 0.017 to 0.026) — while
+    /// the rest of its picture moves less than the hand that holds it. Called with each frame's detail: read again soon.
+    pub fn detail(&mut self, d: f64, now: Instant) {
+        if self.usual > 0.0 && d < self.usual * 0.7 {
+            self.still_from = Some(now);
+            self.moved = true;
+            // (a screen that stays so — another page, with less on it — is what's usual before long)
+            self.usual -= (self.usual - d) * 0.04;
+        } else {
+            self.usual = if self.usual == 0.0 { d } else { self.usual + (d - self.usual) * 0.2 };
+        }
     }
     /// The screen moved since it was read: what's shown may be the screen before (drawn faded).
     pub fn moved(&self) -> bool {
@@ -177,6 +192,9 @@ pub struct Shot {
     /// in the picture's pixels: the phone's box's sides, and how far down its text can be
     pub col: (f64, f64),
     pub bottom: f64,
+    /// (Gamefa, F171) where the screen starts: what's over it, behind the phone — a shelf, a street's lights — was taken for
+    /// a photo of the chat's. 0 for a screen found in part only (a post's caption: its photo is over it).
+    top: f64,
 }
 
 impl Shot {
@@ -410,7 +428,7 @@ impl Shot {
                     bins[(((a - lo) / (hi - lo + 1e-6)) * 12.0).min(11.0) as usize] += 1;
                 }
                 let mode = *bins.iter().max().unwrap() as f64 / v.len() as f64;
-                busy[cy * cw + cx] = sd > 0.12 * mean + 6.0 && mode < 0.35;
+                busy[cy * cw + cx] = (cy * cell) as f64 * k >= self.top && sd > 0.12 * mean + 6.0 && mode < 0.35;
             }
         }
         // (busy cells joined: a photo is three cells across and down at least, mostly busy)
@@ -567,6 +585,7 @@ pub fn shot(f: &FrameData, scr: (u32, u32, u32, u32)) -> Option<Shot> {
         k,
         col: (at(scr.0, x0), at(scr.0 + scr.2, x0)),
         bottom: at(scr.1 + scr.3, y0) + 0.03 * (scr.3 * k) as f64,
+        top: if scr.3 * 10 >= scr.2 * 14 { at(scr.1, y0) } else { 0.0 },
     })
 }
 
@@ -645,6 +664,13 @@ pub fn drop_encrypted_note(words: Vec<crate::ocr::Word>) -> Vec<crate::ocr::Word
         }
     }
     words.into_iter().zip(gone).filter(|(_, g)| !g).map(|(w, _)| w).collect()
+}
+
+/// The three dots of somebody writing, "Typing...", read with its icon ("©ee Typing..."): not a message (Gamefa, F171: each of
+/// its readings was another one, and a new Persian).
+pub fn typing(t: &str) -> bool {
+    let w: Vec<&str> = t.split_whitespace().collect();
+    w.len() <= 3 && w.last().is_some_and(|w| w.trim_end_matches(['.', '…']).eq_ignore_ascii_case("typing") && w.ends_with(['.', '…']))
 }
 
 /// An emoji's picture as compared: its coloured part, 12 × 12, each colour as a share of its overall light (a night's
@@ -1063,6 +1089,7 @@ pub fn page(mut lines: Vec<Line>, col: (f64, f64), bottom: f64, tint: &dyn Fn(&L
         let at = items.iter().position(|o| o.top > top && !matches!(o.k, "label")).unwrap_or(items.len());
         items.insert(at, it);
     }
+    items.retain(|i| !typing(&i.en));
     (title, items)
 }
 
@@ -1226,6 +1253,30 @@ mod emoji_tests {
         }
         eprintln!("right {right}, unknown {unknown}, wrong {wrong:?}");
         assert!(wrong.is_empty(), "taken for another emoji: {wrong:?}");
+    }
+
+    #[test]
+    fn a_message_fading_in_is_read_soon() {
+        let (t0, ms) = (Instant::now(), Duration::from_millis);
+        let mut w = Watch::default();
+        let mut read = Vec::new();
+        for i in 0..200u64 {
+            let now = t0 + ms(i * 50);
+            // (a message comes at six seconds: half the detail for 0.3 s)
+            w.detail(if (120..126).contains(&i) { 0.02 } else { 0.042 }, now);
+            if w.due(vec![50; 96], now) {
+                w.asked(now);
+                w.answered(i > 12);
+                read.push(i * 50);
+            }
+        }
+        assert_eq!(read, [500, 3000, 6750], "{read:?}");
+    }
+
+    #[test]
+    fn somebody_typing_is_no_message() {
+        assert!(typing("©ee Typing...") && typing("Typing…") && typing("oe Typing..."));
+        assert!(!typing("I was typing...  to you") && !typing("Typing"));
     }
 
     #[test]

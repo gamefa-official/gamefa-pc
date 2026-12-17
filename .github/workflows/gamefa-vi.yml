@@ -66,11 +66,15 @@ jobs:
       # (the separate full screen, ~113 MB) and the game pages' reader (PaddleOCR models, ~133 MB) go in the installer,
       # each checked against its SHA-256; the app then never downloads them (gamefa_ps5::bundled_root, main.rs ocr dir).
       - name: Bundled files (gamefa-chiaki, page reader)
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           set -eu
           B=src-tauri/bundled
           mkdir -p "$B/chiaki" "$B/ocr"
           J=$(curl -fsSL --retry 5 "https://play.gamefa.com/gtr/dl/chiaki.json?t=$(date +%s)" || curl -fsSL --retry 5 "https://app.gamefa.com/dl/chiaki.json?t=$(date +%s)")
+          # (a gamefa-chiaki still being tested: in Gamefa Test alone)
+          if [ -z "$RELEASE" ] && [ -f src-tauri/chiaki-test.json ]; then J=$(cat src-tauri/chiaki-test.json); fi
           URL=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
           SUM=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['sha256'])")
           VER=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['version'])")
