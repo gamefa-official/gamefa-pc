@@ -26,6 +26,9 @@ const BASE_URL: &str = "https://github.com/GreatV/oar-ocr/releases/download/v0.7
 
 /// The reader, once its models are loaded (None before, or if they couldn't be).
 static READER: OnceLock<Mutex<OAROCR>> = OnceLock::new();
+/// (Gamefa 0.2.30) Its recognizer alone, for rows whose place is known (the subtitles, see core's steady.rs): made once, in the
+/// background, after the reader.
+static ROWS: OnceLock<Mutex<oar_ocr::predictors::TextRecognitionPredictor>> = OnceLock::new();
 static STARTED: OnceLock<()> = OnceLock::new();
 /// Getting it ready failed (see `wait`).
 static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -40,6 +43,12 @@ pub fn start(dir: PathBuf, status: impl Fn(String) + Send + 'static) {
         Ok(r) => {
             let _ = READER.set(Mutex::new(r));
             status("Game pages' reader ready.".into());
+            match rows_reader(&dir) {
+                Ok(r) => {
+                    let _ = ROWS.set(Mutex::new(r));
+                }
+                Err(e) => status(format!("Subtitle rows' reader unavailable: {e:#}")),
+            }
         }
         Err(e) => {
             FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -89,6 +98,14 @@ fn load(dir: &Path, status: &dyn Fn(String)) -> Result<OAROCR> {
         .return_word_box(true)
         .build()
         .map_err(|e| anyhow!("{e}"))
+}
+
+fn rows_reader(dir: &Path) -> Result<oar_ocr::predictors::TextRecognitionPredictor> {
+    let session = oar_ocr::core::config::OrtSessionConfig::new().with_intra_threads(gamefa_threads()).with_inter_threads(1).with_memory_pattern(false);
+    let rec = oar_ocr::predictors::TextRecognitionPredictor::builder().dict_path(dir.join(FILES[2].0)).with_ort_config(session).build(dir.join(FILES[1].0)).map_err(|e| anyhow!("{e}"))?;
+    // (its first reading is slow: done here, not on a player's first subtitle)
+    let _ = rec.predict(vec![image::RgbImage::new(320, 48)]);
+    Ok(rec)
 }
 
 /// (Gamefa, owner 2026-12-16: "it stutters": the game's stream is decoded and drawn beside it: a quarter of the threads, 4 at most)
@@ -141,6 +158,49 @@ impl TextEngine for Engine {
     // (0.2.28, F170: the phone's chat is read on a thread of its own)
     fn apart(&self) -> Option<Box<dyn TextEngine + Send>> {
         Some(Box::new(Engine))
+    }
+    /// Each row read by the recognizer alone, in one batch: its words one after another along it, each as wide as its share of
+    /// the row's letters.
+    fn read_rows(&self, bgra: &[u8], w: u32, h: u32, rows: &[(u32, u32, u32, u32)]) -> Option<Result<Vec<RawWord>>> {
+        let rec = ROWS.get()?;
+        let imgs: Vec<image::RgbImage> = rows
+            .iter()
+            .map(|&(x0, y0, rw, rh)| {
+                image::RgbImage::from_fn(rw.max(1), rh.max(1), |x, y| {
+                    let i = (((y0 + y).min(h - 1) * w + (x0 + x).min(w - 1)) * 4) as usize;
+                    image::Rgb([bgra[i + 2], bgra[i + 1], bgra[i]])
+                })
+            })
+            .collect();
+        if imgs.is_empty() {
+            return Some(Ok(Vec::new()));
+        }
+        let got = match rec.lock().unwrap_or_else(|e| e.into_inner()).predict(imgs) {
+            Ok(g) => g,
+            Err(e) => return Some(Err(anyhow!("{e}"))),
+        };
+        let mut out = Vec::new();
+        for (n, (&(x0, y0, rw, rh), (text, score))) in rows.iter().zip(got.texts.iter().zip(&got.scores)).enumerate() {
+            let text = text.trim();
+            if text.is_empty() || *score < 0.5 {
+                continue;
+            }
+            let total = text.chars().count().max(1) as f64;
+            let mut at = 0usize;
+            for word in text.split_whitespace() {
+                let start = text[at..].find(word).map(|i| at + i).unwrap_or(at);
+                at = start + word.len();
+                out.push(RawWord {
+                    line: n as u32,
+                    text: word.to_string(),
+                    x: x0 as f64 + rw as f64 * text[..start].chars().count() as f64 / total,
+                    y: y0 as f64,
+                    w: rw as f64 * word.chars().count() as f64 / total,
+                    h: rh as f64,
+                });
+            }
+        }
+        Some(Ok(out))
     }
     /// Its own lines, as they lie: each piece of text it found, by its box's four corners (a phone held
     /// tilted: lines rebuilt from words' boxes ran into each other).

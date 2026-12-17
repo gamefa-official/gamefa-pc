@@ -179,7 +179,7 @@ pub fn plain_name(en: &str) -> Option<(String, &str)> {
 /// One of the game's people (as KNOWN lists them, or the list of the game's speakers).
 pub fn is_known(name: &str) -> bool {
     let low = key(name);
-    known_ar(&low).is_some() || listed_ar(&low).is_some()
+    known_ar(&low).is_some() || listed_ar(&low).is_some() || NAMES_FA.contains_key(&low)
 }
 
 /// The game's speakers as an Arabic subtitle names them, reviewed: speaker_names_ar.tsv (English,
@@ -194,6 +194,27 @@ static NAMES_AR: std::sync::LazyLock<std::collections::HashMap<String, &'static 
         .filter(|(en, ar)| !en.is_empty() && !ar.is_empty())
         .collect()
 });
+
+/// Gamefa (owner 2026-12-17, F175/F176: "Conductor" as «سرمهندس», "Local" as «محلیه», the translator's word for the name
+/// alone): the same in Persian, speaker_names_fa.tsv, with a few roles the Arabic list has elsewhere.
+static NAMES_FA: std::sync::LazyLock<std::collections::HashMap<String, &'static str>> = std::sync::LazyLock::new(|| {
+    include_str!("speaker_names_fa.tsv")
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(en, fa)| (key(en.trim()), fa.trim()))
+        .filter(|(en, fa)| !en.is_empty() && !fa.is_empty())
+        .collect()
+});
+
+/// A speaker of the game as Persian subtitles name them, "Guard 2" with its number; None: not in the list.
+pub fn listed_fa(name: &str) -> Option<String> {
+    let low = key(name.trim());
+    if let Some(fa) = NAMES_FA.get(&low) {
+        return Some(fa.to_string());
+    }
+    let (role, n) = low.rsplit_once(' ').filter(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))?;
+    Some(format!("{} {n}", NAMES_FA.get(role)?))
+}
 
 /// A speaker of the game in Arabic, from the list (`low`: the name in lower case).
 fn listed_ar(low: &str) -> Option<&'static str> {
@@ -441,6 +462,9 @@ pub fn name_in(lang: &str, name: &str, reviewed: Option<String>) -> String {
         let low = name.trim().to_lowercase();
         if let Some((_, fa)) = GAMEFA_NAMES_FA.iter().find(|(en, _)| *en == low) {
             return fa.to_string();
+        }
+        if let Some(fa) = listed_fa(name) {
+            return fa;
         }
         return name_in_core(lang, name, reviewed).replace('ي', "ی").replace('ى', "ی").replace('ك', "ک");
     }
@@ -823,6 +847,42 @@ const LANGUAGES: &[(&str, &str)] = &[
     (UNKNOWN_LANGUAGE, ""),
 ];
 
+/// The same in Persian.
+const LANGUAGES_FA: &[(&str, &str)] = &[
+    ("Spanish", "به اسپانیایی"),
+    ("Italian", "به ایتالیایی"),
+    ("French", "به فرانسوی"),
+    ("Portuguese", "به پرتغالی"),
+    ("Russian", "به روسی"),
+    ("Chinese", "به چینی"),
+    ("Mandarin", "به چینی"),
+    ("Cantonese", "به کانتونی"),
+    ("Japanese", "به ژاپنی"),
+    ("Korean", "به کره‌ای"),
+    ("German", "به آلمانی"),
+    ("Creole", "به کریول"),
+    ("Haitian Creole", "به کریول هائیتی"),
+    ("Arabic", "به عربی"),
+    ("Hindi", "به هندی"),
+    ("Vietnamese", "به ویتنامی"),
+    ("Tagalog", "به تاگالوگ"),
+    ("Polish", "به لهستانی"),
+    ("Greek", "به یونانی"),
+    ("Hebrew", "به عبری"),
+    ("Dutch", "به هلندی"),
+    ("Turkish", "به ترکی"),
+    ("Persian", "به فارسی"),
+    ("Farsi", "به فارسی"),
+    ("Ukrainian", "به اوکراینی"),
+    ("Armenian", "به ارمنی"),
+    ("Patois", "به پاتوا"),
+    ("Jamaican Patois", "به پاتوای جامائیکا"),
+    ("Swahili", "به سواحیلی"),
+    ("Filipino", "به فیلیپینی"),
+    ("Albanian", "به آلبانیایی"),
+    (UNKNOWN_LANGUAGE, ""),
+];
+
 /// The game's tag for a language nobody knows ("Unknown Language: …"): in Arabic only the speech
 /// is shown, no tag (as the reviewed lines do).
 pub const UNKNOWN_LANGUAGE: &str = "Unknown Language";
@@ -855,6 +915,10 @@ pub fn language_tag(en: &str) -> Option<(String, &str)> {
 
 /// "In Spanish:" in the target language when the app knows it (Arabic), else None: translate it.
 pub fn language_in(lang: &str, language: &str) -> Option<String> {
+    // (Gamefa, F175: «به زبان اسپانیایی» without its colon ran into the sentence, and waited for the translator)
+    if lang == "fa" {
+        return LANGUAGES_FA.iter().find(|(en, _)| *en == language).map(|(_, fa)| if fa.is_empty() { String::new() } else { format!("{fa}:") });
+    }
     if lang != "ar" {
         return None;
     }
@@ -988,7 +1052,7 @@ pub fn any_language_tag(en: &str) -> Option<(String, &str)> {
 }
 
 /// 0..1 likeness of two words (1 - edit distance / longer length), case-insensitive.
-fn closeness(a: &str, b: &str) -> f64 {
+pub(crate) fn closeness(a: &str, b: &str) -> f64 {
     let (a, b): (Vec<char>, Vec<char>) = (a.to_lowercase().chars().collect(), b.to_lowercase().chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
@@ -1267,6 +1331,15 @@ mod tests {
         assert!(!is_known("Tip"));
         assert!(is_known("Stranger"));
         assert!(is_role("Cop") && is_role("Officer Smith") && !is_role("Dobbs"));
+    }
+
+    #[test]
+    fn names_in_persian() {
+        for (en, fa) in [("Tyrone", "تایرون"), ("Conductor", "مأمور قطار"), ("Local", "اهل محل"), ("Hairdresser", "آرایشگر"), ("Dook", "دوک"), ("Guard 2", "نگهبان 2"), ("Jason", "جیسون"), ("Dre’Quan", "دریکوان")] {
+            assert_eq!(name_in("fa", en, Some("چیز دیگه".into())), fa, "{en}");
+        }
+        assert_eq!(language_in("fa", "Spanish").as_deref(), Some("به اسپانیایی:"));
+        assert!(LANGUAGES.iter().all(|(en, _)| LANGUAGES_FA.iter().any(|(f, _)| f == en)));
     }
 
     #[test]

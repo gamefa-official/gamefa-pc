@@ -1584,7 +1584,7 @@ impl Config {
         // Gamefa PC 0.1.56 (owner 2026-11-28; the phone's dubstat: each read of the 7 areas ~1.2 s, the subtitles late):
         // once, Gamefa's extra GTA VI areas off in every GTA VI profile; turning one on again stays the player's.
         // (Android does the same in its own code, 0.4.93.)
-        if !self.gamefa_lite_areas && !cfg!(target_os = "android") {
+        if !self.gamefa_lite_areas && !cfg!(any(target_os = "android", target_os = "ios")) {
             self.gamefa_lite_areas = true;
             let extra: Vec<String> = gamefa_gta6_areas().into_iter().map(|a| a.id).collect();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
@@ -1678,7 +1678,7 @@ impl Config {
         // Gamefa PC (owner 2026-12-16, F157-F159: "not the map's translation off, only the menus at the top, whose Persian falls on
         // the English"; then "the map as it was"): once, of the menus only the map (whole, but the tabs over it) and the Brief;
         // "wasted" and a failed mission's reason stay. The rest stays the player's to turn on.
-        if !self.gamefa_map_text && !cfg!(target_os = "android") {
+        if !self.gamefa_map_text && !cfg!(any(target_os = "android", target_os = "ios")) {
             self.gamefa_map_text = true;
             let pages = gamefa_menu_pages();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
@@ -1694,7 +1694,7 @@ impl Config {
                 }
             }
         }
-        if cfg!(target_os = "android") && !self.gamefa_phone_split {
+        if cfg!(any(target_os = "android", target_os = "ios")) && !self.gamefa_phone_split {
             self.gamefa_phone_split = true;
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
             for id in ids {
@@ -1706,7 +1706,7 @@ impl Config {
             self.phone_text = true;
             self.phone_bubble = Some(true);
         }
-        if cfg!(target_os = "android") {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
             let off_areas = ["notices"];
             let off_pages: Vec<&str> = content_switches("gta6").iter().filter(|c| c.group == "menus" || c.id == "game_notices").flat_map(|c| c.pages.clone()).filter(|p| !(self.gamefa_map_pages && GAMEFA_TEXT_PAGES.contains(p))).collect();
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();

@@ -9,6 +9,7 @@
 //! `tv_server`).
 
 pub mod config;
+pub mod doctext;
 pub mod engine;
 pub mod frame;
 pub mod gamefa_vault;
@@ -40,6 +41,7 @@ pub mod settings_schema;
 pub mod sign;
 pub mod snapshot;
 pub mod speaker;
+pub mod steady;
 pub mod stream;
 pub mod sync;
 pub mod translate;

@@ -504,6 +504,8 @@ struct AreaState {
     /// The anchored box's text last read (its first line's left and top, crop pixels): the box's text
     /// stays still from one read to the next, a sign's moves with the camera.
     anchored_at: Option<(u32, u32)>,
+    /// (Gamefa) The subtitles read well once and held while their letters are on the picture.
+    steady: crate::steady::Steady,
 }
 
 /// Stacked lines in parts to translate (ocr::speaker_lines), one speaker's lines together: with the
@@ -2406,7 +2408,14 @@ impl Reader {
             // GTA VI's help box, top left (helpbox.rs): found where the game puts it, read with the accurate reader, its
             // icons cut out of the picture, and its translation drawn in a box like it right under it — as the message
             // bubble is, not as a read area (the "help" area is its switch). Read again only when it changes.
-            let help_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
+            let info_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
+            // (Gamefa, F177: what a letter or a receipt in the hand says, listed down the left: its Persian down the right, see
+            // doctext.rs. Drawn as the help box is, by the same windows; the two are never up together)
+            let doc_up = match (info_on, frame, ocr_now) {
+                (true, Some(f), Some(ocr)) => read_document(ctx, &c, f, ocr, &jobs, &mut seq_counter, &mut menu_asked),
+                _ => false,
+            };
+            let help_on = info_on && !doc_up;
             if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
                 let unread = zone.is_some();
@@ -2478,7 +2487,7 @@ impl Reader {
                     }
                     None => {}
                 }
-            } else {
+            } else if !doc_up {
                 put_help_away(ctx);
             }
             // (Gamefa, F040: the mission card's area lies over the phone: while the phone shows its messages, the card's
@@ -2540,6 +2549,10 @@ impl Reader {
                 if area_cfg.id == "help" && c.game() == "gta6" {
                     continue;
                 }
+                // (a document's text down the left lies in the cards' and the phone's areas: only its own translation)
+                if doc_up && !(area_cfg.centered_only || area_cfg.id == "subtitles") {
+                    continue;
+                }
                 // (an area whose lines stack up is read up to STACK_H above it too: see bottom_stack)
                 let stacks = c.fx(&area_cfg.id).stacks(&area_cfg.id);
                 // (when the English counts as gone: lines that stack up come and go quickly; an
@@ -2572,6 +2585,21 @@ impl Reader {
                 let (crop, words, sure) = match (frame, ocr_now) {
                     // (the subtitles with the reader the player chose for the area: the system's by default — PaddleOCR
                     // reads small letters better, but on every frame it's slow, and on a phone hot and short of memory)
+                    // (Gamefa, F175/F176: where the system's reader reads them — a PC — it only finds the lines; their words are the
+                    // accurate reader's, read once a line: see steady.rs)
+                    (Some(frame), Some(ocr)) if stacks && c.game() == "gta6" && !c.phone && !c.reader_paddle(&format!("area:{}", area.id)) && ocr.pages_ready() => {
+                        let crop = Crop::from_frame(&frame.rgba, fw, fh, area.x, area.y, area.w, area.h);
+                        match crop.as_ref().map(|cr| st.steady.check(cr, now)) {
+                            Some(crate::steady::Now::Same(words)) => (crop, words, true),
+                            _ => {
+                                let (crop, words, sure) = read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area);
+                                match crop.as_ref().and_then(|cr| st.steady.read(ocr.pages(), cr, fh, &words, now)) {
+                                    Some(fine) => (crop, fine, true),
+                                    None => (crop, words, sure),
+                                }
+                            }
+                        }
+                    }
                     (Some(frame), Some(ocr)) if stacks => {
                         let ocr = ocr.reader(c.reader_paddle(&format!("area:{}", area.id)));
                         // (the same picture as at the last reading: its words again, not read anew — a subtitle stays up for
@@ -2689,7 +2717,13 @@ impl Reader {
                 };
                 // (GTA VI's instruction in its coloured frame: the frame's edge read as a letter at the line's start or end,
                 // "m Cut the power" — no longer the memory's line, sent to the translator: a lone letter there goes)
-                let words = if area.id == "instructions" && c.game() == "gta6" { drop_frame_letters(words) } else { words };
+                let words = if area.id == "instructions" && c.game() == "gta6" {
+                    drop_frame_letters(words)
+                } else if matches!(area.id.as_str(), "mission_card" | "car_card") && c.game() == "gta6" {
+                    drop_icon_letters(words)
+                } else {
+                    words
+                };
                 let (mut text, mut words) = (ocr::clean(&words), words);
                 let read_raw = text.clone();
                 // Subtitles are centred in the picture: text off-centre (a menu's "Browse" at the bottom
@@ -2737,6 +2771,12 @@ impl Reader {
                             read.push((n, now));
                         }
                         words = ocr::restore_name_colons(crop.as_ref(), words, &|n| speaker::is_known(n), !read.is_empty(), &|n| read.iter().any(|(m, _)| m == n));
+                    }
+                    // (Gamefa, F176: «اریس اریس» over a line, the brand on a man's underwear: with the names on, the block's first line
+                    // has one, the speaker's; words above it are the picture's, unless the memory knows them for a line)
+                    if c.game() == "gta6" && NAMES_READ.lock().unwrap_or_else(|e| e.into_inner()).len() >= 2 {
+                        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+                        words = drop_nameless_top(words, &|l| m.knows(l));
                     }
                     text = ocr::clean(&words);
                     let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
@@ -3649,6 +3689,93 @@ static PHONE_BUTTONS_AT: Mutex<(Option<Instant>, bool)> = Mutex::new((None, fals
 /// Since when GTA VI's help box isn't seen, and on how many frames (its translation stays up over a frame it was missed in).
 static HELP_MISSED: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
 
+/// The document in the hand (doctext.rs): what was read of it, and the reading under way.
+static DOC: Mutex<Option<crate::doctext::Doc>> = Mutex::new(None);
+
+/// A document's text listed down the left of the picture, translated down its right: true while one is up.
+fn read_document(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc::Sender<Job>, seq: &mut u64, asked: &mut std::collections::HashSet<String>) -> bool {
+    use crate::doctext as dt;
+    let now = Instant::now();
+    let mut state = DOC.lock().unwrap_or_else(|e| e.into_inner());
+    let d = state.get_or_insert_with(Default::default);
+    let Some(due) = d.look(&f.rgba, f.w, f.h, now) else { return false };
+    if due && !ocr::Apart::busy() {
+        let (x, y, w, h) = dt::zone();
+        if let Some(crop) = Crop::from_frame(&f.rgba, f.w, f.h, x, y, w, h) {
+            let (fw, fh) = (f.w, f.h);
+            let (ox, oy) = ((x * fw as f64) as u32, (y * fh as f64) as u32);
+            let read = move |ocr: &Ocr| {
+                let mut words = ocr.recognize_checked(&crop).ok()?.0;
+                for w in words.iter_mut() {
+                    w.rect.0 += ox;
+                    w.rect.1 += oy;
+                }
+                Some(dt::blocks(words, fw, fh))
+            };
+            let (tx, rx) = mpsc::channel();
+            d.rx = Some(rx);
+            // (on a thread of its own where the reader can: the subtitles don't wait for it)
+            if let Some(engine) = ocr.apart() {
+                let busy = ocr::Apart::new();
+                std::thread::spawn(move || {
+                    let got = read(&Ocr::of_pages(engine));
+                    drop(busy);
+                    let _ = tx.send(got);
+                });
+            } else {
+                let _ = tx.send(read(ocr.pages()));
+            }
+        }
+    } else if due {
+        d.forget_read();
+    }
+    d.come(now);
+    if d.blocks.is_empty() {
+        return true;
+    }
+    let late = d.read_at.is_some_and(|t| now.saturating_duration_since(t) >= dt::WAIT);
+    let mut missing = false;
+    let items: Vec<serde_json::Value> = {
+        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
+        let mut find = |en: &str| {
+            let got = cache.map.get(en).cloned().or_else(|| m.get(en, &[], &[]).map(|(segs, _)| crate::memory::slot_text(&segs)));
+            if got.is_none() && asked.insert(en.to_string()) {
+                translate::DOCUMENT.lock().unwrap_or_else(|e| e.into_inner()).insert(en.to_string());
+                *seq += 1;
+                let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: *seq, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
+            }
+            got
+        };
+        d.blocks
+            .iter()
+            .map(|b| {
+                let cells: Vec<String> = b
+                    .cells
+                    .iter()
+                    .map(|t| {
+                        dt::piece(t, &mut find).unwrap_or_else(|| {
+                            missing = true;
+                            t.clone()
+                        })
+                    })
+                    .collect();
+                serde_json::json!({"t": cells, "top": b.top as f64 / f.h as f64, "bottom": b.bottom as f64 / f.h as f64, "title": b.title})
+            })
+            .collect()
+    };
+    if missing && !late {
+        return true;
+    }
+    let v = serde_json::json!({"doc": items, "lang": c.target_lang});
+    let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
+    if up.as_ref() != Some(&v) {
+        *up = Some(v.clone());
+        ctx.sink.emit("help", v);
+    }
+    true
+}
+
 /// The help box's translation off the screen now (a page up, or it's switched off).
 fn put_help_away(ctx: &Context) {
     let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
@@ -4356,6 +4483,9 @@ fn translate_spoken(
     let color = speaker::gamefa_color(&name, &color);
     *LAST_SPEAKER.lock().unwrap_or_else(|e| e.into_inner()) = Some((name.clone(), Instant::now()));
     let mut reviewed = reviewed_name(memory, c, &name);
+    if let Some(fa) = speaker::listed_fa(&name).filter(|_| c.target_lang == "fa") {
+        return (result.map(|segs| speaker::with_name(&fa, &color, segs)), hit);
+    }
     // a role ("Cop:") is translated; outside Arabic, by the translator when no reviewed line has it
     if reviewed.is_none() && c.target_lang != "ar" && speaker::is_role(&name) {
         let (r, _) = translate_line(via, c, memory, &name, &[], &[], status);
@@ -4391,7 +4521,8 @@ fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a st
             if !memory.lock().unwrap_or_else(|e| e.into_inner()).knows(rest) {
                 return None;
             }
-            let last = LAST_SPEAKER.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|(_, at)| at.elapsed() < Duration::from_secs(60)).map(|(n, _)| n);
+            // (Gamefa, F175: a name read badly right after Lucia's line was taken for hers: only one something like it)
+            let last = LAST_SPEAKER.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|(n, at)| at.elapsed() < Duration::from_secs(60) && speaker::closeness(n, read) >= 0.4).map(|(n, _)| n);
             last.or_else(|| speaker::letters_only(read))?
         }
     };
@@ -5365,6 +5496,28 @@ fn drop_frame_letters(mut words: Vec<ocr::Word>) -> Vec<ocr::Word> {
     words
 }
 
+/// (Gamefa, F176: «ل فقط جیسون») A character's round mark before their name on a card, read as its letter: "J Jason only".
+fn drop_icon_letters(words: Vec<ocr::Word>) -> Vec<ocr::Word> {
+    let mark = |i: usize| {
+        let (a, b) = (words[i].text.trim_matches(|c: char| !c.is_alphanumeric()), words.get(i + 1));
+        let first = a.chars().next().filter(|c| c.is_ascii_uppercase() && a.len() == 1);
+        first.is_some_and(|f| b.is_some_and(|b| b.line == words[i].line && b.text.chars().count() >= 4 && b.text.starts_with(f)))
+    };
+    let keep: Vec<bool> = (0..words.len()).map(|i| !mark(i)).collect();
+    words.into_iter().zip(keep).filter(|(_, k)| *k).map(|(w, _)| w).collect()
+}
+
+/// The lines of a block above its first "Name:" line left out (short ones that no `knows`: a brand, a sign).
+fn drop_nameless_top(words: Vec<ocr::Word>, knows: &dyn Fn(&str) -> bool) -> Vec<ocr::Word> {
+    let n = words.iter().map(|w| w.line + 1).max().unwrap_or(0);
+    let line = |l: u32| ocr::clean(&words.iter().filter(|w| w.line == l).cloned().collect::<Vec<_>>());
+    let Some(first) = (0..n).find(|&l| ocr::split_name(&line(l)).is_some()).filter(|f| *f > 0) else { return words };
+    let gone: Vec<u32> = (0..first).filter(|&l| { let t = line(l); t.split_whitespace().count() <= 3 && !knows(&t) }).collect();
+    if gone.is_empty() {
+        return words;
+    }
+    words.into_iter().filter(|w| !gone.contains(&w.line)).map(|w| ocr::Word { line: w.line - gone.iter().filter(|g| **g < w.line).count() as u32, ..w }).collect()
+}
 
 /// Gamefa (owner 2026-12-04, F108 «er» beside a Persian subtitle; F110 «@ جدا بشید و @ یواش‌تر برید»): a Persian line's
 /// leftovers of the reading: a lone lowercase Latin piece of 1-3 letters at a line's start or end ("er" of "later"), and
@@ -5512,6 +5665,23 @@ mod gamefa_tidy_tests {
         super::one_of_each(&mut fa, &mut en);
         assert_eq!(fa.len(), 3);
     }
+    #[test]
+    fn words_of_the_picture_over_a_named_line_go() {
+        use super::{drop_icon_letters, drop_nameless_top};
+        use crate::ocr;
+        let w = |t: &str, line: u32| t.split(' ').enumerate().map(|(i, t)| ocr::Word { text: t.into(), rect: (i as u32 * 40, line * 40, 38, 24), line }).collect::<Vec<_>>();
+        let two = |a: &str, b: &str| [w(a, 0), w(b, 1)].concat();
+        let no = |_: &str| false;
+        assert_eq!(ocr::clean(&drop_nameless_top(two("ERIS ERIS", "Tyrone: you feel me?"), &no)), "Tyrone: you feel me?");
+        assert_eq!(drop_nameless_top(two("ERIS ERIS", "Tyrone: you feel me?"), &no)[0].line, 0);
+        // (a speaker's line over another's, a line going on under its name, a line the memory has: all stay)
+        for (a, b) in [("Jason: Hello?", "Lucia: Hey."), ("Yasmani: You don't mind, Boobie gave me", "And Lucia's."), ("what do you want from me", "Lucia: Hey.")] {
+            assert_eq!(drop_nameless_top(two(a, b), &no).len(), two(a, b).len());
+        }
+        assert_eq!(ocr::clean(&drop_icon_letters(w("TALK TO BOOBIE J Jason only, I said I will", 0))), "TALK TO BOOBIE Jason only, I said I will");
+        assert_eq!(drop_nameless_top(two("Come on!", "Lucia: Hey."), &|_| true).len(), 4);
+    }
+
     #[test]
     fn one_text_one_translation() {
         use super::{ps5_menu_words, same_words, still_english};

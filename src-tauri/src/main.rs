@@ -955,6 +955,8 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "perf": vi_translator_core::perf::perf_status(),
             "meter": gamefa_meter::status(),
             // (0.2.21: what the game's frame drops can come from)
+            // (0.2.30: the subtitles' accurate reading: its usual ms, how many times)
+            "subtitle_rows": *vi_translator_core::steady::USUAL.lock().unwrap_or_else(|e| e.into_inner()),
             "load": { "capture_fps": c.capture_fps, "interval_ms": c.interval_ms, "cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
                 "frame": state.shared.latest().map(|f| format!("{}x{}", f.w, f.h)), "compat_capture": state.shared.compat_capture.load(std::sync::atomic::Ordering::Relaxed),
                 "capture_how": state.shared.capture_how.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_hide": state.shared.overlay_hide.lock().map(|s| s.clone()).unwrap_or_default(),

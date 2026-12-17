@@ -287,7 +287,7 @@ fn gamefa_vi_path(paths: &Paths, game: &str) -> PathBuf {
 fn gamefa_pack(http: &reqwest::blocking::Client, cfg: &Arc<Mutex<Config>>, memory: &Arc<Mutex<Memory>>, paths: &Paths, st: &mut State, game: &str, lang: &str) {
     // (Gamefa Android, the same core since 2026-11-25: the phone app keeps and opens its own pack, run/Offline.kt and
     // run/Vault.kt; a second copy here would take the phone's room and a download of the member's week)
-    if cfg!(target_os = "android") {
+    if cfg!(any(target_os = "android", target_os = "ios")) {
         return;
     }
     let key = cfg.lock().unwrap_or_else(|e| e.into_inner()).libre_key.clone();
@@ -656,7 +656,7 @@ fn load_cached(sink: &dyn Sink, cfg: &Arc<Mutex<Config>>, memory: &Arc<Mutex<Mem
     if GAMEFA_NO_PACKS {
         drop_pack(memory, paths, game, lang);
         // (Gamefa's pack kept from the last download: at once, before any internet; the phone app has its own)
-        if lang == "fa" && !cfg!(target_os = "android") {
+        if lang == "fa" && !cfg!(any(target_os = "android", target_os = "ios")) {
             let all = gamefa_all(paths, game);
             if !all.is_empty() {
                 memory.lock().unwrap_or_else(|e| e.into_inner()).set_shared(lang, all);

@@ -342,7 +342,76 @@ window.AS = (() => {
   // GTA VI's help box (the core's helpbox.rs): its translation in a box like the game's, right under it — the same left
   // and right edges, the game's see-through near-black, its lines a line's pitch apart as the game's, the letters that
   // size, its icons in their places (cut out of the picture, as the message bubble's emojis are).
+  // (Gamefa, F177) What a letter or a receipt in the hand says (the core's doctext.rs): the game lists it down the left,
+  // its translation down the right, each paragraph level with its own; smaller where the Persian is longer than the room.
+  function renderDoc(root, D) {
+    const W = root.clientWidth, H = root.clientHeight;
+    if (!W || !H) return;
+    const d = document.createElement("div");
+    const x = 0.253 * W;
+    Object.assign(d.style, {
+      position: "absolute",
+      right: "0",
+      top: "0",
+      width: `${x + 0.022 * W}px`,
+      height: `${0.835 * H}px`,
+      boxSizing: "border-box",
+      padding: `0 ${0.0172 * W}px 0 ${0.022 * W}px`,
+      background: "linear-gradient(270deg, rgba(22,22,32,0.9) 0%, rgba(22,22,32,0.84) 70%, rgba(22,22,32,0) 100%)",
+      direction: dir(),
+      textAlign: rtl() ? "right" : "left",
+      fontFamily: `"Tajawal", ${fonts()}`,
+      color: "#f2f2f4",
+      overflow: "hidden",
+      pointerEvents: "none",
+    });
+    root.appendChild(d);
+    const room = 0.825 * H, low = Math.max(...D.doc.map((b) => b.bottom)) * H, line = (78 / 720) * H;
+    // (level with its English where there's room for it down to the game's buttons; else a little closer together)
+    const squeeze = low > room ? (room - line) / (low - line) : 1;
+    for (let fs = 0.0268 * H; ; fs *= 0.94) {
+      d.textContent = "";
+      let y = 0;
+      for (const b of D.doc) {
+        const e = document.createElement("div");
+        const size = b.title ? fs * 1.5 : fs;
+        Object.assign(e.style, {
+          position: "absolute",
+          right: `${0.0172 * W}px`,
+          width: `${x}px`,
+          boxSizing: "border-box",
+          fontSize: `${size.toFixed(1)}px`,
+          lineHeight: "1.3",
+          fontWeight: b.title ? "700" : "400",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: b.t.length > 1 ? "space-between" : "flex-start",
+          gap: `${size.toFixed(1)}px`,
+        });
+        e.innerHTML = b.t.map((t) => `<span style="unicode-bidi:plaintext">${esc(t)}</span>`).join("");
+        if (b.title) {
+          e.style.top = "0";
+          e.style.minHeight = `${line.toFixed(1)}px`;
+          e.style.borderBottom = "1px solid rgba(255,255,255,0.22)";
+          d.appendChild(e);
+          y = e.offsetHeight;
+          continue;
+        }
+        d.appendChild(e);
+        // (under the one before it where that one took more lines than its English)
+        const at = Math.max(y, line + (b.top * H - line) * squeeze - 0.15 * size);
+        e.style.top = `${at.toFixed(1)}px`;
+        y = at + e.offsetHeight;
+      }
+      if (y <= room + 0.3 * fs || fs < 0.0165 * H) break;
+    }
+  }
+
   function renderHelp(root, Hb) {
+    if (Hb && Hb.doc) {
+      renderDoc(root, Hb);
+      return;
+    }
     const W = root.clientWidth, H = root.clientHeight;
     if (!Hb || !Hb.ar || !W || !H) return;
     const k = H / 1080;
