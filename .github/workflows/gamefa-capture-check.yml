@@ -21,6 +21,8 @@ jobs:
         working-directory: tools/capture-check
       - run: cargo run --release --bin capture-check
         working-directory: tools/capture-check
+      - run: cargo run --release --bin blink-check
+        working-directory: tools/capture-check
       - run: cargo run --release --bin meter-check
         working-directory: tools/capture-check
       # a screen saver after one minute: it comes without awake.rs, and not with it

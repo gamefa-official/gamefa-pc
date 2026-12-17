@@ -21,4 +21,8 @@ path = "src/awake.rs"
 name = "meter-check"
 path = "src/meter.rs"
 
+[[bin]]
+name = "blink-check"
+path = "src/blink.rs"
+
 [workspace]
