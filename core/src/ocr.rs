@@ -30,6 +30,38 @@ pub trait TextEngine {
     fn read_rows(&self, _bgra: &[u8], _w: u32, _h: u32, _rows: &[(u32, u32, u32, u32)]) -> Option<Result<Vec<RawWord>>> {
         None
     }
+    /// (Gamefa) The same reader for another thread, where it can be used from one (see `Ocr::apart`).
+    fn apart(&self) -> Option<Box<dyn TextEngine + Send>> {
+        None
+    }
+}
+
+/// (Gamefa, F170) The accurate reader is at work on another thread: one that asked for it now would wait seconds.
+static APART_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Held while the reader works apart.
+pub struct Apart(());
+
+impl Apart {
+    pub fn new() -> Apart {
+        APART_BUSY.store(true, std::sync::atomic::Ordering::Relaxed);
+        Apart(())
+    }
+    pub fn busy() -> bool {
+        APART_BUSY.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+impl Default for Apart {
+    fn default() -> Self {
+        Apart::new()
+    }
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        APART_BUSY.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// A text line's height as the system's readers give it, from its letters' top to their baseline (`row_letters`).
@@ -402,6 +434,17 @@ impl Ocr {
     /// Is there an accurate reader, ready now (`pages` is it then, not this one)?
     pub fn pages_ready(&self) -> bool {
         self.pages.as_deref().is_some_and(|p| p.engine.ready())
+    }
+
+    /// (Gamefa, F170) The accurate reader for a thread of its own, when it's ready and the host's can: a phone's chat took it
+    /// up to five seconds on a small processor, and the subtitles, and everything told by the time, waited for it.
+    pub fn apart(&self) -> Option<Box<dyn TextEngine + Send>> {
+        self.pages.as_deref().filter(|p| p.engine.ready()).and_then(|p| p.engine.apart())
+    }
+
+    /// The reader of such an engine (one pass, as `pages`).
+    pub fn of_pages(engine: Box<dyn TextEngine>) -> Ocr {
+        Ocr { engine, one_pass: true, pages: None, pages_where_asked: false }
     }
 
     /// The reader for the game's pages: the accurate one when the host gave one and it's ready, else

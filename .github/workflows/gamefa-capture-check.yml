@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [vi-205]
-    paths: ['src-tauri/src/print_window.rs', 'src-tauri/src/awake.rs', 'tools/capture-check/**']
+    paths: ['src-tauri/src/print_window.rs', 'src-tauri/src/awake.rs', 'src-tauri/src/gamefa_meter.rs', 'tools/capture-check/**']
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,8 @@ jobs:
       - run: cargo test --release
         working-directory: tools/capture-check
       - run: cargo run --release --bin capture-check
+        working-directory: tools/capture-check
+      - run: cargo run --release --bin meter-check
         working-directory: tools/capture-check
       # a screen saver after one minute: it comes without awake.rs, and not with it
       - run: |

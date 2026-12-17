@@ -56,7 +56,7 @@ pub struct Live {
     /// GTA VI's help box's translation up now (helpbox.rs; the overlays draw it under the game's box), or None
     pub help: Mutex<Option<serde_json::Value>>,
     /// the help box as last read: the picture's fingerprint there then, and what was read
-    pub help_read: Mutex<Option<(Vec<u8>, Option<crate::helpbox::HelpBox>)>>,
+    pub help_read: Mutex<Option<crate::helpbox::Read>>,
     /// Pause-menu text translated by the translator this session: English -> translation, in one language.
     pub menu_cache: Mutex<MenuCache>,
     /// …and the menu text it couldn't translate (asked again later).

@@ -60,6 +60,77 @@ pub fn find(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)> {
     (ground[ground.len() / 2] <= 90 && letters >= 12).then_some((x0, y0, w, (fh as f64 * 0.3) as u32))
 }
 
+/// Where the box's light letters are (Gamefa, owner 2026-12-17, F168: "it blinks a little"): a grid over the box, each
+/// cell's share of letters. The box is see-through and stands over the moving game: told by its brightness, with the road
+/// under it in the same part of the picture, it was "another box" at every move of the camera: read again each time by the
+/// accurate reader (seconds on a small processor), and its Persian gone meanwhile. Its letters don't move.
+pub fn letters(rgba: &[u8], fw: u32, fh: u32, (x, y, w, h): (u32, u32, u32, u32)) -> Vec<u8> {
+    const COLS: u32 = 32;
+    const ROWS: u32 = 8;
+    let (x1, y1) = ((x + w).min(fw), (y + h).min(fh));
+    if x1 < x + COLS || y1 < y + ROWS {
+        return Vec::new();
+    }
+    let (w, h) = (x1 - x, y1 - y);
+    let mut out = Vec::with_capacity((COLS * ROWS) as usize);
+    for j in 0..ROWS {
+        for i in 0..COLS {
+            let (mut all, mut light) = (0u32, 0u32);
+            for py in y + j * h / ROWS..y + (j + 1) * h / ROWS {
+                for px in x + i * w / COLS..x + (i + 1) * w / COLS {
+                    all += 1;
+                    light += (lum(rgba, fw, px, py) >= 170) as u32;
+                }
+            }
+            out.push((light * 100 / all.max(1)) as u8);
+        }
+    }
+    out
+}
+
+/// The same words still in the box: measured on F168, the game moving under it changes a cell by under 1 on average,
+/// other words by 7 and more.
+pub fn same_letters(a: &[u8], b: &[u8]) -> bool {
+    !a.is_empty() && a.len() == b.len() && a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() * 10 < a.len() as u32 * 30
+}
+
+/// What was read in the help box's place, and when.
+#[derive(Clone, Debug)]
+pub struct Read {
+    at: std::time::Instant,
+    /// its letters as they were (none: nothing readable there)
+    sig: Vec<u8>,
+    pub found: Option<HelpBox>,
+}
+
+/// A place that gave nothing is tried again after this long, not on every frame.
+const TRY_AGAIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+impl Read {
+    pub fn new(rgba: &[u8], fw: u32, fh: u32, found: Option<HelpBox>) -> Read {
+        let sig = found.as_ref().map(|b| letters(rgba, fw, fh, b.rect)).unwrap_or_default();
+        Read { at: std::time::Instant::now(), sig, found }
+    }
+
+    /// Still what the picture shows (or too soon to try again): nothing to read.
+    pub fn holds(&self, rgba: &[u8], fw: u32, fh: u32) -> bool {
+        match &self.found {
+            Some(b) => same_letters(&self.sig, &letters(rgba, fw, fh, b.rect)),
+            None => self.at.elapsed() < TRY_AGAIN,
+        }
+    }
+}
+
+/// Whether the translation comes off, the box not seen (or not read) on this frame: `missed` is when that began. The box
+/// gone from the picture: a moment later, and not on the first frame without it, however slow the frames come. The box
+/// still there and only not read this time: after a good while.
+pub fn over(missed: &mut Option<(std::time::Instant, u32)>, still_there: bool, now: std::time::Instant) -> bool {
+    let m = missed.get_or_insert((now, 0));
+    m.1 += 1;
+    let wait = std::time::Duration::from_millis(if still_there { 2500 } else { 400 });
+    m.1 >= 3 && now.saturating_duration_since(m.0) >= wait
+}
+
 /// The box read: its lines from the top down (a gap of two lines ends it), its first line just inside its left edge,
 /// its icons (the shapes between its words the reader left out, or read as one sign) in their places.
 pub fn read(ocr: &Ocr, rgba: &[u8], fw: u32, fh: u32, zone: (u32, u32, u32, u32)) -> Option<HelpBox> {
@@ -418,4 +489,61 @@ pub fn translate(hb: &HelpBox, mut find: impl FnMut(&str, usize) -> Option<Strin
     }
     let plain = hb.en.split_whitespace().filter(|w| !w.starts_with('⟦')).collect::<Vec<_>>().join(" ");
     find(&plain, 0).map(|a| if n == 0 || a.contains('{') { a } else { format!("{a} {}", (1..=n).map(|i| format!("{{{i}}}")).collect::<Vec<_>>().join(" ")) })
+}
+
+#[cfg(test)]
+mod steady_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    const W: u32 = 1280;
+    const H: u32 = 720;
+    const BOX: (u32, u32, u32, u32) = (22, 192, 273, 94);
+
+    /// A see-through dark box with rows of letters on it, over a scene moved by `shift`.
+    fn frame(shift: u32, words: u32) -> Vec<u8> {
+        let mut f = vec![255u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let scene = (((x + shift) / 23 * 71 + y / 19 * 53) % 160 + 40) as u8;
+                let inside = x >= BOX.0 && x < BOX.0 + BOX.2 && y >= BOX.1 && y < BOX.1 + BOX.3;
+                let (ix, iy) = (x.wrapping_sub(BOX.0 + 10), y.wrapping_sub(BOX.1 + 8));
+                let letter = inside && ix < 240 && iy % 20 < 14 && iy < 80 && (ix / 9 * 37 + iy / 20 * 17 + words) % 7 < 4 && ix % 4 < 2;
+                let v = if letter { 230 } else if inside { 20 + scene / 5 } else { scene };
+                let i = ((y * W + x) * 4) as usize;
+                f[i..i + 3].fill(v);
+            }
+        }
+        f
+    }
+
+    fn hb() -> HelpBox {
+        HelpBox { rect: BOX, en: "x".into(), rows: vec![], icons: vec![], fg: [255; 3], pitch: 22 }
+    }
+
+    /// F168: the camera moves under the box: not read again; other words in it: read.
+    #[test]
+    fn the_game_moving_under_the_box_is_the_same_box() {
+        let f = frame(0, 0);
+        let r = Read::new(&f, W, H, Some(hb()));
+        for shift in [0, 7, 20, 60, 200] {
+            assert!(r.holds(&frame(shift, 0), W, H), "moved by {shift}");
+        }
+        assert!(!r.holds(&frame(0, 3), W, H), "other words");
+        // (nothing readable there: not tried on every frame)
+        assert!(Read::new(&f, W, H, None).holds(&f, W, H));
+    }
+
+    #[test]
+    fn a_slow_frame_without_the_box_does_not_take_it_down() {
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let mut m = None;
+        // (frames a second apart on a slow PC: one missed, or two, isn't the box gone)
+        assert!(!over(&mut m, false, at(0)) && !over(&mut m, false, at(1000)) && over(&mut m, false, at(2000)));
+        let mut m = None;
+        assert!(!over(&mut m, false, at(0)) && !over(&mut m, false, at(100)) && !over(&mut m, false, at(200)) && over(&mut m, false, at(420)));
+        let mut m = None;
+        assert!((0..20).all(|i| !over(&mut m, true, at(i * 100))) && over(&mut m, true, at(2600)));
+    }
 }

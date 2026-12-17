@@ -2409,16 +2409,16 @@ impl Reader {
             let help_on = c.game() == "gta6" && c.areas.iter().any(|a| a.id == "help" && a.enabled) && kept.is_none();
             if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
+                let unread = zone.is_some();
                 let read = zone.and_then(|z| {
-                    let fr = screens::Rect { x: z.0 as f64 / f.w as f64, y: z.1 as f64 / f.h as f64, w: z.2 as f64 / f.w as f64, h: z.3 as f64 / f.h as f64 };
-                    let sig = screens::region_sig(f, &fr);
                     let mut memo = ctx.live.help_read.lock().unwrap_or_else(|e| e.into_inner());
-                    let same = memo.as_ref().is_some_and(|(s, _)| s.len() == sig.len() && s.iter().zip(&sig).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>() / (sig.len().max(1) as u32) < 6);
-                    if !same {
-                        *memo = Some((sig, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
+                    // (read again only when its own letters change: F168)
+                    if !ocr::Apart::busy() && !memo.as_ref().is_some_and(|m| m.holds(&f.rgba, f.w, f.h)) {
+                        *memo = Some(crate::helpbox::Read::new(&f.rgba, f.w, f.h, crate::helpbox::read(ocr.reader(c.reader_paddle("area:help")), &f.rgba, f.w, f.h, z)));
                     }
-                    memo.as_ref().and_then(|m| m.1.clone())
+                    memo.as_ref().and_then(|m| m.found.clone())
                 });
+                let unread = unread && read.is_none();
                 let v = read.and_then(|hb| {
                     let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
                     let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -2455,11 +2455,11 @@ impl Reader {
                     }))
                 });
                 let now = Instant::now();
-                let mut seen = HELP_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+                let mut missed = HELP_MISSED.lock().unwrap_or_else(|e| e.into_inner());
                 let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
                 match v {
                     Some(v) => {
-                        *seen = Some(now);
+                        *missed = None;
                         // (Gamefa: its icon cut out of each frame anew is a little different each time, and the box was sent and
                         // drawn again several times a second: the same words in the same place are the same box)
                         let same = up.as_ref().is_some_and(|u| {
@@ -2471,7 +2471,8 @@ impl Reader {
                         }
                     }
                     // (gone a moment after it was last seen, not on a frame it was missed)
-                    None if up.is_some() && seen.is_none_or(|t| now.saturating_duration_since(t) > Duration::from_millis(400)) => {
+                    None if up.is_some() && crate::helpbox::over(&mut missed, unread, now) => {
+                        *missed = None;
                         *up = None;
                         ctx.sink.emit("help", serde_json::Value::Null);
                     }
@@ -2526,6 +2527,8 @@ impl Reader {
             // (Gamefa, F162-F164: a message's notice, bottom right, lies in the car card's area too: the same words twice. The
             // notices are read first, and the card's area leaves a notice alone)
             let mut notice_now: Option<String> = None;
+            // (F169: the mission's card reaches into the car card's area, which read the piece of it inside: "him at")
+            let mut mission_now: Option<String> = None;
             let notices_on = c.areas.iter().find(|a| a.enabled && a.id == "notices").map(|a| a.y);
             let mut areas: Vec<&crate::config::Area> = c.areas.iter().collect();
             areas.sort_by_key(|a| a.id == "car_card");
@@ -2910,6 +2913,13 @@ impl Reader {
                 // Not English at all (another script, icons, a map read as letters): no text here.
                 if !ocr::looks_like_words(&text) {
                     text.clear();
+                }
+                if area.id == "car_card" && !c.phone && (cut_piece(&text) || mission_now.as_ref().is_some_and(|m| piece_of(&text, m))) {
+                    text.clear();
+                }
+                if area.id == "mission_card" {
+                    // (and as it was, over a reading that missed it)
+                    mission_now = Some(text.clone()).filter(|t| !t.is_empty()).or_else(|| Some(st.current.clone()).filter(|t| !t.is_empty()));
                 }
                 if area.id == "notices" {
                     notice_now = (!text.is_empty()).then(|| text.clone());
@@ -3598,8 +3608,8 @@ struct PhoneRead {
     seen: Instant,
     /// when it was first up
     from: Instant,
-    /// the first frame it was missed in, since it was last seen
-    missed: Option<Instant>,
+    /// the first frame it was missed in, since it was last seen, and how many were missed
+    missed: Option<(Instant, u32)>,
     /// when the buttons were last read (a few times a second), and whether they're a phone's (what tells a
     /// phone: their words aren't put beside them here — "تراجع" by "BACK" was in the way, and no help)
     buttons: (Instant, bool),
@@ -3631,8 +3641,8 @@ static PHONE_BUTTONS_AT: Mutex<(Option<Instant>, bool)> = Mutex::new((None, fals
 /// hand sways the phone: its translation doesn't move). True when a phone is up — one with text on it, and
 /// its buttons at the bottom right read now or a moment ago (a light doorway has none; the phone behind the
 /// pause menu is a blur).
-/// When GTA VI's help box was last seen (its translation stays up a moment over a frame it was missed in).
-static HELP_SEEN: Mutex<Option<Instant>> = Mutex::new(None);
+/// Since when GTA VI's help box isn't seen, and on how many frames (its translation stays up over a frame it was missed in).
+static HELP_MISSED: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
 
 /// The help box's translation off the screen now (a page up, or it's switched off).
 fn put_help_away(ctx: &Context) {
@@ -3657,6 +3667,13 @@ fn put_phone_away(ctx: &Context) {
     }
 }
 
+/// An answer to pick ("choice") of the old reading that isn't one in the new.
+fn answers_gone(old: &serde_json::Value, new: &serde_json::Value, like: &dyn Fn(&String, &String) -> bool) -> bool {
+    let picks = |v: &serde_json::Value| -> Vec<String> { v["items"].as_array().map(|a| a.iter().filter(|i| i["k"] == "choice").map(|i| i["en"].as_str().unwrap_or("").to_lowercase()).collect()).unwrap_or_default() };
+    let now = picks(new);
+    picks(old).iter().any(|o| !now.iter().any(|n| like(o, n)))
+}
+
 fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     use crate::phone_read as pr;
     let now = Instant::now();
@@ -3671,7 +3688,12 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // (missed in a frame or two: what's shown stays up for a moment)
         // (Gamefa, F160: counted from the first frame it was missed in: a reading of two seconds between two frames made one
         // blurred frame after it the phone put away)
-        let held = guard.as_mut().is_some_and(|s| since(*s.missed.get_or_insert(now)) < PHONE_HELD);
+        // (F170: and on three frames at the least: on a small processor two of them can be more than that apart)
+        let held = guard.as_mut().is_some_and(|s| {
+            let m = s.missed.get_or_insert((now, 0));
+            m.1 += 1;
+            since(m.0) < PHONE_HELD || m.1 < 3
+        });
         if held {
             *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
         }
@@ -3688,10 +3710,13 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // these small words in a 720p stream, and with none of them nothing of the phone was read: the accurate reader then,
         // once a second at the most)
         let mut tried = PHONE_BUTTONS_AT.lock().unwrap_or_else(|e| e.into_inner());
-        if !told(&read) && ocr.pages_ready() && tried.0.is_none_or(|t| since(t) >= Duration::from_millis(1000)) {
+        // (F170: found, they're looked for again only every four seconds — each time a good part of a second of a small
+        // processor — and not while the chat itself is being read)
+        let again = Duration::from_millis(if tried.1 { 4000 } else { 1000 });
+        if !told(&read) && ocr.pages_ready() && !ocr::Apart::busy() && tried.0.is_none_or(|t| since(t) >= again) {
             read = crate::phone::read_buttons(ocr.pages(), &f.rgba, f.w, f.h);
             *tried = (Some(now), told(&read));
-        } else if !told(&read) && tried.1 && tried.0.is_some_and(|t| since(t) < Duration::from_millis(1500)) {
+        } else if !told(&read) && tried.1 && (ocr::Apart::busy() || tried.0.is_some_and(|t| since(t) < again)) {
             // (told by the accurate reader a moment ago: still a phone)
             read = vec![((0, 0, 0, 0), if guard.as_ref().is_some_and(|s| s.list) { "SELECT".to_string() } else { "BACK".to_string() }), ((0, 0, 0, 0), "BACK".to_string())];
         }
@@ -3711,7 +3736,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     };
     // (put away for three seconds and raised again, or no phone's buttons for as long: read and placed anew)
     // (Gamefa, F160: the buttons missed for longer — read once a second by the accurate reader — no longer took the chat down)
-    if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|t| since(t) < PHONE_HELD)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
+    if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|(t, n)| since(t) < PHONE_HELD || n < 3)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
         *guard = is_phone.then(|| {
             let (at, bg) = place();
             PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
@@ -3752,6 +3777,9 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                     (a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| like(a, b)))
                         // (Gamefa, F160: the same chat with one message this reading missed: what's shown stays)
                         || (b.len() >= 2 && a.len() == b.len() + 1 && b.iter().all(|n| a.iter().any(|o| like(o, n))))
+                        // (F170: or several, a reading of a phone that sways or is dim: every message it has is up already.
+                        // Not when an answer to pick is among what's gone: it was picked)
+                        || (b.len() >= 2 && a.len() > b.len() && b.iter().all(|n| a.iter().any(|o| like(o, n))) && !answers_gone(old, &v, &like))
                 });
                 s.watch.answered(same);
                 if same {
@@ -3796,36 +3824,51 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
             // their own thread, with their own translator: the subtitles' never waits for the phone's)
             // (with the reader the player chose for it — PaddleOCR by default, where there is one: the phone is read
             // once it is still, not every frame)
+            // (the phone's box as read now: the bubbles go along its right edge)
+            let bx = [scr.0 as f64 / f.w as f64, scr.1 as f64 / f.h as f64, scr.2 as f64 / f.w as f64, scr.3 as f64 / f.h as f64];
+            let fh_fw = (f.h as f64, f.w as f64);
+            let (c2, dir, memory) = (c.clone(), ctx.paths.model_dir(), ctx.memory.clone());
+            let page = move |lines: Vec<pr::Line>, shot: pr::Shot| {
+                // (how the phone is tilted: its lines' slant, the middle one of the long ones — the bubbles are
+                // drawn turned as much)
+                let mut slants: Vec<f64> = lines.iter().filter(|l| l.r[0] - l.l[0] > 3.0 * l.h).map(|l| (l.r[1] - l.l[1]).atan2(l.r[0] - l.l[0]).to_degrees()).collect();
+                slants.sort_by(f64::total_cmp);
+                let tilt = slants.get(slants.len() / 2).copied().unwrap_or(0.0).clamp(-30.0, 30.0);
+                let (title, mut items) = pr::page(lines, shot.col, shot.bottom, &|l| shot.tint(l), &|l| shot.ink(l), &|l| shot.white_on_blue(l), &|h, b| shot.art(h, b));
+                // (each piece's top as a share of the frame's height: drawn level with it)
+                for it in &mut items {
+                    it.top = (shot.frame_y(it.top) / fh_fw.0).clamp(0.0, 1.0);
+                    it.left = (shot.frame_x(it.left) / fh_fw.1).clamp(0.0, 1.0);
+                }
+                phone_page(&c2, &memory, dir, title, items).map(|mut v| {
+                    v["tilt"] = serde_json::json!((tilt * 10.0).round() / 10.0);
+                    v["box"] = serde_json::json!(bx);
+                    v
+                })
+            };
+            let (tx, rx) = mpsc::channel();
+            // (Gamefa, F170: read on that thread too where the reader can: nothing here waits for it)
+            if let Some(engine) = c.reader_paddle("chat").then(|| ocr.apart()).flatten() {
+                let busy = ocr::Apart::new();
+                s.rx = Some(rx);
+                std::thread::spawn(move || {
+                    let lines = Ocr::of_pages(engine).lines_with(&shot.crop, ocr::Prep::Brightest);
+                    drop(busy);
+                    let _ = tx.send(lines.and_then(|l| page(l, shot)));
+                });
+            } else {
             match ocr.reader(c.reader_paddle("chat")).lines_with(&shot.crop, ocr::Prep::Brightest) {
                 Ok(lines) => {
-                    // (how the phone is tilted: its lines' slant, the middle one of the long ones — the bubbles are
-                    // drawn turned as much)
-                    let mut slants: Vec<f64> = lines.iter().filter(|l| l.r[0] - l.l[0] > 3.0 * l.h).map(|l| (l.r[1] - l.l[1]).atan2(l.r[0] - l.l[0]).to_degrees()).collect();
-                    slants.sort_by(f64::total_cmp);
-                    let tilt = slants.get(slants.len() / 2).copied().unwrap_or(0.0).clamp(-30.0, 30.0);
-                    let (title, mut items) = pr::page(lines, shot.col, shot.bottom, &|l| shot.tint(l), &|l| shot.ink(l), &|l| shot.white_on_blue(l), &|h, b| shot.art(h, b));
-                    // (each piece's top as a share of the frame's height: drawn level with it)
-                    for it in &mut items {
-                        it.top = (shot.frame_y(it.top) / f.h as f64).clamp(0.0, 1.0);
-                        it.left = (shot.frame_x(it.left) / f.w as f64).clamp(0.0, 1.0);
-                    }
-                    // (the phone's box as read now: the bubbles go along its right edge)
-                    let bx = [scr.0 as f64 / f.w as f64, scr.1 as f64 / f.h as f64, scr.2 as f64 / f.w as f64, scr.3 as f64 / f.h as f64];
-                    let (tx, rx) = mpsc::channel();
                     s.rx = Some(rx);
-                    let (c, dir, memory) = (c.clone(), ctx.paths.model_dir(), ctx.memory.clone());
                     std::thread::spawn(move || {
-                        let _ = tx.send(phone_page(&c, &memory, dir, title, items).map(|mut v| {
-                            v["tilt"] = serde_json::json!((tilt * 10.0).round() / 10.0);
-                            v["box"] = serde_json::json!(bx);
-                            v
-                        }));
+                        let _ = tx.send(page(lines, shot));
                     });
                 }
                 Err(e) => {
                     ctx.sink.emit("status-msg", serde_json::Value::String(format!("Phone: {e:#}")));
                     s.watch.answered(true);
                 }
+            }
             }
         }
     }
@@ -5321,11 +5364,27 @@ pub(crate) fn still_english(segs: &Segments) -> bool {
     english_text(&t)
 }
 
+/// Gamefa (owner 2026-12-17, F169): words that begin in the middle of a sentence: a card's text cut by an area's edge.
+fn cut_piece(t: &str) -> bool {
+    t.chars().find(|c| c.is_alphanumeric()).is_some_and(|c| c.is_ascii_lowercase())
+}
+
+/// Whether `t` is only a part of what's read in `whole`: its words, one after another.
+fn piece_of(t: &str, whole: &str) -> bool {
+    let words = |t: &str| -> Vec<String> { t.split_whitespace().map(|w| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect() };
+    let (t, whole) = (words(t), words(whole));
+    !t.is_empty() && t.len() < whole.len() && whole.windows(t.len()).any(|w| w == t)
+}
+
 /// `still_english` of a plain text.
 pub(crate) fn english_text(t: &str) -> bool {
     // (F166: the speaker's name is in Persian whatever became of the line: only what's said is looked at)
     let t = t.split_once(':').filter(|(n, _)| n.chars().count() <= 30).map_or(t, |(_, said)| said);
-    !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count() >= 3
+    if t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) {
+        return false;
+    }
+    // (F169: two words are enough when they're the middle of a sentence, "him at"; "OK", "GTA$ 500", a car's name stay)
+    (t.split_whitespace().count() >= 2 && cut_piece(t)) || t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_lowercase()).count() >= 2).count() >= 3
 }
 
 /// Gamefa (owner 2026-12-16: "the dialogues must not come twice either"): a line up twice in one block, the same Persian
@@ -5441,6 +5500,11 @@ mod gamefa_tidy_tests {
         assert!(still_english(&s("Vicki, Jason, Lucia thanks again for everythin... Donnie L mk how it goes Messages")));
         assert!(still_english(&[("هلیفکس:".to_string(), Some("#8ceeff".into())), (" I intend to what's what for you and let you know.".to_string(), None)].to_vec()));
         assert!(!still_english(&s("لوسیا: اوه لعنتی")));
+        // (F169: a piece of the mission's card in the car card's area)
+        assert!(still_english(&s("him at")) && !still_english(&s("Declasse Yosemite 1500")));
+        assert!(super::piece_of("him at", "TALK TO BOOBIE Jason only Boobie has work for you. Go see him at the Jack of Hearts."));
+        assert!(!super::piece_of("DECLASSE YOSEMITE 1500", "Go see him at the Jack of Hearts.") && !super::piece_of("him at", "him at"));
+        assert!(super::cut_piece("him at") && !super::cut_piece("Declasse Yosemite") && !super::cut_piece("1500 hp"));
         assert!(!still_english(&s("ویکی، thanks again for everything")) && !still_english(&s("OK")) && !still_english(&s("GTA$ 500")));
         let lucia = "Lucia Hey man, we're in Vice now, let us know if you've got anything cooking.";
         assert!(same_words(lucia, "Hey man, we're in Vice now, let us know if you've got anything cooking."));

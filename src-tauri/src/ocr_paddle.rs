@@ -118,7 +118,13 @@ fn regions(bgra: &[u8], w: u32, h: u32) -> Result<Vec<oar_ocr::oarocr::TextRegio
         }
     }
     let img = image::RgbImage::from_raw(pw, ph, rgb).ok_or_else(|| anyhow!("bad picture size"))?;
-    let res = reader.lock().unwrap().predict(vec![img]).map_err(|e| anyhow!("{e}"))?;
+    // (0.2.28: the reading gives way to the game's picture, whichever thread it's on)
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+    let res = reader.lock().unwrap_or_else(|e| e.into_inner()).predict(vec![img]).map_err(|e| anyhow!("{e}"))?;
     Ok(res.into_iter().next().map(|r| r.text_regions).unwrap_or_default())
 }
 
@@ -131,6 +137,10 @@ impl TextEngine for Engine {
     }
     fn max_dim(&self) -> u32 {
         4096
+    }
+    // (0.2.28, F170: the phone's chat is read on a thread of its own)
+    fn apart(&self) -> Option<Box<dyn TextEngine + Send>> {
+        Some(Box::new(Engine))
     }
     /// Its own lines, as they lie: each piece of text it found, by its box's four corners (a phone held
     /// tilted: lines rebuilt from words' boxes ran into each other).

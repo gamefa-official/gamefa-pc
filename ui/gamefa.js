@@ -1320,3 +1320,46 @@
     }, 600);
   }
 })();
+
+// Gamefa PC 0.2.28 (owner 2026-12-17: "there are still frame drops: what do they come from?"): the footer: the processor, the
+// memory and the graphics card now; and, the game played two minutes or more, what filled up meanwhile (in full screen nobody sees this line)
+(() => {
+  const bar = document.getElementById("gf-meter");
+  const now = document.getElementById("gf-meter-now");
+  const say = document.getElementById("gf-meter-say");
+  if (!bar || !now || !say) return;
+  const invoke = window.__TAURI__.core.invoke;
+  const fa = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  const pct = (n) => `<b class="${n >= 90 ? "hot" : ""}">${fa(n)}٪</b>`;
+  const gb = (mb) => fa((mb / 1024).toFixed(1)).replace(".", "٫");
+  function verdict(p, lost) {
+    const why = [];
+    if (p.cpu && p.cpu.high >= 90) why.push(`پردازنده پر شده (تا ${fa(p.cpu.high)}٪؛ گیمفا ${fa(p.cpu_app.avg)}٪، ریموت ${fa(p.cpu_game.avg)}٪)`);
+    if (p.gpu && p.gpu.high >= 90) why.push(`کارت گرافیک پر شده (تا ${fa(p.gpu.high)}٪)`);
+    if (p.ram && p.ram_all && p.ram.high >= p.ram_all * 0.92) why.push("حافظه (رم) پر شده");
+    // (lost on the way from the PS5: more than one a minute or so)
+    if (lost > Math.max(10, p.seconds / 60)) why.push(`${fa(lost)} تصویر در شبکه گم شده (وای‌فای؛ کابل بهتر است)`);
+    return why;
+  }
+  async function tick() {
+    if (document.hidden) return;
+    let m;
+    try { m = await invoke("gamefa_meter_now"); } catch { return; }
+    const n = m && m.now;
+    bar.hidden = !n;
+    if (!n) return;
+    const parts = [`پردازنده ${pct(n.cpu)} (گیمفا ${fa(n.cpu_app)}٪${n.game ? `، ریموت ${fa(n.cpu_game)}٪` : ""})`];
+    if (n.ram_all) parts.push(`رم ${pct(Math.round((100 * n.ram) / n.ram_all))} (${gb(n.ram)} از ${gb(n.ram_all)} گیگ، گیمفا ${gb(n.ram_app)})`);
+    if (n.gpu !== null) parts.push(`گرافیک ${pct(n.gpu)} (گیمفا ${fa(n.gpu_app)}٪${n.game ? `، ریموت ${fa(n.gpu_game)}٪` : ""}${n.vram ? `، حافظه ${gb(n.vram)} گیگ` : ""})`);
+    now.innerHTML = parts.join(" · ");
+    const p = m.play;
+    if (p && p.seconds >= 120) {
+      const why = verdict(p, m.lost || 0);
+      say.innerHTML = `${fa(Math.round(p.seconds / 60))} دقیقهٔ آخر بازی: ` + (why.length ? `<b class="hot">${why.join("، ")}</b>` : "<b>کامپیوتر جا داشته</b>؛ اگر افت فریم بود، وای‌فای یا خود PS5 را بررسی کنید");
+    } else {
+      say.textContent = "";
+    }
+  }
+  setInterval(tick, 2000);
+  tick();
+})();

@@ -31,6 +31,7 @@ mod lan;
 mod gamefa;
 mod gamefa_map;
 mod gamefa_start;
+mod gamefa_meter;
 mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
 // Gamefa Test 0.2.12: gamefa-chiaki again, for the separate window (full screen or small) beside the PS5 in the app
@@ -273,6 +274,29 @@ fn list_langs() -> Vec<langs::Lang> {
 /// from a tag), else "dev" for a development build.
 fn shown_version() -> &'static str {
     if option_env!("VIT_RELEASE").is_some() { env!("CARGO_PKG_VERSION") } else { "dev" }
+}
+
+/// Gamefa PC 0.2.28 (owner 2026-12-17: "how do I find what the frame drops come from?"): the footer's numbers (gamefa_meter.rs)
+/// and the pictures the last remote play lost on the network.
+#[tauri::command]
+async fn gamefa_meter_now(webview: tauri::Webview) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let mut v = gamefa_meter::status();
+    // (the session's log: once in a while, only when there's something to sum up)
+    static LOST: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+    if !v["play"].is_null() {
+        let kept = *LOST.lock().unwrap_or_else(|e| e.into_inner());
+        let lost = match kept.filter(|(t, _)| t.elapsed() < Duration::from_secs(20)) {
+            Some((_, n)) => n,
+            None => {
+                let n = tauri::async_runtime::spawn_blocking(|| gamefa_ps5::last_session_log().map_or(0, |l| gamefa_meter::lost_frames(&l))).await.unwrap_or(0);
+                *LOST.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), n));
+                n
+            }
+        };
+        v["lost"] = lost.into();
+    }
+    Ok(v)
 }
 
 #[tauri::command]
@@ -929,6 +953,7 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "stream": { "ps5_resolution": c.ps5_resolution, "fps": c.stream_fps },
             "status": state.shared.status.lock().unwrap().clone(),
             "perf": vi_translator_core::perf::perf_status(),
+            "meter": gamefa_meter::status(),
             // (0.2.21: what the game's frame drops can come from)
             "load": { "capture_fps": c.capture_fps, "interval_ms": c.interval_ms, "cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
                 "frame": state.shared.latest().map(|f| format!("{}x{}", f.w, f.h)), "compat_capture": state.shared.compat_capture.load(std::sync::atomic::Ordering::Relaxed),
@@ -2857,7 +2882,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
         .setup(move |app| {
             gamefa_start::watch();
             if let Some(w) = app.get_webview_window("main") {
@@ -2933,6 +2958,7 @@ fn main() {
                 let ctx = engine::Context { cfg: cfg.clone(), live: shared.live.clone(), memory: memory.clone(), sink: sink.clone(), paths: paths() };
                 let (h, s) = (handle.clone(), shared.clone());
                 std::thread::spawn(move || ocr_loop(h, ctx, s));
+                gamefa_meter::start();
             }
             {
                 let (h, c, s) = (handle.clone(), cfg.clone(), shared.clone());
