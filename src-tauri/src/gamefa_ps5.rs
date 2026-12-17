@@ -79,25 +79,38 @@ fn bundled_exe() -> Option<PathBuf> {
     std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path().join(name)).find(|p| p.exists())
 }
 
-/// Where gamefa-chiaki is: the installer's (F141), else <settings>/chiaki/…/chiaki.exe (the portable build's folder,
-/// as unpacked)
+/// The version of the installer's gamefa-chiaki ("" for one from before its version was written beside it).
+fn bundled_version() -> String {
+    let at = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("chiaki").join("gamefa-chiaki-version.txt")));
+    at.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default().trim().to_string()
+}
+
+/// Is gamefa-chiaki `a` newer than `b` ("2026.12.17-50099033003": its day, then its build)? One with no version is older.
+fn chiaki_newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| v.split(['.', '-']).map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    !a.is_empty() && (b.is_empty() || parts(a) > parts(b))
+}
+
+/// Where gamefa-chiaki is: the installer's (F141) or a newer one fetched since (0.2.31), else <settings>/chiaki/…/chiaki.exe
+/// (the portable build's folder, as unpacked)
 pub fn chiaki_exe(data: &Path) -> PathBuf {
-    if let Some(b) = bundled_exe() {
-        return b;
-    }
     let name = if cfg!(windows) { "chiaki.exe" } else { "chiaki" };
     let root = data.join("chiaki");
     let direct = root.join(name);
-    if direct.exists() {
-        return direct;
-    }
-    for e in std::fs::read_dir(&root).into_iter().flatten().flatten() {
-        let p = e.path().join(name);
-        if p.exists() {
-            return p;
+    let fetched = if direct.exists() {
+        Some(direct.clone())
+    } else {
+        std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path().join(name)).find(|p| p.exists())
+    };
+    match (bundled_exe(), fetched) {
+        (Some(b), Some(f)) => {
+            let have = std::fs::read_to_string(chiaki_version_path(data)).unwrap_or_default();
+            if chiaki_newer(have.trim(), &bundled_version()) { f } else { b }
         }
+        (Some(b), None) => b,
+        (None, Some(f)) => f,
+        (None, None) => direct,
     }
-    direct
 }
 
 /// gamefa's description of the current gamefa-chiaki build: {version, url, sha256, size, sig}
@@ -123,37 +136,48 @@ fn chiaki_version_path(data: &Path) -> PathBuf {
 /// Gamefa PC 0.1.43 (owner 2026-11-24: "the remote window sometimes shows chiaki's logo: only Gamefa's, always"; the
 /// logo is now in gamefa-chiaki itself): gamefa-chiaki was fetched once and never again, so a new build on gamefa's
 /// server is fetched by itself (at start and every 12 hours), unpacked beside the old one and swapped in only when the
-/// remote isn't running (else tried again later). Only for a PC that has it already.
-pub fn update_chiaki(data: &Path) {
-    // (F141: the installer's one is used: nothing fetched; one downloaded before (~113 MB) deleted, unless running)
-    if bundled_exe().is_some() {
-        if data.join("chiaki").exists() {
-            #[cfg(windows)]
-            if crate::capture::find_window(CHIAKI_WINDOW).is_some_and(|h| h != 0) {
-                return;
+/// remote isn't running (else tried again later). Only for a PC that has it already. False: to be tried again soon.
+pub fn update_chiaki(data: &Path) -> bool {
+    // (F141: the installer's one is used, and one fetched before deleted (~113 MB), unless running)
+    // (0.2.31, owner 2026-12-17, "the blinking is still there": an update of the app itself never touched the installer's
+    // gamefa-chiaki, so the one that gives its own picture never came: a newer one is fetched beside it, and used)
+    let running = || {
+        #[cfg(windows)]
+        return crate::capture::find_window(CHIAKI_WINDOW).is_some_and(|h| h != 0);
+        #[cfg(not(windows))]
+        false
+    };
+    let fetched = std::fs::read_to_string(chiaki_version_path(data)).unwrap_or_default().trim().to_string();
+    let bundled = bundled_exe().is_some().then(bundled_version);
+    let mut have = fetched.clone();
+    if let Some(b) = &bundled {
+        if !chiaki_newer(&fetched, b) {
+            have = b.clone();
+            if data.join("chiaki").exists() {
+                if running() {
+                    return false;
+                }
+                for d in ["chiaki", "chiaki.new", "chiaki.old"] {
+                    let _ = std::fs::remove_dir_all(data.join(d));
+                }
+                let _ = std::fs::remove_file(chiaki_version_path(data));
             }
-            for d in ["chiaki", "chiaki.new", "chiaki.old"] {
-                let _ = std::fs::remove_dir_all(data.join(d));
-            }
-            let _ = std::fs::remove_file(chiaki_version_path(data));
         }
-        return;
     }
     if !chiaki_exe(data).exists() {
-        return;
+        return true;
     }
-    let Ok(c) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(1800)).build() else { return };
-    let Ok(j) = chiaki_json(&c) else { return };
-    let have = std::fs::read_to_string(chiaki_version_path(data)).unwrap_or_default();
+    let Ok(c) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(1800)).build() else { return false };
+    let Ok(j) = chiaki_json(&c) else { return false };
     let want = j["version"].as_str().unwrap_or("");
-    if want.is_empty() || have.trim() == want {
-        return;
+    if want.is_empty() || (if bundled.is_some() { !chiaki_newer(want, &have) } else { have == want }) {
+        return true;
     }
-    #[cfg(windows)]
-    if crate::capture::find_window(CHIAKI_WINDOW).is_some_and(|h| h != 0) {
-        return;
+    // (the one running is the one to be replaced: later. The installer's stays where it is: at once)
+    if (bundled.is_none() || !fetched.is_empty()) && running() {
+        return false;
     }
-    let _ = fetch_chiaki(data, &|_| {});
+    fetch_chiaki(data, &|_| {}).is_ok()
 }
 
 /// Gamefa: gamefa-chiaki fetched from gamefa's server (its zip checked against Gamefa's key, the same as the app's own
@@ -166,7 +190,8 @@ pub fn fetch_chiaki(data: &Path, progress: &dyn Fn(u32)) -> Result<(), String> {
     if url.is_empty() || sig.is_empty() {
         return Err("برنامهٔ ریموت هنوز آماده نیست.".into());
     }
-    let mut r = c.get(url).send().and_then(|r| r.error_for_status()).map_err(|_| "دانلود برنامهٔ ریموت انجام نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    let mirror = j["mirror"].as_str().unwrap_or(url);
+    let mut r = c.get(url).send().and_then(|r| r.error_for_status()).or_else(|_| c.get(mirror).send().and_then(|r| r.error_for_status())).map_err(|_| "دانلود برنامهٔ ریموت انجام نشد؛ اینترنت را بررسی کنید.".to_string())?;
     let total = r.content_length().unwrap_or(0);
     let mut bytes = Vec::with_capacity(total as usize);
     let mut buf = vec![0u8; 1 << 16];
@@ -788,6 +813,17 @@ fn newest_session_log(since: std::time::SystemTime) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0.2.31: the installer's gamefa-chiaki or one fetched since
+    #[test]
+    fn the_newer_gamefa_chiaki() {
+        assert!(chiaki_newer("2026.12.17-50099033003", "2026.11.24-45471966135"));
+        assert!(chiaki_newer("2026.12.17-50099033003", ""));
+        assert!(!chiaki_newer("", ""));
+        assert!(!chiaki_newer("2026.12.17-50099033003", "2026.12.17-50099033003"));
+        assert!(!chiaki_newer("2026.11.24-45471966135", "2026.12.17-50099033003"));
+        assert!(chiaki_newer("2026.12.2-9", "2026.11.24-45471966135"));
+    }
 
     /// Gamefa PC 0.1.48: the session log read for «شروع بازی»
     #[test]

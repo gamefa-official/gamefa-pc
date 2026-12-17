@@ -3019,9 +3019,9 @@ fn main() {
             {
                 // (Gamefa Test 0.2.12: a new gamefa-chiaki fetched by itself, for a PC that has it, as 0.1.43)
                 std::thread::spawn(|| loop {
-                    std::thread::sleep(Duration::from_secs(60));
-                    gamefa_ps5::update_chiaki(&data_dir());
-                    std::thread::sleep(Duration::from_secs(12 * 3600 - 60));
+                    std::thread::sleep(Duration::from_secs(10));
+                    let done = gamefa_ps5::update_chiaki(&data_dir());
+                    std::thread::sleep(Duration::from_secs(if done { 12 * 3600 } else { 1200 }));
                 });
             }
             {

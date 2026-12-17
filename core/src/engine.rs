@@ -2369,6 +2369,13 @@ impl Reader {
                         let mut up = ctx.live.phone.lock().unwrap_or_else(|e| e.into_inner());
                         match chat_v {
                             Some(cv) => {
+                                // (Gamefa, 0.2.31, "the messages blink": its picture, cut out of each frame, is never twice the same,
+                                // and the bubble was sent and drawn anew every time it was looked at: the same words in about the same
+                                // place stay as they are)
+                                let cv = match up.as_ref().map(|u| &u["chat"]) {
+                                    Some(old) if same_bubble(old, &cv) => old.clone(),
+                                    _ => cv,
+                                };
                                 *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
                                 let v = serde_json::json!({ "chat": cv });
                                 if up.as_ref() != Some(&v) {
@@ -2941,6 +2948,26 @@ impl Reader {
                     }
                 }
                 // (told by the words in the game's box alone: the scene's own words are gone from it by here)
+                // (Gamefa, owner 2026-12-17, F179: a message's bubble at the bottom right has its translation in a bubble like it: the
+                // notices' area over the same place put its words up a second time. What lies over the bubble is the bubble's)
+                if matches!(area.id.as_str(), "notices" | "car_card" | "mission_card") && !text.is_empty() {
+                    let over = ctx.live.chat_read.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, r, b)| {
+                        let (ox, oy) = (area.x.clamp(0.0, 1.0) * fw as f64, area.y.clamp(0.0, 1.0) * fh as f64);
+                        let inside = |w: &ocr::Word| {
+                            let (x, y) = (ox + w.rect.0 as f64 + w.rect.2 as f64 / 2.0, oy + w.rect.1 as f64 + w.rect.3 as f64 / 2.0);
+                            x >= r.0 as f64 - 12.0 && x <= (r.0 + r.2) as f64 + 12.0 && y >= r.1 as f64 - 12.0 && y <= (r.1 + r.3) as f64 + 12.0
+                        };
+                        b.as_ref().is_some_and(|b| same_words(&text, &b.en) || (!words.is_empty() && words.iter().filter(|w| inside(w)).count() * 2 > words.len()))
+                    });
+                    if over {
+                        text.clear();
+                        // (read while the bubble was still sliding in: its words come off now, not when they'd count as gone)
+                        if st.current_seq != 0 && !st.current_ended {
+                            let _ = present.send(PMsg::Ended { area: area.id.clone(), seq: st.current_seq, at: now });
+                            st.current_ended = true;
+                        }
+                    }
+                }
                 if let (Some(ny), false) = (notices_on, text.is_empty()) {
                     let top = words.iter().map(|w| w.rect.1).min().unwrap_or(0) as f64 / fh as f64 + area.y.clamp(0.0, 1.0);
                     if area.id == "car_card" && (top >= ny || notice_now.as_ref().is_some_and(|n| same_words(&text, n))) {
@@ -3667,6 +3694,8 @@ struct PhoneRead {
     /// the chat list is up, not a chat (its buttons: "SELECT" with "BACK"; a chat's are "SCROLL", "SEND",
     /// "BACK"): no bubbles for it
     list: bool,
+    /// put away since: up again only with its buttons read anew
+    down: bool,
 }
 
 /// What's shown of the phone stays at least this long before a different reading replaces it: the bubbles
@@ -3806,6 +3835,42 @@ fn answers_gone(old: &serde_json::Value, new: &serde_json::Value, like: &dyn Fn(
     picks(old).iter().any(|o| !now.iter().any(|n| like(o, n)))
 }
 
+/// The phone isn't in this frame: is what's shown of it kept up for the moment?
+fn phone_missed(ctx: &Context, guard: &mut Option<PhoneRead>, now: Instant) -> bool {
+    let since = |t: Instant| now.saturating_duration_since(t);
+    // (missed in a frame or two: what's shown stays up for a moment)
+    // (Gamefa, F160: counted from the first frame it was missed in: a reading of two seconds between two frames made one
+    // blurred frame after it the phone put away)
+    // (F170: and on three frames at the least: on a small processor two of them can be more than that apart)
+    let held = guard.as_mut().is_some_and(|s| {
+        let m = s.missed.get_or_insert((now, 0));
+        m.1 += 1;
+        since(m.0) < PHONE_HELD || m.1 < 3
+    });
+    if held {
+        *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
+    } else if let Some(s) = guard.as_mut().filter(|s| !s.down) {
+        // (0.2.31: put away: its chat comes back only over a phone whose buttons are read again — anything pale in the
+        // street taken for a screen brought it back for half a second)
+        s.down = true;
+        s.buttons = (now.checked_sub(Duration::from_secs(1)).unwrap_or(now), false);
+        PHONE_BUTTONS_AT.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+    }
+    held
+}
+
+/// The messages' words of a phone's reading, as two readings are compared by them.
+fn chat_words(v: &serde_json::Value) -> Vec<String> {
+    let of = |i: &serde_json::Value| i["en"].as_str().unwrap_or("").to_lowercase();
+    v["items"].as_array().map(|a| a.iter().map(of).filter(|t| t.chars().filter(|c| c.is_alphanumeric()).count() >= 2).collect()).unwrap_or_default()
+}
+
+/// The message bubble at the bottom right shown already: the same name and words, about where it was.
+fn same_bubble(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let near = |i: usize| (a["rect"][i].as_f64().unwrap_or(-1.0) - b["rect"][i].as_f64().unwrap_or(-2.0)).abs() < 0.012;
+    a.is_object() && a["ar"] == b["ar"] && a["name"] == b["name"] && a["bg"].is_string() && (0..4).all(near)
+}
+
 fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     use crate::phone_read as pr;
     let now = Instant::now();
@@ -3817,22 +3882,17 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
     let Some((scr, (sig, detail))) = found else {
-        // (missed in a frame or two: what's shown stays up for a moment)
-        // (Gamefa, F160: counted from the first frame it was missed in: a reading of two seconds between two frames made one
-        // blurred frame after it the phone put away)
-        // (F170: and on three frames at the least: on a small processor two of them can be more than that apart)
-        let held = guard.as_mut().is_some_and(|s| {
-            let m = s.missed.get_or_insert((now, 0));
-            m.1 += 1;
-            since(m.0) < PHONE_HELD || m.1 < 3
-        });
-        if held {
-            *ctx.live.phone_seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
-        }
-        return held;
+        return phone_missed(ctx, &mut guard, now);
     };
+    // (0.2.31: a "phone" a good way from where the one in the hand is: only with a phone's buttons read now, or something
+    // pale in the street took its chat along)
+    let middle = scr.0 as f64 / f.w as f64 + scr.2 as f64 / f.w as f64 / 2.0;
+    let jumped = guard.as_ref().is_some_and(|s| s.shown.is_some() && (middle - s.at[0] - s.at[2] / 2.0).abs() > s.at[2] / 2.0);
+    if jumped {
+        PHONE_BUTTONS_AT.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+    }
     // (the buttons at the bottom right, read a few times a second: they stay where they are)
-    let read_now = !guard.as_ref().is_some_and(|s| since(s.buttons.0) < Duration::from_millis(300));
+    let read_now = jumped || !guard.as_ref().is_some_and(|s| since(s.buttons.0) < Duration::from_millis(300));
     let mut list_now = None;
     let is_phone = if read_now {
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
@@ -3858,6 +3918,9 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
     };
+    if jumped && !is_phone {
+        return phone_missed(ctx, &mut guard, now);
+    }
     // (put where the phone is, a phone's shape whatever was found of it — its screen, its lower half, the white
     // phone whole — and as tall as the picture has room for: more of its text fits)
     let (w, h) = (f.w as f64, f.h as f64);
@@ -3872,10 +3935,17 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|(t, n)| since(t) < PHONE_HELD || n < 3)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
         *guard = is_phone.then(|| {
             let (at, bg) = place();
-            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false }
+            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false, down: false }
         });
     }
     let Some(s) = guard.as_mut() else { return false };
+    if s.down && !is_phone {
+        if read_now {
+            s.buttons = (now, false);
+        }
+        return false;
+    }
+    s.down = false;
     s.seen = now;
     s.missed = None;
     if read_now {
@@ -3899,7 +3969,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
                 // (the same screen read again — its pieces read alike: what's shown stays, word for word. Its first
                 // and last pieces aside: a message cut off at the screen's top or bottom is read a line more or less
                 // from one reading to the next)
-                let starts = |v: &serde_json::Value| v["items"].as_array().map(|a| a.iter().map(|i| i["en"].as_str().unwrap_or("").to_lowercase()).collect::<Vec<_>>()).unwrap_or_default();
+                // (0.2.31: nor a photo's place, found in one reading and not in the next, nor a crumb of a letter or two)
+                let starts = chat_words;
                 // (a message left in English last time — its translation failed: not the same, whatever it reads)
                 let failed = |v: &serde_json::Value| v["items"].as_array().is_some_and(|a| a.iter().any(|i| i["failed"] == true));
                 let same = !failed(&v) && s.shown.as_ref().is_some_and(|old| !failed(old)) && s.shown.as_ref().is_some_and(|old| {
@@ -5859,5 +5930,22 @@ mod broken_reading_tests {
         // and the reading goes on
         assert!(r.state.is_some());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod still_tests {
+    use super::*;
+
+    /// 0.2.31, "the messages blink"
+    #[test]
+    fn the_same_bubble_is_not_drawn_anew() {
+        let b = |ar: &str, x: f64, png: &str| serde_json::json!({ "rect": [x, 0.9, 0.2, 0.08], "name": "یاسمانی", "ar": ar, "bg": "#cccccc", "avatar": png });
+        assert!(same_bubble(&b("سلام", 0.78, "a"), &b("سلام", 0.785, "b")));
+        assert!(!same_bubble(&b("سلام", 0.78, "a"), &b("خداحافظ", 0.78, "a")));
+        assert!(!same_bubble(&b("سلام", 0.78, "a"), &b("سلام", 0.70, "a")));
+        assert!(!same_bubble(&serde_json::Value::Null, &b("سلام", 0.78, "a")));
+        let chat = serde_json::json!({ "items": [{ "k": "photo", "en": "" }, { "k": "msg", "en": "Want me to come?" }, { "k": "me", "en": "1." }] });
+        assert_eq!(chat_words(&chat), vec!["want me to come?"]);
     }
 }

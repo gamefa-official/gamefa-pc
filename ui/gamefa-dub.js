@@ -205,11 +205,29 @@
       heard(String(ev.en), textOf(ev.segments).trim());
     }
   });
-  // (the locals, the tourists: as gtr's NO_DUB_WORDS)
-  const NO_DUB = new Set(["LOCAL", "LOCALS", "TOURIST", "TOURISTS"]);
+  // (the locals, the tourists, 0.2.31 the drivers and the vagrants: as gtr's NO_DUB_WORDS; their names read a letter or two
+  // off too, "Loca:", "Locak In Spanish:", "Tourtsts:")
+  const NO_DUB = ["LOCAL", "LOCALS", "TOURIST", "TOURISTS", "VAGRANT", "VAGRANTS"];
+  const NO_DUB_ALONE = ["DRIVER", "DRIVERS"]; // (the whole name: "Taxi Driver" keeps a voice)
+  function lettersOff(a, b) {
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) cur[j] = Math.min(row[j] + 1, cur[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = cur;
+    }
+    return row[b.length];
+  }
+  function oneOf(word, list) {
+    const w = word.toUpperCase().replace(/0/g, "O").replace(/1/g, "L").replace(/[^A-Z]/g, "");
+    if (w.length < 4 || /^(RIVER|DIVER)S?$/.test(w)) return false;
+    return list.some((x) => Math.abs(w.length - x.length) <= 2 && lettersOff(w, x) <= (x.length >= 7 && w.length >= 6 ? 2 : 1));
+  }
   function locals(en) {
-    const c = en.slice(0, 48).indexOf(": ");
-    return c >= 0 && en.slice(0, c).toUpperCase().split(/[^A-Z]+/).some((w) => NO_DUB.has(w));
+    const c = en.slice(0, 48).search(/:\s/);
+    if (c < 0) return false;
+    const ws = en.slice(0, c).replace(/\s+in\s+\S+$/i, "").split(/\s+/).filter(Boolean);
+    return ws.some((w) => oneOf(w, NO_DUB)) || (ws.length === 1 && oneOf(ws[0], NO_DUB_ALONE));
   }
   function heard(en, fa) {
     if (!en || (fa !== null && !/[؀-ۿ]/.test(fa))) return;
