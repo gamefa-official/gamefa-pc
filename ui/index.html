@@ -1018,8 +1018,6 @@
             <summary><span class="gf-ico">📨</span><b>پشتیبانی</b> <span id="gamefa-support-badge" class="gf-badge" hidden>1</span><small>پیام به پشتیبانی و جواب‌ها</small></summary>
             <div class="gf-body">
               <div class="gamefa-box" id="gamefa-support">
-                <!-- Gamefa PC 0.2.26 (owner 2026-12-17): the support channel, always here -->
-                <div class="row" style="margin-bottom:12px"><button id="gamefa-telegram" class="gamefa-btn gamefa-btn-mid" style="background:#228bcc;border-color:#228bcc;color:#fff">پشتیبانی گیمفا در تلگرام</button></div>
                 <p class="muted small">مشکل یا سؤالتان را بنویسید. جواب پشتیبانی در همین‌جا می‌آید و بالای برنامه هم به شما خبر داده می‌شود.</p>
                 <textarea id="gamefa-support-text" dir="rtl" placeholder="مثلاً: بعد از «شروع بازی» زیرنویس فارسی نمی‌آید…"></textarea>
                 <!-- Gamefa PC 0.2.24 (owner 2026-12-17): pictures and videos of the problem -->
@@ -1031,6 +1029,8 @@
                 <!-- Gamefa PC 0.1.22 (owner 2026-11-23): the history of support's answers, as on the phone -->
                 <div class="row" style="margin-top:10px"><button id="gamefa-support-history-btn" class="gamefa-btn gamefa-btn-mid">تاریخچهٔ جواب‌های پشتیبانی</button> <span id="gamefa-support-history-msg" class="muted small"></span></div>
                 <div id="gamefa-support-history" hidden></div>
+                <!-- Gamefa PC 0.2.27 (owner 2026-12-17): the app's Telegram group, under the history -->
+                <div class="row" style="margin-top:10px"><button id="gamefa-telegram" class="gamefa-btn gamefa-btn-mid" style="background:#228bcc;border-color:#228bcc;color:#fff">گروه تلگرامی برنامه</button></div>
               </div>
             </div>
           </details>
@@ -1075,7 +1075,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
-                <div class="gf-ch"><b dir="ltr">0.2.26</b><ul><li>دکمهٔ «پشتیبانی گیمفا در تلگرام» به بخش پشتیبانی اضافه شد.</li></ul></div>
+                <div class="gf-ch"><b dir="ltr">0.2.27</b><ul><li>دکمهٔ «گروه تلگرامی برنامه» به بخش پشتیبانی اضافه شد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.25</b><ul><li>هدف مأموریت حالا بالای صفحه می‌آید و دیگر روی زیرنویس فارسی نمی‌افتد.</li><li>نقشهٔ GTA VI: بخش تازهٔ «کد تقلب» با هر ۶۱ کد بازی، دکمه‌هایی که باید بزنید و شرط باز شدن هر کد.</li><li>نقشه: دکمه‌های بالا بزرگ‌تر و واضح‌تر شدند و جستجو با ذره‌بین در پنجرهٔ خودش باز می‌شود.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.24</b><ul><li>پیام به پشتیبانی: حالا می‌توانید عکس یا ویدیوی مشکل را هم بفرستید (تا ۳ فایل، هر کدام حداکثر ۱۰ مگابایت). فقط برای بررسی مشکل دیده می‌شوند و بعد از ۱۵ روز خودکار پاک می‌شوند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.23</b><ul><li>ویندوز ۱۰: زیرنویس فارسی و ترجمهٔ صفحهٔ Brief دیگر چشمک نمی‌زنند و پشت سر هم نمی‌روند و برنمی‌گردند.</li><li>متن انگلیسی دیگر با نام فارسی گوینده به‌جای ترجمه نمی‌آید.</li><li>جمله‌هایی که یکی دو کلمه‌شان خوانده نشده هم ترجمه می‌شوند.</li><li>هنگام بازی، اسکرین‌سیور روشن نمی‌شود و صفحهٔ کامپیوتر خاموش نمی‌شود.</li><li>هر دیالوگ فقط یک بار می‌آید و یک بار دوبله می‌شود، حتی اگر بار اول ناقص خوانده شده باشد.</li></ul></div>
