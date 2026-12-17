@@ -63,6 +63,11 @@
     .gf-badge { position: absolute; top: 2px; left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ec204b; color: #fff; font: 700 11px/18px Tahoma, sans-serif; text-align: center; }
     .gf-badge[hidden] { display: none; }
     button[data-tab="guide"] { position: relative; }
+    #gamefa-attach-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .gf-att { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line, #0003); max-width: 100%; }
+    .gf-att img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
+    .gf-att bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+    .gf-att button { background: none; border: 0; color: inherit; cursor: pointer; font-size: 15px; padding: 2px 6px; }
     #gamefa-support textarea { width: 100%; box-sizing: border-box; min-height: 90px; padding: 10px; border-radius: 10px; border: 1px solid var(--line, #0003); font: inherit; background: transparent; color: inherit; }
     .gf-reply { margin-top: 10px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line, #0003); }
     .gf-reply.new { border-color: #1f9d55; background: rgba(31,157,85,.10); }
@@ -1015,6 +1020,10 @@
               <div class="gamefa-box" id="gamefa-support">
                 <p class="muted small">مشکل یا سؤالتان را بنویسید. جواب پشتیبانی در همین‌جا می‌آید و بالای برنامه هم به شما خبر داده می‌شود.</p>
                 <textarea id="gamefa-support-text" dir="rtl" placeholder="مثلاً: بعد از «شروع بازی» زیرنویس فارسی نمی‌آید…"></textarea>
+                <!-- Gamefa PC 0.2.24 (owner 2026-12-17): pictures and videos of the problem -->
+                <div class="row" style="margin-top:8px"><button id="gamefa-attach-add" class="gamefa-btn gamefa-btn-mid">📎 افزودن عکس یا ویدیو</button><input id="gamefa-attach-file" type="file" accept="image/*,video/*,.mkv" multiple hidden></div>
+                <div id="gamefa-attach-list"></div>
+                <p class="muted small">اختیاری: تا ۳ عکس یا ویدیو، هر کدام حداکثر ۱۰ مگابایت. فقط برای بررسی مشکل دیده می‌شوند و بعد از ۱۵ روز خودکار پاک می‌شوند.</p>
                 <div class="row" style="margin-top:8px"><button id="gamefa-support-send" class="gamefa-btn gamefa-btn-mid">ارسال به پشتیبانی</button> <span id="gamefa-support-msg" class="muted small"></span></div>
                 <div id="gamefa-support-replies"></div>
                 <!-- Gamefa PC 0.1.22 (owner 2026-11-23): the history of support's answers, as on the phone -->
@@ -1064,6 +1073,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch"><b dir="ltr">0.2.24</b><ul><li>پیام به پشتیبانی: حالا می‌توانید عکس یا ویدیوی مشکل را هم بفرستید (تا ۳ فایل، هر کدام حداکثر ۱۰ مگابایت). فقط برای بررسی مشکل دیده می‌شوند و بعد از ۱۵ روز خودکار پاک می‌شوند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.23</b><ul><li>ویندوز ۱۰: زیرنویس فارسی و ترجمهٔ صفحهٔ Brief دیگر چشمک نمی‌زنند و پشت سر هم نمی‌روند و برنمی‌گردند.</li><li>متن انگلیسی دیگر با نام فارسی گوینده به‌جای ترجمه نمی‌آید.</li><li>جمله‌هایی که یکی دو کلمه‌شان خوانده نشده هم ترجمه می‌شوند.</li><li>هنگام بازی، اسکرین‌سیور روشن نمی‌شود و صفحهٔ کامپیوتر خاموش نمی‌شود.</li><li>هر دیالوگ فقط یک بار می‌آید و یک بار دوبله می‌شود، حتی اگر بار اول ناقص خوانده شده باشد.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.22</b><ul><li>هر متن فقط یک بار ترجمه می‌شود: خبر پیام‌ها و پیام‌های گوشی دیگر دو ترجمهٔ تکراری ندارند.</li><li>ترجمهٔ کادر راهنمای بازی (بالا چپ) که در نسخهٔ 0.2.21 نمی‌آمد، درست شد.</li><li>متنی که ترجمه نشده دیگر به انگلیسی روی بازی نمی‌آید.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.21</b><ul><li>ترجمهٔ نقشهٔ بازی و صفحهٔ Brief برگشت؛ فقط زبانه‌های بالای منوها (مثل MAP و BRIEF) انگلیسی می‌مانند.</li><li>کلید جدا برای نقشه: «ناحیه‌های خواندن» › «نقشهٔ بازی و خلاصه».</li><li>برنامه باز هم سبک‌تر شد تا فریم بازی نیفتد.</li><li>ترجمهٔ پیام‌های گوشی بازی دیگر چشمک نمی‌زند.</li><li>دوبله: چند کلمهٔ زشت از صداها حذف شد.</li><li>بررسی به‌روزرسانی اگر یک نشانی جواب ندهد، نشانی‌های دیگر را هم امتحان می‌کند.</li></ul></div>

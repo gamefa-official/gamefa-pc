@@ -140,12 +140,40 @@ pub fn clean_log(t: &str) -> String {
     out
 }
 
-pub fn support_send(token: &str, message: &str, version: &str, log: &str, diag: serde_json::Value) -> Result<(), String> {
+/// Gamefa PC 0.2.24 (owner 2026-12-17: "players can send a picture or a video up to 10 MB too; kept 15 days, then deleted
+/// by itself"): one piece of a file for support (gtr POST /attach, 0.50.0). {id, got, done}; `retry` = the piece did not
+/// arrive (no connection, the CDN), the page sends it again; Err = gtr's own refusal, in Persian.
+pub fn support_attach(token: &str, id: &str, size: u64, at: u64, piece: Vec<u8>) -> Result<serde_json::Value, String> {
+    let mut url = format!("{}/attach?key={}&size={size}&at={at}", vi_translator_core::gamefa_net::base(), token.trim());
+    if !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()) {
+        url.push_str("&id=");
+        url.push_str(id);
+    }
+    let retry = || serde_json::json!({ "retry": true });
+    let r = match reqwest::blocking::Client::new().post(url).timeout(Duration::from_secs(45)).header("Content-Type", "application/octet-stream").body(piece).send() {
+        Ok(r) => r,
+        Err(_) => {
+            vi_translator_core::gamefa_net::failed();
+            return Ok(retry());
+        }
+    };
+    let code = r.status().as_u16();
+    let j = r.json::<serde_json::Value>().unwrap_or_default();
+    match code {
+        // (409: the piece did not follow what is there; `got` says where to go on)
+        200 | 409 if j["id"].is_string() => Ok(serde_json::json!({ "id": j["id"], "got": j["got"], "done": j["done"], "retry": code == 409 })),
+        403 | 413 | 415 | 429 | 507 if j["error"].is_string() => Err(j["error"].as_str().unwrap_or_default().to_string()),
+        404 => Ok(serde_json::json!({ "id": "", "got": 0, "done": false, "retry": true })),
+        _ => Ok(retry()),
+    }
+}
+
+pub fn support_send(token: &str, message: &str, version: &str, log: &str, diag: serde_json::Value, attach: &[String]) -> Result<(), String> {
     let device = format!("Windows {}", std::env::consts::ARCH);
     let r = reqwest::blocking::Client::new()
         .post(format!("{}/report", vi_translator_core::gamefa_net::base()))
         .timeout(Duration::from_secs(30))
-        .json(&serde_json::json!({ "key": token, "kind": "support", "message": message, "v": version, "device": device, "platform": "pc", "text": log, "diag": diag }))
+        .json(&serde_json::json!({ "key": token, "kind": "support", "message": message, "v": version, "device": device, "platform": "pc", "text": log, "diag": diag, "attach": attach }))
         .send()
         .map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
     if r.status().is_success() {

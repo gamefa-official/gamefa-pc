@@ -988,17 +988,110 @@
       msg.textContent = String(e);
     }
   };
+  // ---- Gamefa PC 0.2.24 (owner 2026-12-17: "players can send a picture or a video up to 10 MB too; kept 15 days"): the
+  // files go first, in pieces (a piece lost on a weak connection is sent again alone), then the message names them
+  const ATT_MAX = 10 * 1024 * 1024, ATT_FILES = 3, ATT_PIECE = 190 * 1024;
+  let atts = []; // {file, id}
+  let attBusy = false;
+  const faNum = (n) => String(n).replace(".", "٫").replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  const isVideo = (f) => f.type.startsWith("video/") || /\.mkv$/i.test(f.name);
+  function drawAtts() {
+    const box = $g("gamefa-attach-list");
+    box.querySelectorAll("img").forEach((i) => URL.revokeObjectURL(i.src));
+    box.innerHTML = "";
+    for (const x of atts) {
+      const d = document.createElement("div");
+      d.className = "gf-att";
+      if (isVideo(x.file)) d.append("🎬");
+      else {
+        const i = document.createElement("img");
+        i.alt = "";
+        i.src = URL.createObjectURL(x.file);
+        d.append(i);
+      }
+      const n = document.createElement("bdi");
+      n.textContent = x.file.name;
+      const m = document.createElement("span");
+      m.className = "muted small";
+      m.textContent = faNum(Math.max(0.1, x.file.size / 1048576).toFixed(1)) + " مگابایت";
+      const b = document.createElement("button");
+      b.textContent = "✕";
+      b.title = "حذف";
+      b.onclick = () => {
+        if (attBusy) return;
+        atts = atts.filter((y) => y !== x);
+        drawAtts();
+      };
+      d.append(n, m, b);
+      box.append(d);
+    }
+    $g("gamefa-attach-add").disabled = attBusy || atts.length >= ATT_FILES;
+  }
+  $g("gamefa-attach-add").onclick = () => $g("gamefa-attach-file").click();
+  $g("gamefa-attach-file").onchange = () => {
+    let said = "";
+    for (const f of $g("gamefa-attach-file").files) {
+      if (atts.length >= ATT_FILES) said = "حداکثر ۳ عکس یا ویدیو با هر پیام.";
+      else if (!f.type.startsWith("image/") && !isVideo(f)) said = "فقط عکس یا ویدیو می‌شود فرستاد.";
+      else if (!f.size) said = "این فایل خالی است.";
+      else if (f.size > ATT_MAX) said = "«" + f.name + "» بیشتر از ۱۰ مگابایت است؛ ویدیو را کوتاه‌تر کنید (چند ثانیه از همان لحظهٔ مشکل کافی است).";
+      else atts.push({ file: f, id: "" });
+    }
+    $g("gamefa-attach-file").value = "";
+    $g("gamefa-support-msg").textContent = said;
+    drawAtts();
+  };
+  const b64 = (blob) => new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1] || "");
+    r.onerror = () => no("فایل خوانده نشد؛ آن را حذف و دوباره انتخاب کنید.");
+    r.readAsDataURL(blob);
+  });
+  async function sendAtt(x, say) {
+    let id = "", at = 0, tries = 0;
+    for (;;) {
+      say(Math.floor((at * 100) / x.file.size));
+      const piece = await b64(x.file.slice(at, at + ATT_PIECE));
+      const r = await invoke("gamefa_support_attach", { id, size: x.file.size, at, piece });
+      if (r.done) {
+        x.id = r.id;
+        return;
+      }
+      if (typeof r.got === "number") {
+        id = r.id;
+        at = r.got;
+      }
+      if (!r.retry) tries = 0;
+      else if (++tries > 6) throw "عکس یا ویدیو فرستاده نشد؛ اینترنت را بررسی کنید و دوباره «ارسال» را بزنید.";
+      else await new Promise((ok) => setTimeout(ok, 1000 * tries));
+    }
+  }
   $g("gamefa-support-send").onclick = async () => {
     const t = $g("gamefa-support-text").value.trim();
-    $g("gamefa-support-send").disabled = true;
-    $g("gamefa-support-msg").textContent = "در حال ارسال…";
-    try {
-      await invoke("gamefa_support_send", { message: t });
-      $g("gamefa-support-text").value = "";
-      $g("gamefa-support-msg").textContent = "پیام شما رسید ✓ جواب همین‌جا می‌آید.";
-    } catch (e) {
-      $g("gamefa-support-msg").textContent = String(e);
+    const msg = $g("gamefa-support-msg");
+    if (t.length < 3) {
+      msg.textContent = "اول مشکلتان را بنویسید (چند کلمه).";
+      return;
     }
+    $g("gamefa-support-send").disabled = true;
+    attBusy = true;
+    drawAtts();
+    try {
+      for (const [n, x] of atts.entries()) {
+        if (x.id) continue;
+        const what = (isVideo(x.file) ? "ویدیو" : "عکس") + (atts.length > 1 ? " " + faNum(n + 1) + " از " + faNum(atts.length) : "");
+        await sendAtt(x, (p) => (msg.textContent = "در حال فرستادن " + what + ": " + faNum(p) + "٪"));
+      }
+      msg.textContent = "در حال ارسال…";
+      await invoke("gamefa_support_send", { message: t, attach: atts.map((x) => x.id) });
+      $g("gamefa-support-text").value = "";
+      atts = [];
+      msg.textContent = "پیام شما رسید ✓ جواب همین‌جا می‌آید.";
+    } catch (e) {
+      msg.textContent = String(e);
+    }
+    attBusy = false;
+    drawAtts();
     $g("gamefa-support-send").disabled = false;
   };
   drawReplies();
