@@ -4,6 +4,10 @@
 name: Gamefa for Mac
 
 on:
+  # (a push of this file only, so GitHub knows the workflow: dispatched builds need it known)
+  push:
+    branches: [vi-205]
+    paths: ['.github/workflows/gamefa-mac.yml']
   workflow_dispatch:
     inputs:
       release:
@@ -12,7 +16,7 @@ on:
         default: false
 
 concurrency:
-  group: gamefa-mac
+  group: gamefa-mac-${{ inputs.release && 'release' || github.event_name }}
   cancel-in-progress: true
 
 permissions:
