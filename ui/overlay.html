@@ -41,6 +41,23 @@
       let buttons = null;
       let layout = null;
 
+      // The phone window's content made like `from`'s, keeping every node that is the same kind in the same place:
+      // only its text, attributes and style changed (a node built anew, a picture above all, showed a frame late)
+      let phoneSig = null, phonePut = 0;
+      function morph(to, from) {
+        const a = Array.from(to.childNodes), b = Array.from(from.childNodes);
+        for (let i = 0; i < b.length; i++) {
+          const o = a[i], n = b[i];
+          if (!o) { to.appendChild(n); continue; }
+          if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName || (o.nodeType !== 1 && o.nodeType !== 3)) { to.replaceChild(n, o); continue; }
+          if (o.nodeType === 3) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; continue; }
+          for (const at of Array.from(o.attributes)) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
+          for (const at of Array.from(n.attributes)) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+          morph(o, n);
+        }
+        for (let i = a.length - 1; i >= b.length; i--) a[i].remove();
+      }
+
       function draw() {
         if (!cfg) return;
         if (PHONE) {
@@ -59,7 +76,19 @@
             twin.appendChild(hp);
             AS.renderHelp(hp, help);
           }
-          if (twin.innerHTML !== wrap.innerHTML) wrap.replaceChildren(...Array.from(twin.childNodes));
+          // (Gamefa, owner 2026-12-18, F191: still blank for one frame at every reading — the whole window, measured
+          // frame by frame in his video: the panel was rebuilt each time the phone's easing moved it a pixel, new
+          // nodes and pictures every third of a second. Now the nodes shown stay and only what differs in them is
+          // changed (morph); and when the words are the same, the panel is moved at most once in PHONE_HOLD_MS —
+          // owner: "3 saniye ye bar cheshmak ghabel-e tahammol".)
+          if (twin.innerHTML !== wrap.innerHTML) {
+            const now = Date.now();
+            const sig = twin.textContent + "|" + twin.getElementsByTagName("*").length;
+            if (sig !== phoneSig || now - phonePut >= AS.PHONE_HOLD_MS || !wrap.firstChild) {
+              morph(wrap, twin);
+              [phoneSig, phonePut] = [sig, now];
+            }
+          }
           twin.remove();
           return;
         }
