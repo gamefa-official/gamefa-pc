@@ -14,8 +14,9 @@ on:
         type: boolean
         default: false
 
+# (2026-12-18: a push no longer cancels a release build: each its own group)
 concurrency:
-  group: gamefa-vi
+  group: gamefa-vi-${{ inputs.release && 'release' || github.event_name }}
   cancel-in-progress: true
 
 permissions:
