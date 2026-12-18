@@ -169,7 +169,7 @@ pub fn support_attach(token: &str, id: &str, size: u64, at: u64, piece: Vec<u8>)
 }
 
 pub fn support_send(token: &str, message: &str, version: &str, log: &str, diag: serde_json::Value, attach: &[String]) -> Result<(), String> {
-    let device = format!("Windows {}", std::env::consts::ARCH);
+    let device = format!("{} {}", os_name(), std::env::consts::ARCH);
     let r = reqwest::blocking::Client::new()
         .post(format!("{}/report", vi_translator_core::gamefa_net::base()))
         .timeout(Duration::from_secs(30))
@@ -221,6 +221,17 @@ pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
     r.json::<serde_json::Value>().map_err(|e| e.to_string())
 }
 
+/// The system's name in reports and the stats (0.2.32: Gamefa for Mac is the same app).
+pub fn os_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macOS"
+    } else if cfg!(windows) {
+        "Windows"
+    } else {
+        "Linux"
+    }
+}
+
 /// The way of taking the picture last said by `seen` (0.2.32).
 static SAID_HOW: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -248,7 +259,7 @@ pub fn seen(token: &str, version: &str) -> u16 {
         "screen" => "screen",
         _ => "other",
     };
-    let d = format!("Windows {}, r{}, {}", std::env::consts::ARCH, crate::gamefa_ps5::chiaki_in_use(&crate::data_dir()), how);
+    let d = format!("{} {}, r{}, {}", os_name(), std::env::consts::ARCH, crate::gamefa_ps5::chiaki_in_use(&crate::data_dir()), how);
     // (this reqwest has no .query(): the device's text percent-encoded by hand)
     let enc: String = d.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     reqwest::blocking::Client::new()

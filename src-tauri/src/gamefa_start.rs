@@ -222,7 +222,7 @@ pub fn has_media() -> bool {
 
 /// What support needs to know of this PC.
 fn about_pc() -> String {
-    let mut s = format!("Windows: {}\nWebView2: {}\n", crate::sysinfo_line(), tauri::webview_version().unwrap_or_else(|e| format!("none ({e})")));
+    let mut s = format!("{}: {}\nWebView: {}\n", crate::gamefa::os_name(), crate::sysinfo_line(), tauri::webview_version().unwrap_or_else(|e| format!("none ({e})")));
     #[cfg(target_arch = "x86_64")]
     {
         s.push_str(&format!(
@@ -255,7 +255,7 @@ fn send_report(what: &str) -> bool {
     let text = format!("{what}\n{}\n== panics.log\n{panics}", about_pc());
     // (the member's key says whose it is; without one it goes all the same)
     let key = std::panic::catch_unwind(|| crate::Config::load(&crate::config_path()).libre_key).unwrap_or_default();
-    let body = serde_json::json!({ "key": key, "kind": "crash", "v": crate::GAMEFA_VERSION.trim(), "device": format!("Windows {}", std::env::consts::ARCH), "platform": "pc", "text": text });
+    let body = serde_json::json!({ "key": key, "kind": "crash", "v": crate::GAMEFA_VERSION.trim(), "device": format!("{} {}", crate::gamefa::os_name(), std::env::consts::ARCH), "platform": "pc", "text": text });
     let Ok(client) = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).build() else { return false };
     ["https://app.diginoy.com/report", "https://app.gamefa.com/report"].iter().any(|u| client.post(*u).json(&body).send().is_ok_and(|r| r.status().is_success()))
 }
