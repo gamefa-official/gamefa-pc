@@ -98,7 +98,7 @@ jobs:
           P=$!
           sleep 45
           if ! kill -0 $P 2>/dev/null; then echo "closed by itself"; tail -50 start.log; exit 1; fi
-          for d in "$HOME/Library/Application Support"/com.gamefa.pc*; do echo "== $d"; ls "$d" | head; cat "$d/start-state.txt" "$d/start-error.txt" "$d/panics.log" 2>/dev/null; done
+          for d in "$HOME/Library/Application Support"/com.gamefa.pc*; do echo "== $d"; ls "$d" | head; cat "$d/start-state.txt" "$d/start-error.txt" "$d/panics.log" 2>/dev/null || true; done
           tail -20 start.log
           kill $P
 
