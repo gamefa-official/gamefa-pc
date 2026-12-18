@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 56453776f0d2d13e698b24d95c10526942792ab2adf002da782e5c4fa75a7e43): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 e5c9c9d9c17dd5be36b3561ba889d6197049b956322ed7bf32bd22289115fd2f): don't edit by hand
 var _excluded = ["tail"];
 function _objectWithoutProperties(e, t) { if (null == e) return {}; var o, r, i = _objectWithoutPropertiesLoose(e, t); if (Object.getOwnPropertySymbols) { var n = Object.getOwnPropertySymbols(e); for (r = 0; r < n.length; r++) o = n[r], -1 === t.indexOf(o) && {}.propertyIsEnumerable.call(e, o) && (i[o] = e[o]); } return i; }
 function _objectWithoutPropertiesLoose(r, e) { if (null == r) return {}; var t = {}; for (var n in r) if ({}.hasOwnProperty.call(r, n)) { if (-1 !== e.indexOf(n)) continue; t[n] = r[n]; } return t; }
@@ -253,6 +253,9 @@ window.AS = function () {
   var MATCH_FACTOR = 1.2;
   var SIZE_OF = {
     instructions: 0.8
+  };
+  var FIXED_LINE_H = {
+    subtitles: 21 / 720
   };
   var lastText = {};
   function renderBox(box, segments, style, k, fontScale, placement, area, fontPx, o) {
@@ -2816,6 +2819,7 @@ window.AS = function () {
   }
   function matchedPx(area, lineH, frameH, factor) {
     if (!area || area.match_size === false || !lineH) return 0;
+    if (FIXED_LINE_H[area.id]) lineH = FIXED_LINE_H[area.id];
     return lineH * frameH * (factor || MATCH_FACTOR) * (SIZE_OF[area.id] || 1) * (area.font_scale || 1);
   }
   var COVER_MATCH = 0.92,

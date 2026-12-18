@@ -650,9 +650,9 @@ pub fn pair(data: &Path, host: &str, online_id: &str, account: &str, pin: &str) 
     }
     if j["ok"].as_bool() != Some(true) {
         return Err(match j["error"].as_str() {
-            Some("timeout") => "PS5 جواب نداد. روشن باشد، روی همین شبکه باشد و صفحهٔ Pair Device باز باشد.".into(),
+            Some("timeout") => "PS5 جواب نداد. این‌ها را بررسی کنید: ۱) PS5 روشن و روی همین شبکه باشد (نه «شبکهٔ مهمان»، VPN خاموش)؛ ۲) در PS5 با همان حساب: Settings › System › Remote Play › Enable Remote Play روشن باشد؛ ۳) صفحهٔ Pair Device باز بماند تا وصل شود.".into(),
             Some("args") => "آیدی یا عدد درست نبود.".into(),
-            _ => "PS5 وصل نشد. عدد Pair Device را دوباره بگیرید (هر عدد ۵ دقیقه کار می‌کند) و مطمئن شوید در PS5 با همان حسابی وارد شده‌اید که آیدی‌اش را این‌جا نوشتید: حساب اصلی (دستهٔ PS5 وصل به کامپیوتر) یا حساب دوم (دسته وصل به PS5).".into(),
+            _ => "PS5 وصل نشد. عدد Pair Device را دوباره بگیرید (هر عدد ۵ دقیقه کار می‌کند) و مطمئن شوید Settings › System › Remote Play › Enable Remote Play روشن است و در PS5 با همان حسابی وارد شده‌اید که آیدی‌اش را این‌جا نوشتید: حساب اصلی (دستهٔ PS5 وصل به کامپیوتر) یا حساب دوم (دسته وصل به PS5).".into(),
         });
     }
     let p = Paired {

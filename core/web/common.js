@@ -178,6 +178,12 @@ window.AS = (() => {
   // (above it: 34 px of ink against 18 px at 1080p, "Go to Raul's houseboat"; over it, the cover look: 25 px against the
   // English's 23, "Open the grate").
   const SIZE_OF = { instructions: 0.8 };
+  // Gamefa (owner 2026-12-18, F185: "the translation's font must not grow by itself; by default medium as the game's,
+  // never big or small"): the subtitles' Persian from the game's own line height at its default (medium) subtitle
+  // size, not from each reading's: a reading taller than the line (a name's capitals, two lines read as one, a blurred
+  // frame) drew the Persian half as big again (F185: ~35 px at 720p against F186's ~25 px, the size the owner kept).
+  // So always F186's: 25 px of font at 720p = a line of 25 / 1.2 ≈ 21 px. The player's «اندازه» still applies on top.
+  const FIXED_LINE_H = { subtitles: 21 / 720 };
 
   // fontPx: exact font size in CSS px (from the English line height); otherwise style size × fontScale × k.
   // o: { fadeMs: the translation fades in (when it's new), empty: the box alone, without text (the
@@ -2096,6 +2102,7 @@ window.AS = (() => {
   // height, frameH the frame's height in CSS px. Returns 0 when not matching (use the style size).
   function matchedPx(area, lineH, frameH, factor) {
     if (!area || area.match_size === false || !lineH) return 0;
+    if (FIXED_LINE_H[area.id]) lineH = FIXED_LINE_H[area.id];
     return lineH * frameH * (factor || MATCH_FACTOR) * (SIZE_OF[area.id] || 1) * (area.font_scale || 1);
   }
   // Over the game's text (the cover look): the Arabic as big as the English it hides, line for line. GTA VI's

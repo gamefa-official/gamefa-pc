@@ -955,7 +955,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                         gamefa_tidy(&mut ev.segments);
                         one_of_each(&mut ev.segments, &mut ev.en_segments);
                         // (Gamefa, F161: a line the translator gave back in English: the same English over the game's: not shown)
-                        if ev.error.is_none() && still_english(&ev.segments) {
+                        if ev.error.is_none() && (still_english(&ev.segments) || matches!(area.as_str(), "instructions" | "subtitles") && short_english(&ev.segments)) {
                             ev.segments.clear();
                         }
                         let ar: String = ev
@@ -5619,6 +5619,15 @@ fn piece_of(t: &str, whole: &str) -> bool {
     !t.is_empty() && t.len() < whole.len() && whole.windows(t.len()).any(|w| w == t)
 }
 
+/// Gamefa (owner 2026-12-18, F184: "Help Mih" up in English as the mission line, "Help Mia" read with a wrong letter
+/// and given back as it was): in the instructions and the subtitles, where no car's or place's name stands alone, two
+/// English words are enough. A car's "Declasse Yosemite 1500" stays a translation elsewhere (still_english).
+pub(crate) fn short_english(segs: &Segments) -> bool {
+    let t: String = segs.iter().filter(|(_, c)| !c.as_deref().is_some_and(|c| c.starts_with("icon:"))).map(|(t, _)| t.as_str()).collect::<Vec<_>>().join(" ");
+    let t = t.split_once(':').filter(|(n, _)| n.chars().count() <= 30).map_or(t.as_str(), |(_, said)| said);
+    !t.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && t.split_whitespace().filter(|w| w.chars().filter(|c| c.is_ascii_alphabetic()).count() >= 3).count() >= 2
+}
+
 /// `still_english` of a plain text.
 pub(crate) fn english_text(t: &str) -> bool {
     // (F166: the speaker's name is in Persian whatever became of the line: only what's said is looked at)
@@ -5755,13 +5764,14 @@ mod gamefa_tidy_tests {
 
     #[test]
     fn one_text_one_translation() {
-        use super::{ps5_menu_words, same_words, still_english};
+        use super::{ps5_menu_words, same_words, short_english, still_english};
         let s = |t: &str| vec![(t.to_string(), None)];
         assert!(still_english(&s("Vicki, Jason, Lucia thanks again for everythin... Donnie L mk how it goes Messages")));
         assert!(still_english(&[("هلیفکس:".to_string(), Some("#8ceeff".into())), (" I intend to what's what for you and let you know.".to_string(), None)].to_vec()));
         assert!(!still_english(&s("لوسیا: اوه لعنتی")));
         // (F169: a piece of the mission's card in the car card's area)
         assert!(still_english(&s("him at")) && !still_english(&s("Declasse Yosemite 1500")));
+        assert!(short_english(&s("Help Mih")) && !short_english(&s("به میا کمک کن")) && !short_english(&s("OK")) && !short_english(&s("GTA$ 500")));
         assert!(super::piece_of("him at", "TALK TO BOOBIE Jason only Boobie has work for you. Go see him at the Jack of Hearts."));
         assert!(!super::piece_of("DECLASSE YOSEMITE 1500", "Go see him at the Jack of Hearts.") && !super::piece_of("him at", "him at"));
         for sign in ["moment", "Drink in every moment", "JOY E a E NOS", "a moment.", "Vice City Transit Patriot BEER"] {

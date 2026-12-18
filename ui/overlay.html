@@ -44,14 +44,23 @@
       function draw() {
         if (!cfg) return;
         if (PHONE) {
-          AS.renderPhone(wrap, phone);
+          // (Gamefa, owner 2026-12-18, F183: the phone's bubbles and the tips gone for one frame at every reading, three
+          // times a second, on a Windows 10 PC: the window emptied and filled again with each one. Drawn first in a
+          // hidden twin the same size, and the window's own content touched only when what it shows has changed,
+          // all at once.)
+          const twin = document.createElement("div");
+          Object.assign(twin.style, { position: "fixed", inset: "0", visibility: "hidden", pointerEvents: "none" });
+          document.body.appendChild(twin);
+          AS.renderPhone(twin, phone);
           // (GTA VI's help box too, in this window over the whole game: its translation right under it)
           if (help) {
             const hp = document.createElement("div");
             Object.assign(hp.style, { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" });
-            wrap.appendChild(hp);
+            twin.appendChild(hp);
             AS.renderHelp(hp, help);
           }
+          if (twin.innerHTML !== wrap.innerHTML) wrap.replaceChildren(...Array.from(twin.childNodes));
+          twin.remove();
           return;
         }
         if (BUTTONS) {
