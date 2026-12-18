@@ -249,9 +249,10 @@ pub fn seen(token: &str, version: &str) -> u16 {
         _ => "other",
     };
     let d = format!("Windows {}, r{}, {}", std::env::consts::ARCH, crate::gamefa_ps5::chiaki_in_use(&crate::data_dir()), how);
+    // (this reqwest has no .query(): the device's text percent-encoded by hand)
+    let enc: String = d.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
     reqwest::blocking::Client::new()
-        .get(format!("{}/me", vi_translator_core::gamefa_net::base()))
-        .query(&[("key", token.trim()), ("v", version.trim()), ("d", d.as_str()), ("p", "pc")])
+        .get(format!("{}/me?key={}&v={}&d={}&p=pc", vi_translator_core::gamefa_net::base(), token.trim(), version.trim(), enc))
         .timeout(Duration::from_secs(30))
         .send()
         .map(|r| r.status().as_u16())
