@@ -1769,7 +1769,9 @@ fn ocr_loop(app: AppHandle, ctx: engine::Context, shared: Arc<Shared>) {
     // a build without them downloads them once, in the background, as before. A copy downloaded before goes.)
     let app2 = app.clone();
     let own = data_dir().join("ocr-models").join("pp-ocrv6-medium");
-    let bundled = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("ocr-models").join("pp-ocrv6-medium")));
+    // (Gamefa for Mac: the app's resources in Gamefa.app/Contents/Resources, beside Contents/MacOS)
+    let res_dir = |p: &std::path::Path| if cfg!(target_os = "macos") { p.join("../Resources") } else { p.to_path_buf() };
+    let bundled = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| res_dir(p).join("ocr-models").join("pp-ocrv6-medium")));
     let models = match bundled.filter(|b| b.join("pp-ocrv6_medium_rec.onnx").exists()) {
         Some(b) => {
             let _ = std::fs::remove_dir_all(&own);

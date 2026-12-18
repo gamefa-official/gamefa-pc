@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
 	<key>NSCameraUsageDescription</key>
-	<string>VI Translator reads the game's picture from your capture card.</string>
+	<string>گیمفا تصویر بازی را از کارت کپچر می‌خواند. (Gamefa reads the game's picture from your capture card.)</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VI Translator plays your capture card's sound on this Mac.</string>
+	<string>گیمفا صدای کارت کپچر را روی همین مک پخش می‌کند. (Gamefa plays your capture card's sound on this Mac.)</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>VI Translator shows live translations on phones, tablets and TVs on your home network.</string>
+	<string>گیمفا برای وصل شدن به PS5 و نشان دادن زیرنویس روی تلویزیون و گوشی، شبکهٔ خانه را می‌گردد. (Gamefa finds your PS5 and shows subtitles on TVs and phones on your home network.)</string>
 </dict>
 </plist>

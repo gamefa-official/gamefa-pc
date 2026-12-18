@@ -36,6 +36,9 @@ const GAMEFA_LOOK: Duration = Duration::from_secs(30 * 60);
 
 /// The release file for this platform: vi-translator-<windows|linux|macos>-<x64|arm64>[.exe]
 pub fn asset_name() -> String {
+    if cfg!(target_os = "macos") {
+        return "gamefa-mac-universal.zip".into(); // (Gamefa.app zipped by ditto, Apple silicon and Intel in one)
+    }
     let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     format!("gamefa-pc-{os}-{arch}{}", if cfg!(windows) { ".exe" } else { "" })
@@ -116,7 +119,13 @@ pub fn check() -> Result<Option<Update>> {
     // (0.2.21, owner 2026-12-16: "could not reach gamefa's server": every address of it, each once; why each failed is kept)
     let mut why = String::new();
     let mut got = None;
-    for base in [GAMEFA_PC_JSON, "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"] {
+    // (Gamefa for Mac, 0.2.32: its own mac.json, the same version as Windows' (one code, both built together))
+    let bases = if cfg!(target_os = "macos") {
+        ["https://app.diginoy.com/dl/mac.json", "https://app.gamefa.com/dl/mac.json", "https://play.gamefa.com/gtr/dl/mac.json"]
+    } else {
+        [GAMEFA_PC_JSON, "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"]
+    };
+    for base in bases {
         match http().get(format!("{base}?t={t}")).timeout(Duration::from_secs(12)).send() {
             Ok(r) if r.status().as_u16() < 500 => {
                 got = Some(r);
@@ -169,7 +178,7 @@ fn is_app_bundle_exe(exe: &Path) -> bool {
 /// Download, verify, swap the executable. Returns the path of the new executable (to restart).
 pub fn install(u: &Update) -> Result<PathBuf> {
     if in_app_bundle() {
-        bail!("VI Translator.app is updated with its new .dmg, from the release's page");
+        return install_bundle(&fetch_checked(u)?);
     }
     let data = fetch_checked(u)?;
     let exe = std::env::current_exe()?;
@@ -299,6 +308,11 @@ pub fn download(u: &Update, data: &Path) -> Result<PathBuf> {
 /// Put a waiting version in place of the running program; returns the program's path (to restart).
 pub fn install_ready(file: &Path) -> Result<PathBuf> {
     let data = std::fs::read(file).context("read the downloaded version")?;
+    if in_app_bundle() {
+        let exe = install_bundle(&data)?;
+        let _ = std::fs::remove_file(file);
+        return Ok(exe);
+    }
     let exe = std::env::current_exe()?;
     replace_exe(&exe, &data)?;
     let _ = std::fs::remove_file(file);
@@ -376,6 +390,60 @@ fn replace_exe(exe: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Gamefa for Mac (0.2.32): the running Gamefa.app (…/Gamefa.app/Contents/MacOS/Gamefa -> …/Gamefa.app).
+fn bundle_of(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf)
+}
+
+/// Gamefa for Mac (0.2.32): a checked zip of the new Gamefa.app (ditto -c -k --keepParent) unpacked beside the running
+/// one and swapped in whole: the app is signed as a whole, so its program alone is never replaced. The old one is moved
+/// aside (a running app can be) and removed at the next start. Returns the program to restart.
+fn install_bundle(zip: &[u8]) -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let bundle = bundle_of(&exe).context("Gamefa.app not found")?;
+    let parent = bundle.parent().context("Gamefa.app's folder")?.to_path_buf();
+    let work = parent.join(".gamefa-update");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).context("Gamefa.app's folder is not writable: drag Gamefa into Applications, or install the new version from gamefa.net/app")?;
+    let done = (|| -> Result<PathBuf> {
+        let z = work.join("new.zip");
+        std::fs::write(&z, zip)?;
+        let st = std::process::Command::new("/usr/bin/ditto").arg("-x").arg("-k").arg(&z).arg(work.join("x")).status()?;
+        if !st.success() {
+            bail!("unpack the new version");
+        }
+        let new_app = std::fs::read_dir(work.join("x"))?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "app") && p.join("Contents/MacOS").is_dir())
+            .context("no app in the new version")?;
+        let old = bundle_old(&bundle);
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(&bundle, &old).context("move the old version aside")?;
+        if let Err(e) = std::fs::rename(&new_app, &bundle) {
+            let _ = std::fs::rename(&old, &bundle); // the old one back
+            bail!("put the new version in place: {e}");
+        }
+        let name = exe.file_name().context("program's name")?;
+        let mut new_exe = bundle.join("Contents/MacOS").join(name);
+        if !new_exe.exists() {
+            // (a renamed program: the bundle's only one)
+            if let Some(p) = std::fs::read_dir(bundle.join("Contents/MacOS"))?.flatten().map(|e| e.path()).find(|p| p.is_file()) {
+                new_exe = p;
+            }
+        }
+        Ok(new_exe)
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    done
+}
+
+fn bundle_old(bundle: &Path) -> PathBuf {
+    let mut p = bundle.as_os_str().to_owned();
+    p.push(".old");
+    PathBuf::from(p)
+}
+
 fn old_path(exe: &Path) -> PathBuf {
     let mut p = exe.as_os_str().to_owned();
     p.push(".old");
@@ -384,6 +452,13 @@ fn old_path(exe: &Path) -> PathBuf {
 
 /// Remove what the last update left behind.
 pub fn clean_up() {
+    if let Some(b) = std::env::current_exe().ok().as_deref().and_then(bundle_of) {
+        let _ = std::fs::remove_dir_all(bundle_old(&b));
+        if let Some(p) = b.parent() {
+            let _ = std::fs::remove_dir_all(p.join(".gamefa-update"));
+        }
+        return;
+    }
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(old_path(&exe));
         let _ = std::fs::remove_file(exe.with_extension("new"));

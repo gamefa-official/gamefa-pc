@@ -1,0 +1,117 @@
+# Gamefa for Mac (owner 2026-12-18: "the Mac version too; one update for every version"): the same code and version as
+# Gamefa for Windows (GAMEFA_VERSION), built for Apple silicon and Intel in one app (universal), signed ad hoc (no Apple
+# developer account): Gamefa.app in a .dmg for a first install, and zipped (ditto) for the app's own update (mac.json).
+name: Gamefa for Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Gamefa itself (com.gamefa.pc, for send-mac.sh), not Gamefa Test"
+        type: boolean
+        default: false
+
+concurrency:
+  group: gamefa-mac
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: gamefa-mac-${{ hashFiles('Cargo.lock', 'core/Cargo.lock') }}
+          restore-keys: gamefa-mac-
+
+      - name: Version and test app
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
+        run: |
+          V=$(tr -d '[:space:]' < GAMEFA_VERSION)
+          perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
+          if [ -z "$RELEASE" ]; then
+            perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"mainBinaryName": "Gamefa"/"mainBinaryName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/' src-tauri/tauri.conf.json
+            cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
+          fi
+          grep -E '"(version|productName|mainBinaryName|identifier)"' src-tauri/tauri.conf.json
+
+      # (the game pages' reader in the app, as Windows' installer (F141): nothing of the app downloaded)
+      - name: Bundled files (page reader)
+        run: |
+          set -eu
+          B=src-tauri/bundled/ocr
+          mkdir -p "$B"
+          O=https://github.com/GreatV/oar-ocr/releases/download/v0.7.0
+          while read -r f s; do
+            curl -fsSL --retry 5 -o "$B/$f" "$O/$f"
+            echo "$s  $B/$f" | shasum -a 256 -c -
+          done <<'LIST'
+          pp-ocrv6_medium_det.onnx eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1
+          pp-ocrv6_medium_rec.onnx 9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba
+          ppocrv6_dict.txt b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d
+          LIST
+          printf '{"bundle":{"resources":{"bundled/ocr/":"ocr-models/pp-ocrv6-medium/"}}}' > src-tauri/tauri.bundle.mac.json
+          du -sh "$B"
+
+      - name: Build
+        working-directory: src-tauri
+        env:
+          GAMEFA_PC_TEST: ${{ !inputs.release && '1' || '' }}
+          GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
+        run: npx --yes @tauri-apps/cli@2.12.5 build --target universal-apple-darwin --bundles app,dmg --config tauri.bundle.mac.json
+
+      # (the app opens and stays open, on this Mac's own screen; its start written down where Windows' is)
+      - name: Start check
+        env:
+          GAMEFA_NO_REPORT: '1'
+        run: |
+          APP=$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
+          echo "app: $APP"; lipo -archs "$APP"/Contents/MacOS/*; codesign -dv "$APP" 2>&1 | head -5
+          ls "$APP/Contents/Resources/ocr-models/pp-ocrv6-medium/"
+          "$APP"/Contents/MacOS/* > start.log 2>&1 &
+          P=$!
+          sleep 45
+          if ! kill -0 $P 2>/dev/null; then echo "closed by itself"; tail -50 start.log; exit 1; fi
+          for d in "$HOME/Library/Application Support"/com.gamefa.pc*; do echo "== $d"; ls "$d" | head; cat "$d/start-state.txt" "$d/start-error.txt" "$d/panics.log" 2>/dev/null; done
+          tail -20 start.log
+          kill $P
+
+      - name: Name the files
+        env:
+          RELEASE: ${{ inputs.release && '1' || '' }}
+        run: |
+          V=$(tr -d '[:space:]' < GAMEFA_VERSION)
+          mkdir -p out
+          APP=$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
+          K=$([ -n "$RELEASE" ] && echo mac || echo mac-test)
+          ditto -c -k --keepParent "$APP" "out/gamefa-$K-$V-universal.zip"
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Gamefa-$K-$V.dmg"
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gamefa-mac-universal
+          path: out/*
+          if-no-files-found: error

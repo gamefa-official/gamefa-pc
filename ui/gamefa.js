@@ -475,6 +475,13 @@
 
   // ---- PS5 without Sony's sign-in (gamefa-chiaki), as the Android app: account, PS5, Pair Device PIN, «شروع»
   const $g = (id) => document.getElementById(id);
+  // Gamefa for Mac (0.2.32): gamefa-chiaki (the separate window's remote) is Windows' only: on a Mac the PS5 plays
+  // inside the app, its picture straight to the reader
+  const IS_MAC = /Macintosh|Mac OS X/.test(navigator.userAgent);
+  if (IS_MAC) {
+    document.documentElement.classList.add("gf-mac");
+    for (const id of ["gamefa-ps5-start-sep", "gamefa-ps5-start-small"]) $g(id).style.display = "none";
+  }
   let chosenHost = "";
   let accountOk = false;
   // owner 2026-11-23: the step to do now red, the done ones green with ✓ and faded
@@ -504,8 +511,8 @@
     $g("gamefa-ps5-fps").value = String(st.fps || 30);
     fpsWarn();
     // (gamefa-chiaki not here yet: fetched once, before anything else)
-    $g("gamefa-chiaki-need").hidden = !!st.chiaki;
-    if (!st.chiaki) {
+    $g("gamefa-chiaki-need").hidden = !!st.chiaki || IS_MAC;
+    if (!st.chiaki && !IS_MAC) {
       $g("gamefa-ps5-paired").hidden = true;
       $g("gamefa-ps5-steps").hidden = true;
     }
