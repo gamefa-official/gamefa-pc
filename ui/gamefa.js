@@ -586,10 +586,10 @@
         await invoke("gamefa_ps5_start", { full: true });
         $g("gamefa-ps5-start-msg").textContent = "بازی داخل همین برنامه تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. بیرون آمدن از تمام‌صفحه: Esc.";
       } else {
-        await invoke("gamefa_chiaki_start", { full: mode === "sep" });
-        $g("gamefa-ps5-start-msg").textContent = mode === "sep"
+        const note = await invoke("gamefa_chiaki_start", { full: mode === "sep" });
+        $g("gamefa-ps5-start-msg").textContent = (note ? note + "\n" : "") + (mode === "sep"
           ? "بازی در پنجرهٔ جدا تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
-          : "بازی در یک پنجرهٔ جدای کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید. بستن بازی: Ctrl+Q.";
+          : "بازی در یک پنجرهٔ جدای کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید. بستن بازی: Ctrl+Q.");
       }
     } catch (e) {
       $g("gamefa-ps5-start-msg").textContent = String(e);

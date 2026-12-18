@@ -149,6 +149,26 @@ fn chiaki_version_path(data: &Path) -> PathBuf {
 /// server is fetched by itself (at start and every 12 hours), unpacked beside the old one and swapped in only when the
 /// remote isn't running (else tried again later). Only for a PC that has it already. False: to be tried again soon.
 pub fn update_chiaki(data: &Path) -> bool {
+    let r = update_chiaki_now(data);
+    CHIAKI_GETTING.store(0, std::sync::atomic::Ordering::Relaxed);
+    r
+}
+
+/// 0.2.32: a newer gamefa-chiaki being fetched in the background: its percent + 1 (0: none). A game started meanwhile
+/// runs the old one (which blinked on Windows 10): the start says so, with the percent.
+pub static CHIAKI_GETTING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// What the start adds while a newer gamefa-chiaki is still coming ("" when none is).
+pub fn getting_note() -> String {
+    let p = CHIAKI_GETTING.load(std::sync::atomic::Ordering::Relaxed);
+    if p == 0 {
+        return String::new();
+    }
+    let pc: String = (p - 1).min(100).to_string().chars().map(|c| char::from_u32('۰' as u32 + c.to_digit(10).unwrap_or(0)).unwrap_or(c)).collect();
+    format!("نسخهٔ جدید «ریموت گیمفا» هنوز در حال دریافت است ({pc}٪). تا تمام نشده ممکن است ترجمه گاهی چشمک بزند؛ بعد از تمام شدن، بازی را یک بار ببندید (Ctrl+Q) و دوباره از برنامه شروع کنید.")
+}
+
+fn update_chiaki_now(data: &Path) -> bool {
     // (F141: the installer's one is used, and one fetched before deleted (~113 MB), unless running)
     // (0.2.31, owner 2026-12-17, "the blinking is still there": an update of the app itself never touched the installer's
     // gamefa-chiaki, so the one that gives its own picture never came: a newer one is fetched beside it, and used)
@@ -188,7 +208,8 @@ pub fn update_chiaki(data: &Path) -> bool {
     if (bundled.is_none() || !fetched.is_empty()) && running() {
         return false;
     }
-    fetch_chiaki(data, &|_| {}).is_ok()
+    CHIAKI_GETTING.store(1, std::sync::atomic::Ordering::Relaxed);
+    fetch_chiaki(data, &|p| CHIAKI_GETTING.store(p.min(100) + 1, std::sync::atomic::Ordering::Relaxed)).is_ok()
 }
 
 /// Gamefa: gamefa-chiaki fetched from gamefa's server (its zip checked against Gamefa's key, the same as the app's own
@@ -335,7 +356,9 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
 /// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
 /// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
 /// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
-/// `--fullscreen`, so the subtitles at the bottom are never cut off; also on a 3:2 or 4:3 screen (0.2.32).
+/// `--fullscreen`, so the subtitles at the bottom are never cut off.
+/// (#1357, 3:2 screens: not fitted there, as the picture is read as the window shows it: bands above and below would move
+/// GTA VI's subtitles out of their reading areas; «نمایش تمام‌صفحه داخل برنامه» shows all of it)
 /// 0.1.63 (owner 2026-12-04: "full screen was good before; two buttons: «شروع بازی (تمام‌صفحه)» as before, and
 /// «شروع بازی (صفحهٔ کوچک)»: only a square of the game that can be made bigger or smaller"): [full] false = no option,
 /// a normal window with its title bar (0.1.62's, minimise, maximise, its edges to resize).
@@ -348,11 +371,6 @@ fn fill_option(full: bool) -> &'static str {
         use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
         let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         if h > 0 && w as f64 / h as f64 > 1.95 {
-            return "--fullscreen";
-        }
-        // (0.2.32, #1357: on a 3:2 or 4:3 screen --zoom cut a ninth of the picture off each side: fitted there, with a
-        // band above and below; 16:10 keeps --zoom, the owner's choice)
-        if h > 0 && (w as f64 / h as f64) < 1.55 {
             return "--fullscreen";
         }
     }

@@ -221,13 +221,25 @@ pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
     r.json::<serde_json::Value>().map_err(|e| e.to_string())
 }
 
+/// The way of taking the picture last said by `seen` (0.2.32).
+static SAID_HOW: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// A game's picture now taken another way than last said (0.2.32: said at once, not 3 hours later, as most games are
+/// shorter than that).
+pub fn how_changed() -> bool {
+    let now = crate::capture::LAST_CAPTURE_HOW.lock().map(|s| s.clone()).unwrap_or_default();
+    !now.is_empty() && *SAID_HOW.lock().unwrap_or_else(|e| e.into_inner()) != now
+}
+
 /// Gamefa PC 0.1.18 (owner 2026-11-23: "in the plugin's report the total users of Windows, Android and TV"): the app
 /// says it was opened (gtr /me with p=pc: the member, the version, "Windows"), so its users are counted as Windows'.
 /// (0.1.40: its answer's code, 0 when gtr did not answer; 403 = the site no longer knows this key)
 pub fn seen(token: &str, version: &str) -> u16 {
     // (0.2.32: with the remote in use and how the last game's picture was taken: "own" = the remote's own frames, no
     // blinking; "window" = a picture of its window, the old remote's way that blinked)
-    let how = match crate::capture::LAST_CAPTURE_HOW.lock().map(|s| s.clone()).unwrap_or_default().as_str() {
+    let raw = crate::capture::LAST_CAPTURE_HOW.lock().map(|s| s.clone()).unwrap_or_default();
+    *SAID_HOW.lock().unwrap_or_else(|e| e.into_inner()) = raw.clone();
+    let how = match raw.as_str() {
         "" => "-",
         "the remote's own frames" => "own",
         "the window's own picture" => "window",

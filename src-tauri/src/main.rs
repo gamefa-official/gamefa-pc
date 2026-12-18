@@ -1165,7 +1165,8 @@ async fn gamefa_chiaki_start(app: AppHandle, webview: tauri::Webview, state: tau
             // (the PS5 a moment to let the app's session go)
             std::thread::sleep(Duration::from_secs(2));
         }
-        gamefa_ps5::start_from_app(&d, res, fps, full)
+        // (0.2.32: what to know, said under the start's message: a newer remote still coming)
+        gamefa_ps5::start_from_app(&d, res, fps, full).map(|_| gamefa_ps5::getting_note())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -3000,7 +3001,7 @@ fn main() {
                         let token = c.lock().unwrap().libre_key.clone();
                         if token.trim().is_empty() {
                             GAMEFA_KEY_REJECTED.store(false, Relaxed);
-                        } else if GAMEFA_KEY_REJECTED.load(Relaxed) || std::time::Instant::now() >= next {
+                        } else if GAMEFA_KEY_REJECTED.load(Relaxed) || std::time::Instant::now() >= next || gamefa::how_changed() {
                             let was = GAMEFA_KEY_REJECTED.swap(false, Relaxed);
                             let mut code = gamefa::seen(&token, GAMEFA_VERSION);
                             if code == 403 && !was {
