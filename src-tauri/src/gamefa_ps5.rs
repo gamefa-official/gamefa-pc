@@ -113,6 +113,17 @@ pub fn chiaki_exe(data: &Path) -> PathBuf {
     }
 }
 
+/// The version of the gamefa-chiaki a game starts with: the one fetched since, or the installer's (0.2.32, for the stats).
+pub fn chiaki_in_use(data: &Path) -> String {
+    let v = if chiaki_exe(data).starts_with(data) {
+        std::fs::read_to_string(chiaki_version_path(data)).unwrap_or_default()
+    } else {
+        bundled_version()
+    };
+    let v = v.trim();
+    if v.is_empty() { "?".into() } else { v.chars().take(24).collect() }
+}
+
 /// gamefa's description of the current gamefa-chiaki build: {version, url, sha256, size, sig}
 const CHIAKI_JSON: &str = "https://app.diginoy.com/dl/chiaki.json";
 
@@ -324,7 +335,7 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
 /// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
 /// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
 /// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
-/// `--fullscreen`, so the subtitles at the bottom are never cut off.
+/// `--fullscreen`, so the subtitles at the bottom are never cut off; also on a 3:2 or 4:3 screen (0.2.32).
 /// 0.1.63 (owner 2026-12-04: "full screen was good before; two buttons: «شروع بازی (تمام‌صفحه)» as before, and
 /// «شروع بازی (صفحهٔ کوچک)»: only a square of the game that can be made bigger or smaller"): [full] false = no option,
 /// a normal window with its title bar (0.1.62's, minimise, maximise, its edges to resize).
@@ -337,6 +348,11 @@ fn fill_option(full: bool) -> &'static str {
         use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
         let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
         if h > 0 && w as f64 / h as f64 > 1.95 {
+            return "--fullscreen";
+        }
+        // (0.2.32, #1357: on a 3:2 or 4:3 screen --zoom cut a ninth of the picture off each side: fitted there, with a
+        // band above and below; 16:10 keeps --zoom, the owner's choice)
+        if h > 0 && (w as f64 / h as f64) < 1.55 {
             return "--fullscreen";
         }
     }

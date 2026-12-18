@@ -25,6 +25,11 @@ mod remote_frame;
 /// Prefix that marks a whole screen (not a window) in the config's source and overlay fields.
 pub const SCREEN_PREFIX: &str = "screen:";
 
+/// Gamefa PC 0.2.32 (owner 2026-12-18: "is the blinking gone for good?"): how the last game's picture was taken, said
+/// with the 3-hourly check-in (gamefa::seen) so the stats show, for every PC, whether its remote gives its own frames
+/// (no blinking) or a picture of its window (the old remote's, which blinked).
+pub static LAST_CAPTURE_HOW: Mutex<String> = Mutex::new(String::new());
+
 /// A screen the app can read or draw over.
 #[derive(Serialize, Clone)]
 pub struct ScreenInfo {
@@ -319,6 +324,7 @@ impl Shared {
     /// Time for the next full frame (the one text is read from)?
     pub fn set_capture_how(&self, how: &str) {
         *self.capture_how.lock().unwrap_or_else(|e| e.into_inner()) = how.into();
+        *LAST_CAPTURE_HOW.lock().unwrap_or_else(|e| e.into_inner()) = how.into();
     }
     pub fn full_due(&self, last: Instant) -> bool {
         last.elapsed() >= Duration::from_millis(self.capture_ms.load(Ordering::Relaxed).max(15))

@@ -225,9 +225,21 @@ pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
 /// says it was opened (gtr /me with p=pc: the member, the version, "Windows"), so its users are counted as Windows'.
 /// (0.1.40: its answer's code, 0 when gtr did not answer; 403 = the site no longer knows this key)
 pub fn seen(token: &str, version: &str) -> u16 {
-    let d = format!("Windows {}", std::env::consts::ARCH);
+    // (0.2.32: with the remote in use and how the last game's picture was taken: "own" = the remote's own frames, no
+    // blinking; "window" = a picture of its window, the old remote's way that blinked)
+    let how = match crate::capture::LAST_CAPTURE_HOW.lock().map(|s| s.clone()).unwrap_or_default().as_str() {
+        "" => "-",
+        "the remote's own frames" => "own",
+        "the window's own picture" => "window",
+        "windows capture" => "wgc",
+        "windows capture, framed" => "wgc-framed",
+        "screen" => "screen",
+        _ => "other",
+    };
+    let d = format!("Windows {}, r{}, {}", std::env::consts::ARCH, crate::gamefa_ps5::chiaki_in_use(&crate::data_dir()), how);
     reqwest::blocking::Client::new()
-        .get(format!("{}/me?key={}&v={}&d={}&p=pc", vi_translator_core::gamefa_net::base(), token.trim(), version.trim(), d.replace(' ', "%20")))
+        .get(format!("{}/me", vi_translator_core::gamefa_net::base()))
+        .query(&[("key", token.trim()), ("v", version.trim()), ("d", d.as_str()), ("p", "pc")])
         .timeout(Duration::from_secs(30))
         .send()
         .map(|r| r.status().as_u16())
