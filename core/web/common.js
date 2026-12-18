@@ -413,6 +413,24 @@ window.AS = (() => {
     }
   }
 
+  // (Gamefa, owner 2026-12-18: «tip-ha ham 3 saniye»: GTA VI's help box missed by one reading took its translation
+  // down until the next, a second or more on a slow PC: what's shown stays PHONE_HOLD_MS, then goes)
+  // holdHelp(set, redraw): the listener for the "help" event — set(value) and redraw() — holding an empty reading.
+  function holdHelp(set, redraw) {
+    let off = null, has = false;
+    return (v) => {
+      clearTimeout(off);
+      const none = !v || (!v.ar && !v.doc);
+      if (none && has) {
+        off = setTimeout(() => { has = false; set(null); redraw(); }, PHONE_HOLD_MS);
+        return;
+      }
+      has = !none;
+      set(v);
+      redraw();
+    };
+  }
+
   function renderHelp(root, Hb) {
     if (Hb && Hb.doc) {
       renderDoc(root, Hb);
@@ -511,6 +529,10 @@ window.AS = (() => {
   const PHONE_BOX = {};
   // the phone as last drawn, and when (renderPhone: held a moment when a frame has none)
   const PHONE_LAST = { P: null, at: 0 };
+  // (Gamefa, owner 2026-12-18: the phone's messages still blinked on his PC: every hold here was 700 ms, made for
+  // three readings a second, and a reading there takes a second or more — a bubble one reading missed was gone until
+  // the next. What's shown of the phone, a bubble or a row, now stays at least this long.)
+  const PHONE_HOLD_MS = 3000;
   // a chat's header as last read, and when (renderPhone: kept a moment when a reading misses it)
   const PHONE_TITLE = { p: null, at: 0 };
   // each chat's pieces' words and kind as held, by where they are (renderPhone)
@@ -887,15 +909,19 @@ window.AS = (() => {
   function renderPhone(root, P, fit, again) {
     root.innerHTML = "";
     if (P && P.chat) renderChat(root, P.chat);
-    if (P && "read" in P) return renderPhoneRead(root, P);
+    if (P && "read" in P) {
+      if (!again) [PHONE_LAST.P, PHONE_LAST.at] = [P, Date.now()];
+      return renderPhoneRead(root, P);
+    }
     // (the phone not read for a moment — a frame it wasn't found in: the last one drawn stays up a little)
     // (`replay`: the last phone drawn again — its text's size and everything as a reading's, only nothing measured
     // anew: no easing, no scroll told)
     let replay = false;
     if (!P || !P.pieces || !P.pieces.length) {
-      if (!PHONE_LAST.P || Date.now() - PHONE_LAST.at > 700) return;
+      if (!PHONE_LAST.P || Date.now() - PHONE_LAST.at > PHONE_HOLD_MS) return;
       P = PHONE_LAST.P;
       replay = true;
+      if ("read" in P) return renderPhoneRead(root, P);
     } else if (!again) {
       // (a chat's header missed by a reading — its short name — kept a moment: the chat's held places are found by it)
       const tP = P.pieces.find((p) => p.title);
@@ -1129,7 +1155,7 @@ window.AS = (() => {
     // "Paradise Taxi Hi! Your driver…" run together as one line, translated whole: the row as it was)
     const overHeld = (q) => !q.name && Object.keys(PHONE_ROWS).some((k) => {
       const r = PHONE_ROWS[k];
-      return r.p.name && nowT - r.at <= 700 && q.rect[1] < r.p.rect[1] + r.p.rect[3] && r.p.rect[1] < q.rect[1] + q.rect[3];
+      return r.p.name && nowT - r.at <= PHONE_HOLD_MS && q.rect[1] < r.p.rect[1] + r.p.rect[3] && r.p.rect[1] < q.rect[1] + q.rect[3];
     });
     let pieces = P.list ? P.pieces.filter((q) => !overHeld(q)) : P.pieces.slice();
     // (a chat's pieces: each one's words and kind — a label as "New message", a bubble — as first read at its place,
@@ -1177,13 +1203,13 @@ window.AS = (() => {
       // (one missed by this reading stays a moment where it was, unless another piece is there now)
       const nowH = Date.now();
       for (const h of held) {
-        if (!h.seen && h.p && nowH - h.at < 700) {
+        if (!h.seen && h.p && nowH - h.at < PHONE_HOLD_MS) {
           const [ty, tb] = [h.p.rect[1] * H, (h.p.rect[1] + h.p.rect[3]) * H];
           if (!pieces.some((q) => !q.title && q.rect[1] * H < tb && ty < (q.rect[1] + q.rect[3]) * H)) pieces.push(h.p);
         }
         h.seen = false;
       }
-      for (let i = held.length - 1; i >= 0; i--) if (nowH - held[i].at > 3000) held.splice(i, 1);
+      for (let i = held.length - 1; i >= 0; i--) if (nowH - held[i].at > PHONE_HOLD_MS + 1000) held.splice(i, 1);
       pieces.sort((a, b) => (a.title ? -1 : b.title ? 1 : a.rect[1] - b.rect[1]));
     }
     const seenNow = new Set(pieces.map(rowKey));
@@ -1191,7 +1217,7 @@ window.AS = (() => {
       for (const k in PHONE_ROWS) {
         const r = PHONE_ROWS[k];
         if (seenNow.has(k)) continue;
-        if (nowT - r.at > 700) { delete PHONE_ROWS[k]; continue; }
+        if (nowT - r.at > PHONE_HOLD_MS) { delete PHONE_ROWS[k]; continue; }
         const [ry, rh] = [r.p.rect[1], r.p.rect[3]];
         if (!pieces.some((q) => q.rect[1] < ry + rh && ry < q.rect[1] + q.rect[3])) pieces.push(r.p);
       }
@@ -1527,7 +1553,7 @@ window.AS = (() => {
     if (Q && !P.list) {
       const ks = PHONE_STK[chatId];
       if (P.stickers && P.stickers.length) PHONE_STK[chatId] = { list: P.stickers, at: Date.now() };
-      else if (ks && Date.now() - ks.at < 1500) P = Object.assign({}, P, { stickers: ks.list });
+      else if (ks && Date.now() - ks.at < PHONE_HOLD_MS) P = Object.assign({}, P, { stickers: ks.list });
     }
     if (Q && !P.list && P.stickers && P.stickers.length) {
       const otherBg = (P.pieces.find((p) => !p.title && !p.label && !isOwn(p)) || {}).bg || P.screen_bg || "#f4f4f6";
@@ -2530,5 +2556,5 @@ window.AS = (() => {
   // An area's text style: its own, else the profile's (areas from before had none of their own).
   const styleOf = (area, base) => (area && area.style) || base;
 
-  return { _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, renderButtons, matchedPx, COVER_MATCH, coverMatch, placeUnderText, atText, placeAtText, look, COVER, FOLLOW, fxOf, coverLook, followLook, drawLine, ridePlace, measureBox, renderPhone, renderHelp };
+  return { _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, renderButtons, matchedPx, COVER_MATCH, coverMatch, placeUnderText, atText, placeAtText, look, COVER, FOLLOW, fxOf, coverLook, followLook, drawLine, ridePlace, measureBox, renderPhone, renderHelp, PHONE_HOLD_MS, holdHelp };
 })();

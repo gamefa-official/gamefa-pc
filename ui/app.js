@@ -215,7 +215,7 @@ function drawLayer() {
   // The profile page replaces the normal subtitles while it is up, exactly like the real overlay.
   AS.renderScreen(sl, overlays ? screen.layout : null, screen.reason, cfg.profile_opts);
   // (the phone's bubbles, a page up or not — a chat with a map pin picked shows the game's button bar, a page)
-  if (overlays && phoneNow) {
+  if (overlays) {
     const ph = document.createElement("div");
     Object.assign(ph.style, { position: "absolute", left: "0", top: "0", width: `${shown.w}px`, height: `${shown.h}px`, pointerEvents: "none" });
     layer.appendChild(ph);
@@ -2801,13 +2801,20 @@ listen("frame", (e) => {
   }
 });
 
+let noticeGone = null;
 listen("translation", (e) => {
   if (!cfg) return; // (before the settings are loaded: right after a reload)
   const ev = e.payload;
   if (ev.error) return log(ev);
   if (ev.area === "__screen_reason") {
     screen.reason = ev.segments;
+  } else if (ev.area === "notices" && !(ev.segments && ev.segments.length) && (lastSegs.notices || []).length) {
+    // (Gamefa, owner 2026-12-18: a message's notice missed by a reading stays 3 s, as in the overlay windows)
+    clearTimeout(noticeGone);
+    noticeGone = setTimeout(() => { lastSegs.notices = []; drawLayer(); }, AS.PHONE_HOLD_MS);
+    return;
   } else {
+    if (ev.area === "notices") clearTimeout(noticeGone);
     lastSegs[ev.area] = ev.segments;
     if (ev.line_h) lastLineH[ev.area] = ev.line_h;
     if (ev.text_box) lastTextBox[ev.area] = ev.text_box;
@@ -2914,8 +2921,16 @@ listen("gamefa-source", (e) => {
 // GTA VI's phone held up: its translations beside it, on the picture here too
 let phoneNow = null;
 let helpNow = null;
-listen("help", (e) => { helpNow = e.payload; drawLayer(); });
-listen("phone", (e) => { phoneNow = e.payload; drawLayer(); });
+// (Gamefa, owner 2026-12-18: the tips and the phone held AS.PHONE_HOLD_MS when a reading misses them, as in the
+// overlay windows; the phone drawn with none too, renderPhone keeps the last one up that long)
+const onHelpNow = AS.holdHelp((v) => { helpNow = v; }, () => drawLayer());
+listen("help", (e) => onHelpNow(e.payload));
+let phoneOffNow = null;
+listen("phone", (e) => {
+  phoneNow = e.payload; drawLayer();
+  clearTimeout(phoneOffNow);
+  if (!phoneNow || !phoneNow.pieces || !phoneNow.pieces.length) phoneOffNow = setTimeout(() => drawLayer(), AS.PHONE_HOLD_MS + 100);
+});
 // the game's buttons bottom right, translated
 let buttonsNow = null;
 listen("buttons", (e) => { buttonsNow = e.payload; drawLayer(); });

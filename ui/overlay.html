@@ -114,8 +114,16 @@
       let lineGone = null;
       if (PHONE) {
         invoke("get_phone").then((p) => { phone = p; draw(); }).catch(() => {});
-        listen("phone", (e) => { phone = e.payload; draw(); });
-        listen("help", (e) => { help = e.payload; draw(); });
+        // (the phone not read: what was shown stays its hold (common.js PHONE_HOLD_MS), then goes even when no
+        // other reading comes to redraw it)
+        let phoneOff = null;
+        listen("phone", (e) => {
+          phone = e.payload; draw();
+          clearTimeout(phoneOff);
+          if (!phone || !phone.pieces || !phone.pieces.length) phoneOff = setTimeout(draw, AS.PHONE_HOLD_MS + 100);
+        });
+        const onHelp = AS.holdHelp((v) => { help = v; }, draw);
+        listen("help", (e) => onHelp(e.payload));
       }
       if (BUTTONS) {
         invoke("get_buttons").then((b) => { buttons = b; draw(); }).catch(() => {});
@@ -138,7 +146,8 @@
         clearTimeout(lineGone);
         const empty = !(e.payload.segments && e.payload.segments.length);
         if (empty && segments.length && AS.STEADY.on && AREA !== "subtitles" && !SCREEN) {
-          lineGone = setTimeout(() => { segments = []; draw(); }, AS.STEADY.holdMs);
+          // (Gamefa, owner 2026-12-18: the phone's message notices 3 s, as its messages: AS.PHONE_HOLD_MS)
+          lineGone = setTimeout(() => { segments = []; draw(); }, AREA === "notices" ? AS.PHONE_HOLD_MS : AS.STEADY.holdMs);
           return;
         }
         segments = e.payload.segments;
