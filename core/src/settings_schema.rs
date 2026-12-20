@@ -600,7 +600,7 @@ mod tests {
         let on = |k: &str| fx.iter().find(|i| i["key"] == k).unwrap()["default_on"].clone();
         assert_eq!(on("stack_up"), json!(["subtitles"]));
         assert_eq!(on("ride"), json!(["subtitles", "instructions"]));
-        assert_eq!(on("reviewed_only"), json!(["instructions"]));
+        assert_eq!(on("reviewed_only"), json!([]), "Gamefa: the instructions are translated by the server too");
     }
 
     #[test]

@@ -1231,6 +1231,8 @@
     tab.dataset.gfsrcOn = k;
     bar.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.src === k));
     if (keep) try { localStorage.setItem(KEY, k); } catch (e) {}
+    // (0.2.38: «تنظیمات پیشرفتهٔ تصویر» shows only this tab's console)
+    try { if (typeof STREAM_ITEMS !== "undefined" && STREAM_ITEMS.length) renderStreaming(); } catch (e) {}
   };
   const fromSource = () => {
     const v = (document.getElementById("window_title") || {}).value || "";

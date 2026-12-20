@@ -623,7 +623,11 @@ pub fn ride_default(area: &str) -> bool {
 impl AreaFx {
     /// GTA VI's bottom instructions: all of them are in the reviewed translations.
     pub fn reviewed_only(&self, area: &str) -> bool {
-        self.reviewed_only.unwrap_or(area == "instructions")
+        // (Gamefa, owner 2026-12-18: "what you must do, at the bottom under the English subtitles, isn't shown": only a
+        // line in the pack on the device went through, a new one was never even asked for - the pack has only lines
+        // seen often. Gamefa's server translates the instructions like the subtitles: not reviewed-only by default)
+        let _ = area;
+        self.reviewed_only.unwrap_or(false)
     }
     pub fn stacks(&self, area: &str) -> bool {
         self.stack_up.unwrap_or_else(|| stack_default(area))
@@ -2139,7 +2143,7 @@ mod profile_tests {
         // a settings file from before the switch: on, as the app worked
         let old: Config = serde_json::from_str(r#"{"engine": "deepl"}"#).unwrap();
         assert!(old.shared_translations && Config::default().shared_translations);
-        assert!(old.reviewed_only("instructions") && !old.reviewed_only("subtitles"));
+        assert!(!old.reviewed_only("instructions") && !old.reviewed_only("subtitles"));
         // off: kept, and no area waits for reviewed lines that aren't used (the instructions go to the translator)
         let mut c: Config = serde_json::from_str(r#"{"shared_translations": false}"#).unwrap();
         assert!(!c.shared_translations);
@@ -2147,7 +2151,7 @@ mod profile_tests {
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert!(!back.shared_translations);
         c.shared_translations = true;
-        assert!(c.reviewed_only("instructions"));
+        assert!(!c.reviewed_only("instructions"), "Gamefa: the instructions go to the server like the subtitles");
     }
 
     #[test]

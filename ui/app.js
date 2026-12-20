@@ -1988,7 +1988,13 @@ function renderTiming() {
 let STREAM_ITEMS = [];
 function renderStreaming() {
   // (Gamefa 0.2.4: the PS5's resolution and frames are in «کیفیت تصویر» under the PS5, not here a second time)
-  renderItems("stream-form", STREAM_ITEMS.filter((it) => !["ps5_resolution", "stream_fps"].includes(it.key)));
+  // (Gamefa 0.2.38, owner 2026-12-20: "the PS5 tab's advanced picture settings say Xbox": each tab only its own console's
+  // settings: no Xbox resolution under the PS5, none of the PS5-only ones (bitrate, codec) under the Xbox)
+  const on = document.getElementById("tab-source")?.dataset.gfsrcOn || "ps5";
+  const hide = on === "xbox"
+    ? ["ps5_resolution", "stream_fps", "stream_bitrate_kbps", "stream_codec"]
+    : ["ps5_resolution", "stream_fps", "xbox_resolution"];
+  renderItems("stream-form", STREAM_ITEMS.filter((it) => !hide.includes(it.key)));
 }
 
 // Each read area's and game page's text reader, chosen on its own item (the core's settings schema: `readers`, its
