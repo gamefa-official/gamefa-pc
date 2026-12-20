@@ -1583,8 +1583,9 @@ function bindFx(c, a) {
 // by default; the core's gamefa_menu_pages)
 // (0.2.21, owner 2026-12-16: "the map's translation back as it was, only the tabs at the top off": the map and the Brief a switch
 // of their own, on by default; the core's GAMEFA_TEXT_PAGES)
-const GAMEFA_MAP_PAGES = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief"];
-const GAMEFA_MENU_PAGES = ["pause_menu", "pause_home", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs", "game_notices", "buttons", "weapon_wheel", "photo_mode", "place_lookup"];
+// (F193: the card of a place looked at in the world, "YASMANI'S JEWELRY JOBS …", goes with the map, not the menus)
+const GAMEFA_MAP_PAGES = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief", "place_lookup"];
+const GAMEFA_MENU_PAGES = ["pause_menu", "pause_home", "pause_jason_lucia", "pause_progress", "pause_help", "pause_settings", "pause_tabs", "game_notices", "buttons", "weapon_wheel", "photo_mode"];
 // 0.1.77: the areas each switch turns on and off (the same ones listed under it)
 const GAMEFA_INFO_AREAS = ["instructions", "mission_card", "help"];
 const GAMEFA_MORE_AREAS = ["phone", "notices", "car_card"];

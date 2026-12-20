@@ -322,6 +322,9 @@ pub struct Config {
     pub gamefa_map_text: bool,
     /// (Gamefa PC 2026-12-20: the PS5's stream in H.265, in settings saved before) done once
     pub gamefa_h265: bool,
+    /// (Gamefa PC 2026-12-20, F193: a place's card looked at in the world (place_lookup) on again, in settings saved
+    /// since 0.2.21, which turned it off with the menus) done once
+    pub gamefa_lookup: bool,
     /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
     /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
     pub gamefa_map_pages: bool,
@@ -707,7 +710,7 @@ pub struct ContentSwitch {
 }
 
 /// The menu pages translated by default (the map, whole, and the Brief; not the tabs at the top)
-pub const GAMEFA_TEXT_PAGES: [&str; 5] = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief"];
+pub const GAMEFA_TEXT_PAGES: [&str; 6] = ["pause_map", "pause_map_index", "pause_map_box", "pause_map_buttons", "pause_brief", "place_lookup"];
 
 /// GTA VI's menus (Gamefa PC's «منوهای بازی»): every page switch but "wasted" and a failed mission's.
 pub fn gamefa_menu_pages() -> Vec<&'static str> {
@@ -1089,6 +1092,7 @@ impl Default for Config {
             gamefa_light_timing2: false,
             gamefa_map_text: false,
             gamefa_h265: false,
+            gamefa_lookup: false,
             gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
@@ -1712,6 +1716,19 @@ impl Config {
                 }
             }
         }
+        // (Gamefa PC, owner 2026-12-20, F193: "why aren't these translated again?": a mission's card beside its marker in the
+        // world, "YASMANI'S JEWELRY JOBS … Safe code", is the place_lookup page, not one of the menus; 0.2.21's "menus off"
+        // (F158: only the menus' top tabs) turned it off with them. On again, once; the player's own switch after that)
+        if !self.gamefa_lookup && !cfg!(any(target_os = "android", target_os = "ios")) {
+            self.gamefa_lookup = true;
+            let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
+            for id in ids {
+                self.shown.entry(id).or_default().pages.insert("place_lookup".to_string(), true);
+            }
+            for p in self.profiles.iter_mut().filter(|p| p.game == "gta6") {
+                p.pages.more.insert("place_lookup".to_string(), true);
+            }
+        }
         if cfg!(any(target_os = "android", target_os = "ios")) && !self.gamefa_phone_split {
             self.gamefa_phone_split = true;
             let ids: Vec<String> = self.builtins.iter().chain(self.profiles.iter()).filter(|p| p.game == "gta6").map(|p| p.id.clone()).collect();
@@ -2279,6 +2296,27 @@ mod profile_tests {
         d.normalize();
         assert!(!d.cover_look());
         assert_eq!(d.timing(), (100, 80, 300));
+    }
+
+    #[test]
+    fn place_lookup_on_again_on_the_desktop() {
+        // (F193: a mission's card beside its marker in the world, turned off with the menus in 0.2.21)
+        let mut c = Config::default();
+        c.normalize();
+        assert_eq!(c.profile_opts.more.get("place_lookup"), Some(&true), "a new install");
+        assert_eq!(c.profile_opts.more.get("pause_settings"), Some(&false), "the menus stay off");
+        // settings saved since 0.2.21: off with the menus, on again once
+        let mut c = Config::default();
+        c.normalize();
+        assert!(c.set_shown("page", "place_lookup", false));
+        c.gamefa_lookup = false;
+        c.normalize();
+        assert_eq!(c.profile_opts.more.get("place_lookup"), Some(&true));
+        assert_eq!(c.profile_opts.more.get("pause_tabs"), Some(&false));
+        // the player's own off after that: kept
+        assert!(c.set_shown("page", "place_lookup", false));
+        c.normalize();
+        assert_eq!(c.profile_opts.more.get("place_lookup"), Some(&false));
     }
 
     #[test]
