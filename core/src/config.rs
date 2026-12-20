@@ -320,6 +320,8 @@ pub struct Config {
     pub gamefa_light_timing2: bool,
     /// (Gamefa PC 2026-12-16: of the game's menus only the map and the Brief) done once
     pub gamefa_map_text: bool,
+    /// (Gamefa PC 2026-12-20: the PS5's stream in H.265, in settings saved before) done once
+    pub gamefa_h265: bool,
     /// (Gamefa Android 2026-12-11, F147/F148: "add the translation of the map"): the pause menu's Map and Brief may be
     /// switched on on the phone (set by the test app only, until the owner has tried it); the other menus stay off
     pub gamefa_map_pages: bool,
@@ -1086,6 +1088,7 @@ impl Default for Config {
             gamefa_phone_split: false,
             gamefa_light_timing2: false,
             gamefa_map_text: false,
+            gamefa_h265: false,
             gamefa_map_pages: false,
             claude_key: String::new(),
             claude_model: "claude-haiku-5-5".into(),
@@ -1130,7 +1133,7 @@ impl Default for Config {
             stream_threaded: false,
             stream_read_fps: 0,
             stream_decoder: String::new(),
-            stream_codec: "h264".into(),
+            stream_codec: DEFAULT_STREAM_CODEC.into(),
             stream_fps: 0,
             stream_bitrate_kbps: 0,
             ps5_resolution: 0,
@@ -1198,6 +1201,8 @@ pub const DEFAULT_TIMING: DefaultTiming = DefaultTiming { capture_fps: 12, previ
 pub const PHONE_TIMING: DefaultTiming = DefaultTiming { capture_fps: 12, preview_fps: 30, interval_ms: 200, stable_ms: 80, clear_after_ms: 300 };
 
 /// The Streaming settings' choices (the settings schema offers these; `normalize` keeps to them).
+/// The PS5 stream's codec by default (Gamefa PC 2026-12-20: H.265 on the desktop; the phones as they were)
+pub const DEFAULT_STREAM_CODEC: &str = if cfg!(any(target_os = "android", target_os = "ios")) { "h264" } else { "h265" };
 pub const STREAM_FPS: [u32; 2] = [60, 30];
 pub const STREAM_READ_FPS: [u32; 4] = [0, 30, 20, 12];
 pub const STREAM_BITRATES: [u32; 6] = [0, 5000, 8000, 10000, 15000, 20000];
@@ -1682,6 +1687,15 @@ impl Config {
         // Gamefa PC (owner 2026-12-16, F157-F159: "not the map's translation off, only the menus at the top, whose Persian falls on
         // the English"; then "the map as it was"): once, of the menus only the map (whole, but the tabs over it) and the Brief;
         // "wasted" and a failed mission's reason stay. The rest stays the player's to turn on.
+        // Gamefa PC (owner 2026-12-20: "isn't H.265 better as the default?"): the PS5's picture sharper at the same bitrate,
+        // the subtitles' letters clearer to read; once, in settings saved before. Without the graphics chip's H.265 decoder
+        // (or with the software decoder) the stream is H.264 by itself (stream.rs `decoder`). The Xbox sends H.264 anyway.
+        if !self.gamefa_h265 && !cfg!(any(target_os = "android", target_os = "ios")) {
+            self.gamefa_h265 = true;
+            if self.stream_codec == "h264" {
+                self.stream_codec = "h265".into();
+            }
+        }
         if !self.gamefa_map_text && !cfg!(any(target_os = "android", target_os = "ios")) {
             self.gamefa_map_text = true;
             let pages = gamefa_menu_pages();
@@ -1861,7 +1875,7 @@ impl Config {
             self.stream_decoder = self.default_stream_decoder().into();
         }
         if !matches!(self.stream_codec.as_str(), "h264" | "h265") {
-            self.stream_codec = "h264".into();
+            self.stream_codec = DEFAULT_STREAM_CODEC.into();
         }
         if !STREAM_FPS.contains(&self.stream_fps) {
             self.stream_fps = self.default_stream_fps();
@@ -2052,7 +2066,7 @@ mod profile_tests {
         assert!(!d.stream_stats && !d.stream_threaded && !d.stream_fast_recovery);
         assert_eq!((d.stream_read_fps, d.stream_fps, d.stream_bitrate_kbps), (0, 30, 0));
         assert_eq!((d.ps5_resolution(), d.xbox_resolution()), (1080, 1080), "the desktop's");
-        assert_eq!((d.stream_codec.as_str(), d.stream_decoder.as_str()), ("h264", "hardware"));
+        assert_eq!((d.stream_codec.as_str(), d.stream_decoder.as_str()), (DEFAULT_STREAM_CODEC, "hardware"));
         assert_eq!(d.stream_bitrate(), 15000, "the 1080p preset");
         // a phone: its system's decoder on the graphics chip, the PS5 at 30 fps and 720p (the Xbox 1080p)
         let mut p = Config { phone: true, ..Config::default() };
@@ -2066,7 +2080,7 @@ mod profile_tests {
         )
         .unwrap();
         c.normalize();
-        assert_eq!((c.stream_codec.as_str(), c.stream_decoder.as_str(), c.stream_fps, c.stream_read_fps, c.stream_bitrate_kbps), ("h264", "hardware", 30, 0, 0));
+        assert_eq!((c.stream_codec.as_str(), c.stream_decoder.as_str(), c.stream_fps, c.stream_read_fps, c.stream_bitrate_kbps), (DEFAULT_STREAM_CODEC, "hardware", 30, 0, 0));
         assert_eq!((c.ps5_resolution, c.xbox_resolution, c.ps5_resolution(), c.xbox_resolution()), (0, 0, 1080, 1080));
         let mut c: Config = serde_json::from_str(r#"{"stream_codec": "h265", "stream_decoder": "hardware", "stream_bitrate_kbps": 8000, "stream_fps": 30, "ps5_resolution": 720, "stream_read_fps": 12}"#).unwrap();
         c.normalize();

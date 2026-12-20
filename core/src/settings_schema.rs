@@ -694,7 +694,7 @@ mod tests {
             let (ps5, fps) = if p.is_phone() { (720, 30) } else { (1080, 30) };
             assert_eq!((d("ps5_resolution"), d("xbox_resolution"), d("stream_fps")), (json!(ps5), json!(crate::config::XBOX_AUTO_RESOLUTION), json!(fps)), "{p:?}: each app's own (the Xbox Automatic)");
             assert_eq!((d("stream_bitrate_kbps"), d("stream_read_fps")), (json!(0), json!(0)));
-            assert_eq!(d("stream_codec"), "h264");
+            assert_eq!(d("stream_codec"), crate::config::DEFAULT_STREAM_CODEC);
             assert_eq!((d("stream_threaded"), d("stream_fast_recovery"), d("stream_stats")), (json!(false), json!(false), json!(false)));
             assert_eq!(d("stream_decoder"), "hardware");
             assert_eq!(values_s(&s, "stream_decoder"), if p == Platform::Ios { vec!["hardware"] } else { vec!["software", "hardware"] }, "{p:?}");
