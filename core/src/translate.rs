@@ -738,6 +738,11 @@ impl Translator {
                 if !cfg.libre_key.is_empty() {
                     body["api_key"] = json!(cfg.libre_key);
                 }
+                // (Gamefa, a test game — RDR2, see config::TEST_GAMES: gtr keeps its lines apart from GTA VI's)
+                let game = cfg.game();
+                if game != "gta6" {
+                    body["game"] = json!(game);
+                }
                 // (Gamefa PC 0.1.39: app.gamefa.com, or app.diginoy.com while the first does not answer)
                 let lb = cfg.libre_url.trim_end_matches('/');
                 let gamefa = lb == crate::gamefa_net::MAIN;

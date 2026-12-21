@@ -842,6 +842,20 @@ impl Default for Profile {
 /// `Config::server_games`).
 pub const BUILTINS: [&str; 1] = ["gta6"];
 
+/// Gamefa (owner 2026-12-21: "add Red Dead Redemption 2 to the test app, let's see how its translation is"): games only the
+/// test apps have for now — testgamefa and Gamefa PC Test set `GAMEFA_TEST_GAMES` before the settings load; gtr translates
+/// them only for the owner's account (gtr 0.52.0 `TEST_GAMES`). Built-in profiles there, none in the other apps.
+pub const TEST_GAMES: [&str; 1] = ["rdr2"];
+
+pub fn test_games_on() -> bool {
+    std::env::var_os("GAMEFA_TEST_GAMES").is_some_and(|v| !v.is_empty())
+}
+
+/// The built-in profiles' ids this app has: its own, and the test games in a test app.
+pub fn builtin_ids() -> Vec<&'static str> {
+    BUILTINS.iter().copied().chain(TEST_GAMES.iter().copied().filter(|_| test_games_on())).collect()
+}
+
 /// GTA VI's own text look: white, medium weight (the font sets it: not bold), a soft shadow, no
 /// outline — measured against the game's subtitles on gameplay frames.
 fn gta6_text() -> Style {
@@ -1023,7 +1037,48 @@ pub fn builtin_profile(id: &str) -> Option<Profile> {
             timing: Timing::default(),
             fx: Default::default(),
         }),
+        // Gamefa (owner 2026-12-21, test apps only: see TEST_GAMES): Red Dead Redemption 2's subtitles alone, centred at the
+        // bottom (one or two lines, ~0.82-0.93 of the height; a mission's objective in the same place between lines), the
+        // Persian right above them. A first guess, to be set on the owner's frames.
+        // (only where the test games are on: elsewhere an "rdr2" is the server's, as before)
+        "rdr2" if test_games_on() => Some(rdr2_profile()),
         _ => None,
+    }
+}
+
+fn rdr2_profile() -> Profile {
+    {
+        Profile {
+            id: "rdr2".into(),
+            name: "Red Dead Redemption 2 (تست)".into(),
+            game: "rdr2".into(),
+            areas: vec![Area {
+                id: "subtitles".into(),
+                name: "Subtitles".into(),
+                centered_only: true,
+                x: 0.12,
+                y: 0.78,
+                w: 0.76,
+                h: 0.17,
+                placement: "custom".into(),
+                out_x: 0.10,
+                out_y: 0.60,
+                out_w: 0.80,
+                out_h: 0.18,
+                out_valign: "bottom".into(),
+                out_halign: "center".into(),
+                text_pos: "bottom-center".into(),
+                background: "none".into(),
+                font_family: "Noto Sans Arabic Medium".into(),
+                style: Some(gta6_bordered()),
+                font_scale: 1.04,
+                ..Area::default()
+            }],
+            style: Style::default(),
+            pages: ProfileOpts::default(),
+            timing: Timing::default(),
+            fx: Default::default(),
+        }
     }
 }
 
@@ -1162,7 +1217,7 @@ impl Default for Config {
             defaults_version: DEFAULTS_VERSION,
             defaults_moved: false,
             profiles: Vec::new(),
-            builtins: BUILTINS.iter().filter_map(|id| builtin_profile(id)).collect(),
+            builtins: builtin_ids().into_iter().filter_map(builtin_profile).collect(),
             // 0 here too: a settings file from before profiles has no such field and takes this
             // value, which is what tells `normalize` to move its setup into a profile
             profiles_version: 0,
@@ -1430,7 +1485,7 @@ impl Config {
 
     /// A built-in profile (the app's own, or a game the server added)?
     pub fn is_builtin(&self, id: &str) -> bool {
-        BUILTINS.contains(&id) || self.server_games.iter().any(|g| g == id)
+        builtin_ids().contains(&id) || self.server_games.iter().any(|g| g == id)
     }
 
     /// The game the profile in use is for ("gta6" | one the server added).
@@ -1524,7 +1579,7 @@ impl Config {
         self.normalize_stream();
         self.source_crop = self.source_crop.and_then(clean_crop);
         self.overlay_crop = self.overlay_crop.and_then(clean_crop);
-        for id in BUILTINS {
+        for id in builtin_ids() {
             if !self.builtins.iter().any(|p| p.id == id) {
                 self.builtins.push(builtin_profile(id).expect("built-in"));
             }
@@ -2050,6 +2105,21 @@ impl Config {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    /// Gamefa (owner 2026-12-21): RDR2 is a test app's game only — a built-in profile of its own (its subtitles, the Persian
+    /// above them), never among every app's `BUILTINS`, and not there unless GAMEFA_TEST_GAMES is set.
+    #[test]
+    fn rdr2_is_a_test_apps_game_only() {
+        assert!(!BUILTINS.contains(&"rdr2") && TEST_GAMES.contains(&"rdr2"));
+        let p = rdr2_profile();
+        assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), ("rdr2", "rdr2", 1, "subtitles"));
+        let a = &p.areas[0];
+        assert!(a.out_y + a.out_h <= a.y + 0.005, "the Persian above the English");
+        if !test_games_on() {
+            let c = Config::default();
+            assert!(!c.is_builtin("rdr2") && c.builtins.iter().all(|p| p.id != "rdr2"));
+        }
+    }
 
     #[test]
     fn the_message_bubble_switch_starts_as_the_phone_was() {

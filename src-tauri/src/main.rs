@@ -2488,6 +2488,10 @@ fn test_image(path: &str, area_id: &str) -> anyhow::Result<()> {
 // ------------------------------------------------------------------------------------- main
 
 fn main() {
+    // (Gamefa, owner 2026-12-21: RDR2 in the test app only — the core's TEST_GAMES; set before any settings load, one thread)
+    if TEST {
+        unsafe { std::env::set_var("GAMEFA_TEST_GAMES", "1") };
+    }
     gamefa_start::guard(data_dir());
     move_old_folders();
     log_panics();
