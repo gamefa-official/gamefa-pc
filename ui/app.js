@@ -2809,12 +2809,17 @@ listen("frame", (e) => {
 });
 
 let noticeGone = null;
+// (Gamefa, F197: while the message bubble's translation is up — and its hold after it — no notice box over it)
+let bubbleUntil = 0;
 listen("translation", (e) => {
   if (!cfg) return; // (before the settings are loaded: right after a reload)
   const ev = e.payload;
   if (ev.error) return log(ev);
   if (ev.area === "__screen_reason") {
     screen.reason = ev.segments;
+  } else if (ev.area === "notices" && Date.now() < bubbleUntil) {
+    clearTimeout(noticeGone);
+    lastSegs.notices = [];
   } else if (ev.area === "notices" && !(ev.segments && ev.segments.length) && (lastSegs.notices || []).length) {
     // (Gamefa, owner 2026-12-18: a message's notice missed by a reading stays 3 s, as in the overlay windows)
     clearTimeout(noticeGone);
@@ -2934,7 +2939,11 @@ const onHelpNow = AS.holdHelp((v) => { helpNow = v; }, () => drawLayer());
 listen("help", (e) => onHelpNow(e.payload));
 let phoneOffNow = null;
 listen("phone", (e) => {
-  phoneNow = e.payload; drawLayer();
+  phoneNow = e.payload;
+  const chat = !!(phoneNow && phoneNow.chat);
+  if (chat) { bubbleUntil = Infinity; clearTimeout(noticeGone); lastSegs.notices = []; }
+  else if (bubbleUntil === Infinity) bubbleUntil = Date.now() + AS.PHONE_HOLD_MS + 300;
+  drawLayer();
   clearTimeout(phoneOffNow);
   if (!phoneNow || !phoneNow.pieces || !phoneNow.pieces.length) phoneOffNow = setTimeout(() => drawLayer(), AS.PHONE_HOLD_MS + 100);
 });

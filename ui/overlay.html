@@ -141,6 +141,17 @@
       }
       const MY_TEXT = SCREEN ? "__screen_reason" : AREA;
       let lineGone = null;
+      // (Gamefa, F197, owner 2026-12-21: a message's notice up twice, in the bubble like the game's and in this dark box over
+      // it. While the bubble's translation is up — and its hold after it — the notices' window shows nothing)
+      let bubbleUntil = 0;
+      if (AREA === "notices") {
+        listen("phone", (e) => {
+          const chat = !!(e.payload && e.payload.chat);
+          if (chat) bubbleUntil = Infinity;
+          else if (bubbleUntil === Infinity) bubbleUntil = Date.now() + AS.PHONE_HOLD_MS + 300;
+          if (chat && segments.length) { clearTimeout(lineGone); segments = []; draw(); }
+        });
+      }
       if (PHONE) {
         invoke("get_phone").then((p) => { phone = p; draw(); }).catch(() => {});
         // (the phone not read: what was shown stays its hold (common.js PHONE_HOLD_MS), then goes even when no
@@ -170,6 +181,7 @@
           if (e.payload.area !== MY_TEXT && !SCREEN && cfg && AS.fxOf(cfg.fx_view || cfg.area_fx, AREA).ride) draw();
         }
         if (e.payload.area !== MY_TEXT || e.payload.error) return;
+        if (AREA === "notices" && Date.now() < bubbleUntil) { clearTimeout(lineGone); if (segments.length) { segments = []; draw(); } return; }
         // (a translation taken down and the same one back a moment later stays up, not blinking: every
         // area but the subtitles, whose lines leave with their English at once — see AS.STEADY)
         clearTimeout(lineGone);

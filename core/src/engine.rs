@@ -2301,6 +2301,9 @@ impl Reader {
                             }
                             memo.as_ref().and_then(|m| m.2.clone()).map(|b| crate::chat::Bubble { rect: r, ..b })
                         });
+                        if let Some(b) = bubble.as_ref() {
+                            *ctx.live.bubble_last.lock().unwrap_or_else(|e| e.into_inner()) = Some((b.rect, b.en.clone(), now));
+                        }
                         let chat_v = bubble.and_then(|b| {
                             let lang = c.target_lang.clone();
                             let hex = |c: [u8; 3]| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]);
@@ -2958,7 +2961,13 @@ impl Reader {
                             x >= r.0 as f64 - 12.0 && x <= (r.0 + r.2) as f64 + 12.0 && y >= r.1 as f64 - 12.0 && y <= (r.1 + r.3) as f64 + 12.0
                         };
                         b.as_ref().is_some_and(|b| same_words(&text, &b.en) || (!words.is_empty() && words.iter().filter(|w| inside(w)).count() * 2 > words.len()))
-                    });
+                    }) || {
+                        // (F197: the bubble missed on this frame, seen a moment ago: still the bubble's words)
+                        let last = ctx.live.bubble_last.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        let (ox, oy) = (area.x.clamp(0.0, 1.0) * fw as f64, area.y.clamp(0.0, 1.0) * fh as f64);
+                        let boxes: Vec<(f64, f64, f64, f64)> = words.iter().map(|w| (ox + w.rect.0 as f64, oy + w.rect.1 as f64, w.rect.2 as f64, w.rect.3 as f64)).collect();
+                        last.is_some_and(|(r, en, at)| bubble_lately(now.saturating_duration_since(at), r, &en, &text, &boxes))
+                    };
                     if over {
                         text.clear();
                         // (read while the bubble was still sliding in: its words come off now, not when they'd count as gone)
@@ -3877,8 +3886,11 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let since = |t: Instant| now.saturating_duration_since(t);
     let mut guard = PHONE_READ.lock().unwrap_or_else(|e| e.into_inner());
     // (a phone with text on it: behind the pause menu it's a blur)
-    let found = crate::phone::find_phone(&f.rgba, f.w, f.h)
-        .map(|s| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner()), s, now))
+    // (Gamefa, F198: a dark app's screen — BuckMe's car page — is no chat list, its "SELECT" notwithstanding)
+    let how = crate::phone::find_phone_how(&f.rgba, f.w, f.h);
+    let dark_app = how.is_some_and(|(_, dark)| dark);
+    let found = how
+        .map(|(s, _)| crate::phone::steady_screen(&mut PHONE_SCREEN.lock().unwrap_or_else(|e| e.into_inner()), s, now))
         .map(|scr| (scr, pr::sig(&f.rgba, f.w, f.h, pr::corners(scr))))
         .filter(|(_, (_, detail))| *detail >= pr::DETAIL_MIN);
     let Some((scr, (sig, detail))) = found else {
@@ -3913,7 +3925,7 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
             // (told by the accurate reader a moment ago: still a phone)
             read = vec![((0, 0, 0, 0), if guard.as_ref().is_some_and(|s| s.list) { "SELECT".to_string() } else { "BACK".to_string() }), ((0, 0, 0, 0), "BACK".to_string())];
         }
-        list_now = Some(read.iter().any(|(_, t)| t == "SELECT"));
+        list_now = Some(!dark_app && read.iter().any(|(_, t)| t == "SELECT"));
         told(&read)
     } else {
         guard.as_ref().is_some_and(|s| s.buttons.1)
@@ -5668,6 +5680,23 @@ fn one_of_each(segs: &mut Segments, en: &mut Segments) {
     *segs = only(all);
 }
 
+/// Gamefa, F197 (owner 2026-12-21: a message's notice translated twice, in the bubble like the game's and in the notices'
+/// dark box over it): the message bubble seen `ago` with box `r` and English `en`, and the notices' (or a card's) reading
+/// `text` with its words' boxes (picture pixels): the same message when it was seen within BUBBLE_HOLD and the reading has
+/// its words or lies mostly over its box. The bubble's translation stays up that long (PHONE_HOLD_MS) after a frame
+/// misses it; the notices' area took the words in that time and put them up a second time.
+const BUBBLE_HOLD: Duration = Duration::from_millis(4000);
+fn bubble_lately(ago: Duration, r: (u32, u32, u32, u32), en: &str, text: &str, boxes: &[(f64, f64, f64, f64)]) -> bool {
+    if ago > BUBBLE_HOLD || text.trim().is_empty() {
+        return false;
+    }
+    let inside = |&(x, y, w, h): &(f64, f64, f64, f64)| {
+        let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        cx >= r.0 as f64 - 12.0 && cx <= (r.0 + r.2) as f64 + 12.0 && cy >= r.1 as f64 - 12.0 && cy <= (r.1 + r.3) as f64 + 12.0
+    };
+    same_words(text, en) || (!boxes.is_empty() && boxes.iter().filter(|b| inside(b)).count() * 2 > boxes.len())
+}
+
 /// Gamefa, F164: one reading's words are mostly the other's (a name or a word more or less).
 fn same_words(a: &str, b: &str) -> bool {
     let set = |s: &str| -> std::collections::HashSet<String> {
@@ -5786,6 +5815,25 @@ mod gamefa_tidy_tests {
         assert!(same_words("Vicki", "Vicki good luck out there gangstaz.") && !same_words("Bulldog Coupe Top speed", lucia) && !same_words("", lucia));
         assert!(ps5_menu_words("New Tips Available Discover More") && !ps5_menu_words("Throw money to the dancers"));
     }
+
+    /// Gamefa, F197 (owner 2026-12-21): a message's notice translated twice, in the bubble and in the notices' dark box over
+    /// it. The bubble seen a moment ago (a frame missed it) still holds its words and its place; not after BUBBLE_HOLD, nor
+    /// another notice elsewhere.
+    #[test]
+    fn f197_the_bubble_a_moment_ago_still_holds_its_message() {
+        use super::bubble_lately;
+        use std::time::Duration;
+        let en = "yooo jason! I told u I was serious man when u coming thru to help me with my ride?";
+        let r = (1010, 597, 246, 104);
+        let read = "Yago yooo jason! I told u I was serious man when u coming thru to help me with my ride?";
+        assert!(bubble_lately(Duration::from_millis(800), r, en, read, &[]));
+        // (read a little differently, but over its place)
+        assert!(bubble_lately(Duration::from_millis(1500), r, en, "Yaqo vooo iason! ltold u", &[(1030.0, 640.0, 120.0, 14.0), (1030.0, 660.0, 150.0, 14.0)]));
+        assert!(!bubble_lately(Duration::from_millis(4500), r, en, read, &[]));
+        assert!(!bubble_lately(Duration::from_millis(500), r, en, "Map updated", &[(1110.0, 185.0, 110.0, 16.0)]));
+        assert!(!bubble_lately(Duration::from_millis(500), r, en, "", &[]));
+    }
+
     #[test]
     fn tidy() {
         assert_eq!(run(&["غریبه: ", "آره، بقیه تازه رسیدن اونجا. er"]), vec!["غریبه: ", "آره، بقیه تازه رسیدن اونجا."]);

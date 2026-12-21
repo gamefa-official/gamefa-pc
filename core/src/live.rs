@@ -53,6 +53,9 @@ pub struct Live {
     /// GTA VI's message bubble at the bottom right as last read (see chat.rs): the picture of its box
     /// then (read again only when it changes), the box, and what was read.
     pub chat_read: Mutex<Option<(Vec<u8>, (u32, u32, u32, u32), Option<crate::chat::Bubble>)>>,
+    /// (Gamefa, F197) the bubble last read whole — its box, its English — and when it was last seen: a frame that
+    /// misses it (sliding, a notice over it) doesn't hand its words to the notices' area (see `bubble_lately`)
+    pub bubble_last: Mutex<Option<((u32, u32, u32, u32), String, std::time::Instant)>>,
     /// GTA VI's help box's translation up now (helpbox.rs; the overlays draw it under the game's box), or None
     pub help: Mutex<Option<serde_json::Value>>,
     /// the help box as last read: the picture's fingerprint there then, and what was read

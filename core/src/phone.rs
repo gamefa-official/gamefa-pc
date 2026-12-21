@@ -271,12 +271,114 @@ fn find_screen_at(rgba: &[u8], fw: u32, fh: u32, light_from: i32, sure: bool) ->
 ///   light, 55 %), 54 at 45 %: none of the above finds it. Last, when nothing else is a phone: the reader also
 ///   wants the phone's buttons on the picture (engine.rs, `phone_whole`), a dim wall alone shows nothing.
 pub fn find_phone(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)> {
+    find_phone_how(rgba, fw, fh).map(|(r, _)| r)
+}
+
+/// `find_phone`, and whether it's a dark app's screen (`find_dark_screen`, F198): no chat list is (WhatUp's is light), so
+/// its "SELECT" is an app's page to translate, not the list of chats left alone.
+pub fn find_phone_how(rgba: &[u8], fw: u32, fh: u32) -> Option<((u32, u32, u32, u32), bool)> {
+    find_phone_lit(rgba, fw, fh).map(|r| (r, false)).or_else(|| find_dark_screen(rgba, fw, fh).map(|r| (r, true)))
+}
+
+fn find_phone_lit(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)> {
     find_screen(rgba, fw, fh)
         .or_else(|| [175, 150, 130].iter().find_map(|&t| find_screen_as(rgba, fw, fh, t, true, true, 30)))
         .or_else(|| [140, 105, 80].iter().find_map(|&t| find_screen_as(rgba, fw, fh, t, true, true, 75)))
         .or_else(|| [65, 52].iter().find_map(|&t| find_screen_as(rgba, fw, fh, t, true, false, 75)))
         // (the white phone whole in a dark room: its body as dim as its screen, one region with it)
         .or_else(|| [65, 52].iter().find_map(|&t| find_screen_as(rgba, fw, fh, t, true, true, 75)))
+}
+
+/// Gamefa, F198 (owner 2026-12-21: "this one translated beside the phone too"): a phone whose app is dark — BuckMe's car
+/// page: its screen 0-25 of 255 with white words, in a car as dark round it — as a tall dark band of columns: each of the
+/// screen's columns dark from its top to its bottom (its rows of words, a box's light edge, gaps of up to GAP cells), the
+/// phone's lighter edge on either side cutting that short. Not as one dark region (`find_screen` finds a light one so):
+/// the phone's top edge is in shade and the screen's darkness runs on into the car's roof there. The reader still wants
+/// the phone's buttons (engine.rs, `phone_whole`); nothing else is found first.
+pub fn find_dark_screen(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u32, u32)> {
+    const GAP: u32 = 4;
+    let (cw, ch) = (fw / SCALE, fh / SCALE);
+    if cw < 16 || ch < 16 {
+        return None;
+    }
+    let dark = |cx: u32, cy: u32| {
+        [(1, 1), (4, 1), (1, 4), (4, 4), (2, 2)]
+            .iter()
+            .filter(|(dx, dy)| {
+                let i = (((cy * SCALE + dy) * fw + cx * SCALE + dx) * 4) as usize;
+                let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
+                let (lo, hi) = (r.min(g).min(b), r.max(g).max(b));
+                hi <= 40 && hi - lo <= 25
+            })
+            .count()
+            >= 3
+    };
+    // each column's longest dark run (its start, its end), gaps of up to GAP cells inside it
+    let runs: Vec<(u32, u32)> = (0..cw)
+        .map(|x| {
+            let (mut best, mut start, mut last) = ((0, 0), None::<u32>, 0);
+            for y in 0..ch {
+                if dark(x, y) {
+                    if start.is_none() || y - last > GAP + 1 {
+                        start = Some(y);
+                    }
+                    last = y;
+                    let s = start.unwrap_or(y);
+                    if last - s > best.1 - best.0 || best == (0, 0) {
+                        best = (s, last);
+                    }
+                }
+            }
+            best
+        })
+        .collect();
+    let len = |x: usize| runs[x].1 - runs[x].0 + 1;
+    let tall = ch * 45 / 100;
+    let (min_w, max_w) = (ch / 8, ch * 9 / 20);
+    let mut found: Option<(u32, u32, u32, u32)> = None;
+    let mut x = 1usize;
+    while x + 1 < cw as usize {
+        if len(x) < tall {
+            x += 1;
+            continue;
+        }
+        let x0 = x;
+        while x + 1 < cw as usize && len(x + 1) >= tall {
+            x += 1;
+        }
+        let x1 = x;
+        x += 1;
+        let w = (x1 - x0 + 1) as u32;
+        if !(min_w..=max_w).contains(&w) || x0 < 3 || x1 + 4 >= cw as usize {
+            continue;
+        }
+        let mut lens: Vec<u32> = (x0..=x1).map(len).collect();
+        lens.sort_unstable();
+        let mid = lens[lens.len() / 2];
+        // (the phone's edge either side: its columns much shorter dark)
+        let short = |c: usize| len(c) * 10 < mid * 7;
+        if !((x0 - 3..x0).any(short) && (x1 + 1..=x1 + 3).any(short)) {
+            continue;
+        }
+        // (where its top and bottom are: most of its columns' — a few run on into the dark past the phone's shaded edge)
+        let mut tops: Vec<u32> = (x0..=x1).map(|c| runs[c].0).collect();
+        let mut ends: Vec<u32> = (x0..=x1).map(|c| runs[c].1).collect();
+        tops.sort_unstable();
+        ends.sort_unstable();
+        let (y0, y1) = (tops[tops.len() * 4 / 5], ends[ends.len() / 5]);
+        if y1 <= y0 || y0 == 0 {
+            continue;
+        }
+        let h = y1 - y0 + 1;
+        if h < tall || h * 20 < w * 25 {
+            continue;
+        }
+        let rect = (x0 as u32 * SCALE, y0 * SCALE, w * SCALE, (h * SCALE).min(fh - y0 * SCALE));
+        if found.is_none_or(|f| rect.2 * rect.3 > f.2 * f.3) {
+            found = Some(rect);
+        }
+    }
+    found
 }
 
 fn find_screen_as(rgba: &[u8], fw: u32, fh: u32, light_from: i32, sure: bool, body: bool, tint: i32) -> Option<(u32, u32, u32, u32)> {
@@ -1764,6 +1866,30 @@ pub fn steady(seen: &mut Vec<Seen>, read: Vec<Piece>, screen: (u32, u32, u32, u3
 
 #[cfg(test)]
 mod tests {
+    /// Gamefa, F198 (owner 2026-12-21): BuckMe's dark car page held in the car (the owner's picture, 1280x720) is a phone, and
+    /// a dark one (its "SELECT" is no chat list); its screen found where it is. A dark picture with no phone's edge is none.
+    #[test]
+    fn f198_a_dark_apps_screen_is_a_phone() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/frames/f198_buckme_dark_phone.jpg");
+        let img = image::open(path).unwrap().to_rgba8();
+        let (w, h) = img.dimensions();
+        let ((x, y, sw, sh), dark) = super::find_phone_how(img.as_raw(), w, h).expect("the dark screen is a phone");
+        assert!(dark);
+        let near = |a: u32, b: u32| a.abs_diff(b) <= 14;
+        assert!(near(x, 744) && near(y, 150) && near(x + sw, 1014) && near(y + sh, 606), "{:?}", (x, y, sw, sh));
+        // (all dark, and dark with a light frame round all of it: no phone)
+        let black = vec![10u8; (w * h * 4) as usize];
+        assert!(super::find_dark_screen(&black, w, h).is_none());
+        let mut lit_round = black.clone();
+        for (i, p) in lit_round.chunks_mut(4).enumerate() {
+            let (px, py) = (i as u32 % w, i as u32 / w);
+            if px < 40 || px > w - 40 || py < 40 || py > h - 40 {
+                p.copy_from_slice(&[200, 200, 200, 255]);
+            }
+        }
+        assert!(super::find_dark_screen(&lit_round, w, h).is_none());
+    }
+
     use super::*;
 
     #[test]

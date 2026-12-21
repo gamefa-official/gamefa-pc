@@ -2298,6 +2298,37 @@ mod profile_tests {
         assert_eq!(d.timing(), (100, 80, 300));
     }
 
+    /// Gamefa (owner 2026-12-20, after F193: "what we fix must never break again"): what's translated by default on the
+    /// desktop, each with why. A change to a default fails here: change it only with the owner's yes, and name the F id.
+    #[test]
+    fn gamefa_desktop_defaults_stay_as_the_owner_set_them() {
+        let mut c = Config::default();
+        c.normalize();
+        let pages: &[(&str, bool, &str)] = &[
+            ("pause_map", true, "F158: the map's text stays"), ("pause_map_index", true, "F158"), ("pause_map_box", true, "F158"),
+            ("pause_map_buttons", true, "F158"), ("pause_brief", true, "F158: the Brief stays"),
+            ("place_lookup", true, "F193: a place's card looked at in the world"),
+            ("wasted", true, "0.2.21: kept"), ("mission_failed", true, "0.2.21: kept"),
+            ("pause_home", false, "F158: menus off"), ("pause_jason_lucia", false, "F158"), ("pause_progress", false, "F158"),
+            ("pause_help", false, "F158"), ("pause_settings", false, "F158"), ("pause_tabs", false, "F158: the top tabs"),
+            ("game_notices", false, "F158"), ("buttons", false, "F038: button prompts"), ("weapon_wheel", false, "weapon wheel not translated"),
+            ("photo_mode", false, "F158"),
+        ];
+        for (pg, on, why) in pages {
+            assert_eq!(c.profile_opts.more.get(*pg), Some(on), "page {pg}: {why}");
+        }
+        // every page switch has its line above
+        for sw in content_switches("gta6") {
+            for pg in sw.pages {
+                assert!(pages.iter().any(|(p, _, _)| *p == pg), "page {pg}: not pinned here, add it with the owner's choice");
+            }
+        }
+        for id in ["subtitles", "help", "instructions", "phone", "mission_card", "car_card", "notices"] {
+            assert!(c.areas.iter().find(|a| a.id == id).is_some_and(|a| a.enabled), "area {id}: on (owner 2026-12-06, everything translated)");
+        }
+        assert!(c.phone_text && c.phone_bubble == Some(true), "the phone's messages on");
+    }
+
     #[test]
     fn place_lookup_on_again_on_the_desktop() {
         // (F193: a mission's card beside its marker in the world, turned off with the menus in 0.2.21)
