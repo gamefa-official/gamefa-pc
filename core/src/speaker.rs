@@ -475,8 +475,8 @@ fn fa_letters(s: &str) -> String {
     s.replace(['ي', 'ى'], "ی").replace('ك', "ک")
 }
 
-/// The names of the test games (config::TEST_GAMES) as Iranian players write them; the server's prompt has the same.
-const TEST_GAMES_NAMES_FA: [(&str, &str); 44] = [
+/// The names of the other games (config::MORE_GAMES) as Iranian players write them; the server's prompt has the same.
+const MORE_GAMES_NAMES_FA: [(&str, &str); 44] = [
     ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
     ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
     ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
@@ -489,7 +489,7 @@ const TEST_GAMES_NAMES_FA: [(&str, &str); 44] = [
 
 /// A word of a name in Persian letters: the known ones as they are written, any other by its sound.
 fn word_fa(word: &str) -> String {
-    let known = GAMEFA_NAMES_FA.iter().chain(TEST_GAMES_NAMES_FA.iter()).find(|(en, _)| *en == word).map(|(_, fa)| fa.to_string());
+    let known = GAMEFA_NAMES_FA.iter().chain(MORE_GAMES_NAMES_FA.iter()).find(|(en, _)| *en == word).map(|(_, fa)| fa.to_string());
     known.or_else(|| KNOWN.iter().find(|(en, _)| *en == word).map(|(_, ar)| fa_letters(ar))).unwrap_or_else(|| word.split('-').map(transliterate_fa).collect::<Vec<_>>().join("-"))
 }
 

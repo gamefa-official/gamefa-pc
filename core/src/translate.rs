@@ -749,7 +749,7 @@ impl Translator {
                 if !cfg.libre_key.is_empty() {
                     body["api_key"] = json!(cfg.libre_key);
                 }
-                // (Gamefa, a test game — RDR2, see config::TEST_GAMES: gtr keeps its lines apart from GTA VI's)
+                // (Gamefa, another game, see config::MORE_GAMES: gtr keeps its lines apart from GTA VI's)
                 let game = cfg.game();
                 if game != "gta6" {
                     body["game"] = json!(game);
