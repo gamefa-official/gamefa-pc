@@ -2769,9 +2769,11 @@ mod profile_tests {
 }
 
 /// Gamefa PC 0.1.29 (owner 2026-11-24: "when the subscription becomes required, those who have not bought it cannot use
-/// the Windows app"): set by the app from gamefa.com's msg/me (`sub.active`, gft-app-login 1.3.0's «رایگان برای همه»
-/// switch); while it is on, no line is translated, from the pack on this PC or online.
+/// the Windows app"): set by the app from gamefa's server (gtr 0.58.0 /sub); while it is on, no line is translated, from the pack on this PC or online.
 pub static GAMEFA_NO_SUB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Gamefa PC 0.2.48: the server refused a line for want of a subscription (402): the app asks about it again at once.
+pub static GAMEFA_SUB_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Gamefa PC 0.1.40 (owner 2026-11-24: "when the key is no longer valid, the app logs out by itself and the login page
 /// comes"): set when gtr answers 403 (the site no longer knows this key: a login on a sixth device drops the oldest, or
@@ -2779,7 +2781,7 @@ pub static GAMEFA_NO_SUB: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 pub static GAMEFA_KEY_REJECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The message a player without a subscription sees instead of the translation.
-pub const GAMEFA_NO_SUB_MSG: &str = "اشتراک ترجمهٔ شما فعال نیست؛ در «راهنما» › «اشتراک» ببینید.";
+pub const GAMEFA_NO_SUB_MSG: &str = "برای زیرنویس و دوبلهٔ فارسی باید اشتراک بخرید: «راهنما» › «اشتراک».";
 
 /// Gamefa's «ظاهر زیرنویس» (the same choices as the phone's TV look, Android 0.4.90 TvLook.kt): a size, a font, a
 /// colour and a place for GTA VI's subtitles. Empty: as the game profile has it.

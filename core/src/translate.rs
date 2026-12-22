@@ -777,6 +777,9 @@ impl Translator {
                 if gamefa && code.as_u16() == 403 {
                     crate::config::GAMEFA_KEY_REJECTED.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
+                if gamefa && code.as_u16() == 402 {
+                    crate::config::GAMEFA_SUB_REFUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 let text = resp.text().unwrap_or_default();
                 let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                 if let Some(n) = v["notice"].as_str().filter(|n| !n.is_empty()) {

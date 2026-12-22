@@ -1026,13 +1026,10 @@ fn gamefa_is_test() -> bool {
     TEST
 }
 
-/// Gamefa PC 0.2.43: buying the subscription (card to card), in the test app only for now; see gamefa::sub_shop.
+/// Gamefa PC 0.2.43: buying the subscription (card to card); see gamefa::sub_shop. Where the server has not opened it: {"closed"}.
 #[tauri::command]
 async fn gamefa_sub_shop(webview: tauri::Webview, state: tauri::State<'_, AppState>, pay: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
-    if !TEST {
-        return Err("خرید اشتراک هنوز باز نشده است.".into());
-    }
     let token = state.cfg.lock().unwrap().libre_key.clone();
     if token.trim().is_empty() {
         return Err("اول با حساب گیمفا وارد شوید.".into());
@@ -3027,10 +3024,19 @@ fn main() {
                 gamefa::load_sub(&data_dir());
                 let c = cfg.clone();
                 std::thread::spawn(move || loop {
-                    std::thread::sleep(Duration::from_secs(20));
+                    // (0.2.48: again when it ends, when the server refused a line for it (402), every 3 minutes while closed,
+                    // every 10 with a subscription, every 30 while free)
                     let token = c.lock().unwrap().libre_key.clone();
-                    gamefa::sub_check(&data_dir(), &token);
-                    std::thread::sleep(Duration::from_secs(1780));
+                    let s = gamefa::sub_check(&data_dir(), &token);
+                    let wait = if !s.active { 180 } else if s.free { 1780 } else { 600 };
+                    for _ in 0..wait / 5 {
+                        std::thread::sleep(Duration::from_secs(5));
+                        if vi_translator_core::config::GAMEFA_SUB_REFUSED.swap(false, std::sync::atomic::Ordering::Relaxed)
+                            || (s.active && !gamefa::load_sub(&data_dir()).active)
+                        {
+                            break;
+                        }
+                    }
                 });
             }
             {

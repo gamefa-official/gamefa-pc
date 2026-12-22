@@ -27,16 +27,22 @@
       show({ in: false });
     };
     acct.append(t, out);
-    // 0.2.46 (owner 2026-12-22: "a golden tick for a member with a subscription, until it ends"; the test app only, as the shop)
-    invoke("gamefa_sub_shop", { pay: null }).then((j) => {
-      if (!j.active || j.trial || t.querySelector(".gf-gold")) return;
-      const g = document.createElement("span");
-      g.className = "gf-gold";
-      g.title = "مشترک گیمفا";
-      g.textContent = "✓";
-      g.style.cssText = "display:inline-grid;place-items:center;width:1.15em;height:1.15em;margin-inline-start:.4em;border-radius:50%;background:#e0a100;color:#fff;font-size:.85em;font-weight:900;line-height:1";
-      t.append(g);
-    }, () => {});
+    gold(subNow);
+  }
+  // 0.2.46 (owner 2026-12-22: "a golden tick for a member with a subscription, until it ends"); 0.2.48: drawn again with
+  // every word of the server's, not only at the start
+  let subNow = null;
+  function gold(s) {
+    const t = acct.querySelector("span");
+    if (!t) return;
+    t.querySelector(".gf-gold")?.remove();
+    if (!s || !(s.until * 1000 > Date.now()) || s.trial) return;
+    const g = document.createElement("span");
+    g.className = "gf-gold";
+    g.title = "مشترک گیمفا";
+    g.textContent = "✓";
+    g.style.cssText = "display:inline-grid;place-items:center;width:1.15em;height:1.15em;margin-inline-start:.4em;border-radius:50%;background:#e0a100;color:#fff;font-size:.85em;font-weight:900;line-height:1";
+    t.append(g);
   }
 
   // Gamefa PC 0.1.24 (owner 2026-11-23: "the login does not come back and seems hung: a timeout, or a way to close it
@@ -828,42 +834,74 @@
   }));
   sourceDraw();
 
-  // ---- the subscription (Gamefa PC 0.1.29, owner 2026-11-24: "as on the phone; when it becomes required, who has not
-  // bought it cannot use the Windows app"): gamefa.com's msg/me, asked by the app every 30 minutes
+  // ---- the subscription (Gamefa PC 0.1.29; 0.2.48, owner 2026-12-23: "bought on Android, Windows did not bring it" and
+  // "nobody may use it for free"): gamefa's server's word (/sub), the same on every device of the member; asked again when the
+  // window comes back to the front, so a subscription bought or approved elsewhere shows at once
+  let subAt = 0;
+  const subDay = (t) => new Date(t * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
   function subDraw(s) {
     if (!s) return;
+    subNow = s;
     const text = $g("gamefa-sub-text");
     const note = $g("gamefa-sub-note");
-    if (s.free) {
-      text.textContent = "ترجمه فعلاً برای همه رایگان است 🎉";
-      text.style.color = "#1f9d55";
-      note.textContent = "ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید.";
-    } else if (s.active) {
-      const d = new Date(s.until * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
-      const left = Math.max(1, Math.ceil((s.until * 1000 - Date.now()) / 86400000));
-      text.textContent = "اشتراک شما فعال است ✓";
-      text.style.color = "#1f9d55";
-      note.textContent = "تا " + d + " (" + left.toLocaleString("fa-IR") + " روز دیگر)";
-    } else {
-      text.textContent = "✗ اشتراک ندارید";
-      text.style.color = "#ec204b";
-      note.textContent = "برای ترجمه (آنلاین و آفلاین) اشتراک لازم است. بعد از خرید، «بررسی اشتراک» را بزنید.";
-    }
+    const paid = s.until * 1000 > Date.now();
+    const say = (t, color, n) => {
+      text.textContent = t;
+      text.style.color = color;
+      note.textContent = n;
+    };
+    if (s.stale) say("✗ یک بار به اینترنت وصل شوید", "#ec204b", "مدتی است وضعیت اشتراک شما از سرور گیمفا پرسیده نشده است. به اینترنت وصل شوید و «بررسی اشتراک» را بزنید.");
+    else if (paid && s.trial) say("رسید شما در حال بررسی است ✓", "#1f9d55", "تا ساعت " + new Date(s.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + subDay(s.trial) + ") همه چیز باز است؛ بعد از تأیید، اشتراک خودش شروع می‌شود.");
+    else if (paid) say("اشتراک شما فعال است ✓", "#1f9d55", "تا " + subDay(s.until) + " (" + Math.max(1, Math.ceil((s.until * 1000 - Date.now()) / 86400000)).toLocaleString("fa-IR") + " روز دیگر)؛ روی موبایل هم با همین حساب فعال است.");
+    else if (s.free) say("ترجمه فعلاً برای همه رایگان است 🎉", "#1f9d55", "ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید.");
+    else if (s.waiting) say("رسید شما هنوز تأیید نشده است", "#ec204b", "مهلت موقت تمام شد؛ بعد از تأیید گیمفا، ترجمه خودش باز می‌شود.");
+    else say("✗ اشتراک ندارید", "#ec204b", "برای زیرنویس و دوبلهٔ فارسی (آنلاین و آفلاین) باید اشتراک بخرید. اگر با موبایل خریده‌اید، این‌جا هم با همان حساب وارد شوید.");
     $g("gamefa-sub-bar").hidden = !!s.active;
+    if (s.active) $g("gamefa-subgate").hidden = true;
+    gold(s);
   }
-  const subAsk = (now) => invoke("gamefa_sub", { now }).then(subDraw).catch(() => {});
+  const subAsk = (now) => {
+    if (now) subAt = Date.now();
+    return invoke("gamefa_sub", { now }).then(subDraw).catch(() => {});
+  };
   subAsk(false);
-  setTimeout(() => subAsk(false), 25000); // (the app asks the site 20 s after it starts)
-  setInterval(() => subAsk(false), 5 * 60000);
+  setTimeout(() => subAsk(false), 15000);
+  setInterval(() => subAsk(false), 60000); // (the app itself asks the server every few minutes)
+  addEventListener("focus", () => {
+    if (Date.now() - subAt < 30000 || !subNow || !gate.hidden) return;
+    subAsk(true).then(() => $g("gf-sec-subscription").open && !pay.busy && !pay.file && shopLoad());
+  });
   listen("gamefa-login", () => setTimeout(() => subAsk(true), 1500));
   $g("gamefa-sub-check").onclick = async () => {
     $g("gamefa-sub-check").disabled = true;
-    $g("gamefa-sub-msg").textContent = "در حال پرسیدن از سایت…";
+    $g("gamefa-sub-msg").textContent = "در حال پرسیدن از سرور گیمفا…";
     await subAsk(true);
+    if (!pay.busy && !pay.file) await shopLoad();
     $g("gamefa-sub-msg").textContent = "";
     $g("gamefa-sub-check").disabled = false;
   };
-  $g("gamefa-sub-buy").onclick = () => ($g("gamefa-sub-msg").textContent = "خرید اشتراک به‌زودی از داخل برنامه ممکن می‌شود.");
+  // the message of the phone's (0.6.31): before a game is started without a subscription, with the way to buy one
+  const subClosed = () => !!subNow && !subNow.active;
+  function subGate() {
+    $g("gamefa-subgate-text").textContent = subNow.stale ? "مدتی است برنامه به اینترنت وصل نشده است؛ یک بار وصل شوید تا اشتراک شما بررسی شود."
+      : subNow.waiting ? "مهلت موقت شما تمام شد و رسیدتان هنوز در انتظار تأیید گیمفاست. بعد از تأیید، ترجمه باز می‌شود."
+      : "برای استفاده از زیرنویس و دوبلهٔ فارسی باید اشتراک بخرید. اگر با موبایل خریده‌اید، این‌جا هم با همان حساب وارد شوید.";
+    $g("gamefa-subgate-go").textContent = subNow.stale || subNow.waiting ? "دیدن وضعیت" : "خرید اشتراک";
+    $g("gamefa-subgate").hidden = false;
+  }
+  document.addEventListener("click", (e) => {
+    if (!subClosed() || !e.target.closest('.modes button[data-mode="play"], .gf-start3, #gamefa-xbox-play')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    subGate();
+    // (approved a moment ago: the message goes by itself)
+    if (Date.now() - subAt > 10000) subAsk(true);
+  }, true);
+  $g("gamefa-subgate-close").onclick = () => ($g("gamefa-subgate").hidden = true);
+  $g("gamefa-subgate-go").onclick = () => {
+    $g("gamefa-subgate").hidden = true;
+    $g("gamefa-sub-go").click();
+  };
   $g("gamefa-sub-go").onclick = () => {
     document.querySelector('.modes button[data-mode="setup"]')?.click();
     document.querySelector('button[data-tab="guide"]')?.click();
@@ -1086,7 +1124,7 @@
     }
   }
   // ---- buying the subscription (Gamefa PC 0.2.43, owner 2026-12-19/22): a plan, the money sent card to card, a picture of
-  // the receipt; it starts when gamefa approves it. The test app only: elsewhere gamefa_sub_shop refuses and nothing shows
+  // the receipt; it starts when gamefa approves it. Shown where the server has opened it to this member
   const shop = $g("gamefa-shop");
   const elt = (tag, text, cls) => {
     const x = document.createElement(tag);
@@ -1100,24 +1138,37 @@
   const pay = { plan: "m12", file: null, id: "", card: "", busy: false };
   function shopDraw(j, said) {
     shop.innerHTML = "";
-    shop.hidden = false;
-    shop.append(elt("p", "خرید اشتراک (آزمایشی)", "gf-shop-t"));
+    shop.hidden = !!j.closed;
+    if (j.closed) return;
+    shop.append(elt("p", "خرید اشتراک", "gf-shop-t"));
     shop.firstChild.style.fontWeight = "bold";
     if (j.active && !j.trial) shop.append(elt("p", "اشتراک شما فعال است ✓ تا " + faDay(j.until)));
     const msg = elt("p", said || "", "small");
+    const cards = j.cards || (j.card ? [j.card] : []);
     if (j.waiting) shop.append(elt("p", j.trial
       ? "رسید شما رسید ✓ تا ساعت " + new Date(j.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + faDay(j.trial) + ") می‌توانید از همه چیز استفاده کنید تا گیمفا رسید را بررسی کند. بعد از تأیید، اشتراک خودش شروع می‌شود."
       : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
-    else if (!j.card) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
+    else if (!cards.length) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
     else {
       shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید" + (j.active ? " (به پایان اشتراک فعلی اضافه می‌شود)" : "") + ":"));
       const plans = elt("div", "", "gf-plans");
       const sum = elt("b");
+      const rial = elt("span");
+      const copied = async (b, t) => {
+        const was = b.dataset.t || (b.dataset.t = b.textContent);
+        const ok = await navigator.clipboard.writeText(t).then(() => true, () => false);
+        b.textContent = ok ? "کپی شد ✓" : "کپی نشد";
+        setTimeout(() => (b.textContent = was), 2000);
+      };
+      const copyRial = elt("button", "کپی مبلغ به ریال", "gamefa-btn gamefa-btn-tiny");
       const mark = () => {
         const p = j.plans.find((x) => x.id === pay.plan) || j.plans[0];
         pay.plan = p.id;
         [...plans.children].forEach((b) => b.classList.toggle("on", b.dataset.id === p.id));
+        // (the banks' apps ask for the amount in rials: both said, the rials copied)
         sum.textContent = faMoney(p.price) + " تومان";
+        rial.textContent = " = " + faMoney(p.price * 10) + " ریال";
+        copyRial.onclick = () => copied(copyRial, String(p.price * 10));
       };
       for (const p of j.plans) {
         const b = elt("button");
@@ -1130,19 +1181,20 @@
         plans.append(b);
       }
       mark();
-      const to = elt("div", "", "gf-paycard");
-      const num = elt("bdi", card4(j.card.number));
-      num.dir = "ltr";
-      const copy = elt("button", "کپی", "gamefa-btn gamefa-btn-tiny");
-      copy.onclick = async () => {
-        await navigator.clipboard.writeText(j.card.number).catch(() => {});
-        copy.textContent = "کپی شد ✓";
-        setTimeout(() => (copy.textContent = "کپی"), 2000);
-      };
-      const l1 = elt("div"), l2 = elt("div", "بانک " + j.card.bank + " · به نام " + j.card.owner), l3 = elt("div", "مبلغ: ");
-      l1.append(num, " ", copy);
-      l3.append(sum);
-      to.append(l1, l2, l3);
+      const l3 = elt("p", "مبلغ: ");
+      l3.append(sum, rial, " ", copyRial);
+      const to = cards.map((x) => {
+        const box = elt("div", "", "gf-paycard");
+        const num = elt("bdi", card4(x.number));
+        num.dir = "ltr";
+        num.style.cssText = "display:block;white-space:nowrap;text-align:center;font-size:clamp(15px,1.5vw,20px)";
+        const copy = elt("button", "کپی شمارهٔ کارت", "gamefa-btn gamefa-btn-tiny");
+        copy.onclick = () => copied(copy, x.number);
+        const l1 = elt("div");
+        l1.append(num, " ", copy);
+        box.append(l1, elt("div", "بانک " + x.bank + " · به نام " + x.owner));
+        return box;
+      });
       const card = elt("input");
       card.type = "text";
       card.dir = "ltr";
@@ -1197,13 +1249,14 @@
           const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, ...(j.back_days ? { card: d } : {}) } });
           Object.assign(pay, { file: null, id: "", card: "", busy: false });
           shopDraw(r, "رسید شما ثبت شد ✓");
+          subAsk(true);
         } catch (e) {
           pay.id = ""; // (the picture goes again with the next try)
           pay.busy = send.disabled = false;
           msg.textContent = String(e);
         }
       };
-      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید:"), to,
+      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید" + (to.length > 1 ? " (به هر کدام از این کارت‌ها که توانستید، فقط یکی)" : "") + ":"), l3, ...to,
         ...(j.back_days ? [elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
         elt("p", j.back_days ? "۴. عکس رسید:" : "۳. عکس رسید:"), pick, file, pic, elt("p"), send);
     }
@@ -1228,9 +1281,14 @@
       shop.hidden = false;
     });
   }
+  $g("gf-sec-subscription").addEventListener("toggle", (e) => {
+    if (!e.target.open || pay.busy) return;
+    subAsk(true);
+    shopLoad();
+  });
+  listen("gamefa-login", () => $g("gf-sec-subscription").open && setTimeout(shopLoad, 1500));
   invoke("gamefa_is_test").then((t) => {
     if (!t) return;
-    $g("gamefa-sub-buy").hidden = true;
     // Gamefa PC 0.2.47: the choice of server
     const names = { auto: "خودکار", ir: "ایران", tr: "ترکیه" };
     const srv = (j) => {
@@ -1248,8 +1306,6 @@
       invoke("gamefa_server", { choice: sel.value }).then(srv, (e) => { $g("gamefa-server-now").textContent = String(e); })
         .finally(() => { sel.disabled = false; });
     };
-    $g("gf-sec-subscription").addEventListener("toggle", (e) => e.target.open && !pay.busy && shopLoad());
-    listen("gamefa-login", () => $g("gf-sec-subscription").open && setTimeout(shopLoad, 1500));
   }).catch(() => {});
 
   $g("gamefa-support-send").onclick = async () => {

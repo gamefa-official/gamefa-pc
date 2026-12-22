@@ -173,6 +173,15 @@
     </div>
     <!-- Gamefa PC 0.1.35 (owner 2026-11-24): a forced update - this version below gtr's /dl/min.json "pc": nothing but
          «به‌روزرسانی» (over everything, the login screen too) -->
+    <!-- 0.2.48 (owner 2026-12-23): no game without a subscription, once the server asks for one -->
+    <div id="gamefa-subgate" class="gamefa-gate" style="z-index:9000;background:#0f1115d9" hidden>
+      <div class="gamefa-gate-card" role="dialog" aria-modal="true" aria-labelledby="gamefa-subgate-h">
+        <h1 id="gamefa-subgate-h">باید اشتراک بخرید</h1>
+        <p id="gamefa-subgate-text"></p>
+        <button id="gamefa-subgate-go" class="gamefa-btn">خرید اشتراک</button>
+        <button id="gamefa-subgate-close" class="gamefa-btn gamefa-btn-mid" style="margin-inline-start:8px">بعداً</button>
+      </div>
+    </div>
     <div id="gamefa-forced" class="gamefa-gate" style="z-index:10000" hidden>
       <div class="gamefa-gate-card">
         <img src="logo.png" alt="" width="72" height="72" />
@@ -1067,11 +1076,10 @@
               <div class="gamefa-box" id="gamefa-sub-box">
                 <p id="gamefa-sub-text" style="font-weight:bold"></p>
                 <p class="muted small" id="gamefa-sub-note"></p>
-                <p><button id="gamefa-sub-buy" class="gamefa-btn gamefa-btn-tiny" style="opacity:.75">خرید اشتراک (به‌زودی)</button>
-                  <button id="gamefa-sub-check" class="gamefa-btn gamefa-btn-tiny">بررسی اشتراک</button>
+                <p><button id="gamefa-sub-check" class="gamefa-btn gamefa-btn-tiny">بررسی اشتراک</button>
                   <span id="gamefa-sub-msg" class="muted small"></span></p>
               </div>
-              <!-- Gamefa PC 0.2.43 (owner 2026-12-22): buying it, card to card; shown in the test app only (gamefa-shop.js) -->
+              <!-- Gamefa PC 0.2.43 (owner 2026-12-22): buying it, card to card; shown where the server has opened it -->
               <div class="gamefa-box" id="gamefa-shop" hidden></div>
             </div>
           </details>
@@ -1097,6 +1105,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0248"><b dir="ltr">0.2.48</b><ul><li>اشتراکی که با موبایل خریده‌اید روی کامپیوتر هم فوری دیده می‌شود (با همان حساب)، همراه با تاریخ پایان و تیک طلایی.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0247"><b dir="ltr">0.2.47</b><ul><li>نام شخصیت‌ها با حروف درست فارسی نوشته می‌شود (مثل «گریس»، نه «غریس»).</li><li>انتخاب سرور در «حساب گیمفا»: خودکار، ایران یا ترکیه؛ اگر یکی جواب ندهد، برنامه خودش سراغ دیگری می‌رود.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0246"><b dir="ltr">0.2.46</b><ul><li>بازی‌های تازه: God of War Ragnarök و Resident Evil Requiem (زیرنویس و دوبلهٔ فارسی)، از «پروفایل بازی». Red Dead Redemption 2 هم دوبله دارد.</li><li>«اخبار» به جای نظرسنجی.</li><li>تیک طلایی کنار نام مشترک‌ها.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0245"><b dir="ltr">0.2.45</b><ul><li>پیام‌های گوشی داخل بازی دیگر با منوی بازی اشتباه گرفته نمی‌شوند و متن انگلیسی درهم روی آن‌ها نمی‌آید.</li></ul></div>

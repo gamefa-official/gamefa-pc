@@ -211,7 +211,19 @@ pub fn news(token: &str) -> Result<serde_json::Value, String> {
 /// Gamefa PC 0.2.43 (owner 2026-12-22: "the subscription part in the test app"): gtr /sub (0.55.0): the plans, the card to
 /// pay to and this member's subscription; `pay` = a payment made ({plan, attach, card, note}), its receipt sent before.
 pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
-    let url = format!("{}/sub", vi_translator_core::gamefa_net::base());
+    let (code, j) = sub_ask(token, pay)?;
+    match (code, j["error"].as_str()) {
+        (200, _) if j["ok"] == true => Ok(j),
+        (404, _) if j.is_object() => Ok(serde_json::json!({ "closed": true })),
+        (_, Some(e)) if !e.is_ascii() => Err(e.to_string()),
+        _ => Err(format!("جواب نیامد (کد {code})؛ دوباره امتحان کنید.")),
+    }
+}
+
+/// /sub: the member's subscription, or a payment sent; the status and the answer.
+fn sub_ask(token: &str, pay: Option<serde_json::Value>) -> Result<(u16, serde_json::Value), String> {
+    // (t=1: the test app, where the subscription is needed already, for the accounts that try it)
+    let url = format!("{}/sub?t={}", vi_translator_core::gamefa_net::base(), crate::TEST as u8);
     let c = reqwest::blocking::Client::new();
     let r = match pay {
         Some(mut b) if b.is_object() => {
@@ -220,16 +232,14 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
             b["platform"] = "pc".into();
             c.post(url).json(&b)
         }
-        _ => c.get(format!("{url}?key={}", token.trim())),
+        _ => c.get(format!("{url}&key={}", token.trim())),
     };
-    let r = r.timeout(Duration::from_secs(30)).send().map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    let r = r.timeout(Duration::from_secs(30)).send().map_err(|_| {
+        vi_translator_core::gamefa_net::failed();
+        "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string()
+    })?;
     let code = r.status().as_u16();
-    let j = r.json::<serde_json::Value>().unwrap_or_default();
-    match (code, j["error"].as_str()) {
-        (200, _) if j["ok"] == true => Ok(j),
-        (_, Some(e)) if !e.is_ascii() => Err(e.to_string()),
-        _ => Err(format!("جواب نیامد (کد {code})؛ دوباره امتحان کنید.")),
-    }
+    Ok((code, r.json::<serde_json::Value>().unwrap_or_default()))
 }
 
 pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
@@ -648,65 +658,133 @@ mod tests {
     }
 }
 
-/// Gamefa PC 0.1.29 (owner 2026-11-24: "the subscription part in the Windows app too; when it becomes required, those
-/// who have not bought it cannot use the app"): the member's subscription as gamefa.com's msg/me says it (gft-app-login
-/// 1.3.0: {active, free, until}), kept in gamefa-sub.json so a PC without the internet keeps the last answer.
+/// The member's subscription, as gamefa's server says it (gtr 0.58.0, GET /sub), kept in gamefa-sub.json so a PC without the
+/// internet keeps the last answer. Gamefa PC 0.2.48 (owner 2026-12-23: "nobody may use it for free, all must buy a
+/// subscription", and "bought on the phone, it did not come to Windows"): before, gamefa.com's msg/me was asked, which knows
+/// only «free for all». `free`: the owner's switch is not on (the test app: always on for the accounts that try it).
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Sub {
+    /// may translate now
     pub active: bool,
     pub free: bool,
     pub until: i64,
-    /// when the site last answered (unix seconds; 0 = never)
+    /// until when a receipt that still waits opens the app (0: none)
+    pub trial: i64,
+    pub waiting: bool,
+    /// the shop is open to this member
+    pub open: bool,
+    /// nothing heard from the server for too long: the internet is needed once
+    pub stale: bool,
+    pub offline_days: i64,
+    /// when the server last answered (unix seconds; 0 = never)
     pub checked: i64,
 }
 
 impl Default for Sub {
     fn default() -> Self {
-        Sub { active: true, free: true, until: 0, checked: 0 }
+        Sub { active: true, free: true, until: 0, trial: 0, waiting: false, open: false, stale: false, offline_days: 14, checked: 0 }
     }
+}
+
+/// How long the last «free for all» is believed without a word from the server.
+const FREE_DAYS: i64 = 30;
+
+impl Sub {
+    /// What the last answer means now: a subscription ends by itself, and an answer is not good for ever.
+    fn at(mut self, now: i64) -> Sub {
+        let days = if self.free { FREE_DAYS } else { self.offline_days.clamp(1, 60) };
+        // (a clock put back to before the last answer is no answer either; a day's difference is nothing)
+        self.stale = now - self.checked > days * 86400 || self.checked - now > 86400;
+        self.active = !self.stale && (self.free || self.until > now);
+        self
+    }
+
+    /// The server's answer; None when it said nothing about the subscription.
+    fn of(code: u16, j: &serde_json::Value, now: i64) -> Option<Sub> {
+        match code {
+            200 if j["ok"] == true => Some(Sub {
+                free: !j["required"].as_bool().unwrap_or(false),
+                until: j["until"].as_i64().unwrap_or(0),
+                trial: j["trial"].as_i64().unwrap_or(0),
+                waiting: j["waiting"].as_bool().unwrap_or(false),
+                offline_days: j["offline_days"].as_i64().unwrap_or(14),
+                open: true,
+                checked: now,
+                ..Sub::default()
+            }),
+            // (not open to this member yet: the translation is free for all)
+            404 if j.is_object() => Some(Sub { checked: now, ..Sub::default() }),
+            _ => None,
+        }
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 fn sub_path(data: &Path) -> PathBuf {
     data.join("gamefa-sub.json")
 }
 
+fn save_sub(data: &Path, s: &Sub) {
+    if let Ok(t) = serde_json::to_string(s) {
+        let _ = std::fs::write(sub_path(data), t);
+    }
+}
+
 pub fn load_sub(data: &Path) -> Sub {
-    let s: Sub = std::fs::read_to_string(sub_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let now = unix_now();
+    let mut s: Sub = std::fs::read_to_string(sub_path(data)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if s.checked == 0 {
+        // (never answered: counted from now)
+        s.checked = now;
+        save_sub(data, &s);
+    }
+    let s = s.at(now);
     crate::config::GAMEFA_NO_SUB.store(!s.active, std::sync::atomic::Ordering::Relaxed);
     s
 }
 
-/// Asks the site (msg/me, the member's key); the last answer kept when the site does not answer.
+/// Asks gamefa's server; the last answer kept when it does not answer.
 pub fn sub_check(data: &Path, token: &str) -> Sub {
-    let old = load_sub(data);
     if token.trim().is_empty() {
-        return old;
+        return load_sub(data);
     }
-    let r = reqwest::blocking::Client::new()
-        .post(format!("{SITE}/wp-json/gfapp/v1/msg/me"))
-        .timeout(Duration::from_secs(30))
-        .header("X-Gfapp-Token", token.trim())
-        .json(&serde_json::json!({}))
-        .send();
-    let Ok(r) = r else { return old };
-    if r.status().as_u16() != 200 {
-        return old;
+    if let Ok((code, j)) = sub_ask(token, None) {
+        if let Some(s) = Sub::of(code, &j, unix_now()) {
+            save_sub(data, &s);
+        }
     }
-    let j: serde_json::Value = r.json().unwrap_or_default();
-    let Some(s) = j.get("sub") else { return old };
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let sub = Sub {
-        active: s["active"].as_bool().unwrap_or(true),
-        free: s["free"].as_bool().unwrap_or(false),
-        until: s["until"].as_i64().unwrap_or(0),
-        checked: now,
-    };
-    if let Ok(t) = serde_json::to_string(&sub) {
-        let _ = std::fs::write(sub_path(data), t);
+    load_sub(data)
+}
+
+#[cfg(test)]
+mod sub_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_servers_word_on_the_subscription() {
+        let now = 1_800_000_000;
+        let s = |code, j: serde_json::Value| Sub::of(code, &j, now).map(|s| s.at(now));
+        // bought on the phone: open here too
+        let a = s(200, json!({"ok": true, "required": true, "until": now + 86400 * 180, "trial": 0, "offline_days": 14})).unwrap();
+        assert!(a.active && !a.free && a.open);
+        // without one: closed; not required yet: open
+        assert!(!s(200, json!({"ok": true, "required": true, "until": 0})).unwrap().active);
+        assert!(s(200, json!({"ok": true, "required": false, "until": 0})).unwrap().active);
+        assert!(s(404, json!({"ok": false})).unwrap().active);
+        // no answer, or an error of the network's: nothing said
+        assert!(s(0, json!(null)).is_none() && s(502, json!(null)).is_none() && s(404, json!(null)).is_none() && s(403, json!({})).is_none());
+        // it ends by itself, also without the internet; and the last answer is not good for ever, nor with the clock put back
+        assert!(!a.clone().at(now + 86400 * 13).stale && a.clone().at(now + 86400 * 13).active);
+        assert!(a.clone().at(now + 86400 * 15).stale && !a.clone().at(now + 86400 * 15).active);
+        assert!(!a.clone().at(now - 86400 * 3).active);
+        let hours = Sub { until: now + 3600, trial: now + 3600, ..a };
+        assert!(hours.clone().at(now + 3500).active && !hours.at(now + 3700).active);
     }
-    crate::config::GAMEFA_NO_SUB.store(!sub.active, std::sync::atomic::Ordering::Relaxed);
-    sub
 }
 
 /// Gamefa PC 0.1.35 (owner 2026-11-24: "a forced update in the apps: one day we may want it; until updated, the app
