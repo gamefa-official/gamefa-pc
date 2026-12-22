@@ -259,6 +259,17 @@ fn english_leak(line: &str, out: &str, native: &str) -> bool {
     words(out).iter().filter(|w| !have.contains(*w)).count() >= 2
 }
 
+/// (Gamefa, F206) True when a sentence's "translation" into a language not written in Latin letters is the English itself,
+/// without one letter of the language: four words or more, most of them in small letters (a name — "Sundown Private
+/// Airfield", "Pawn & Gun" — may stay as it is).
+pub fn echoed(line: &str, out: &str, native: &str) -> bool {
+    if native.chars().any(|c| c.is_ascii_alphabetic()) || out.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return false;
+    }
+    let small = |t: &str| t.split_whitespace().filter(|w| w.chars().find(|c| c.is_alphabetic()).is_some_and(|c| c.is_lowercase())).count();
+    line.split_whitespace().count() >= 4 && out.split_whitespace().count() >= 3 && small(out) >= 2
+}
+
 /// True when a translation has far more letters than the line (3× and 12 more): made up, not translated.
 /// A translation runs about as long as its English, give or take; names kept as they are count alike.
 fn made_up(line: &str, out: &str) -> bool {
@@ -1605,6 +1616,12 @@ mod openai_tests {
         assert!(!super::english_leak("Go to TSS", "اذهب إلى TSS office", "العربية"));
         // a language written in Latin letters: English words are its own
         assert!(!super::english_leak("Go home", "Ga naar huis", "Nederlands"));
+        // (F206) a sentence given back in English isn't shown; a name, or Persian with a name in it, is
+        assert!(super::echoed("Sundown? Left my Dodo there", "Sundown? Left my Dodo there", "فارسی"));
+        assert!(super::echoed("brother. Keep flying. Stay high.", "brother. Keep flying. Stay high.", "فارسی"));
+        assert!(!super::echoed("Sundown Private Airfield Tour", "Sundown Private Airfield Tour", "فارسی"));
+        assert!(!super::echoed("Left my Dodo there for you", "Dodo رو اونجا برات گذاشتم", "فارسی"));
+        assert!(!super::echoed("Left my Dodo there for you", "Left my Dodo there for you", "English"));
     }
 
     #[test]

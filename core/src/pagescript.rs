@@ -1669,6 +1669,16 @@ mod built_in_tests {
         p.call("gta6_pause", "present", f, None, &serde_json::Value::Null)
     }
 
+    /// (Gamefa, F206) A chat on the phone in the hand, its BACK button at the bottom right: the pale row between two of its
+    /// lines was a question's thin line, and the message was drawn over, line by line, as the menu's title and sentence.
+    #[test]
+    fn f206_a_chat_on_the_phone_is_no_menu_question() {
+        let k = pause_kind("f206_chat_no_menu.png");
+        assert!(k.is_null(), "a chat: {k}");
+        let k = pause_kind("f206_menu_question.png");
+        assert_eq!(k["kind"], "dialog", "a question of the menu's still is: {k}");
+    }
+
     #[test]
     fn an_xbox_pages_b_button_is_the_menus_back_button() {
         // the Xbox's Exit / Back button: Ⓑ, a white disc with a dark B (at 720p about 19 pixels across), where the

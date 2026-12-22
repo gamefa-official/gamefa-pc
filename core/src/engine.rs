@@ -1822,6 +1822,8 @@ impl Reader {
                         match built_in.or_else(cached).or_else(remembered) {
                             // a switcher "< Michael >" keeps its arrows
                             Some(ar) if m.en.trim().starts_with('<') && m.en.trim().ends_with('>') => m.ar = format!("< {ar} >"),
+                            // (Gamefa, F206: a sentence that came back as its own English: nothing drawn over the game's)
+                            Some(ar) if translate::echoed(&m.en, &ar, crate::langs::get(&c.target_lang).native) => m.ar = String::new(),
                             Some(ar) => m.ar = ar,
                             None => {
                                 if !menu_asked.contains(&m.en) && !menu_asked.iter().any(|a| ocr::similar(a, &m.en)) && menu_asked.insert(m.en.clone()) {

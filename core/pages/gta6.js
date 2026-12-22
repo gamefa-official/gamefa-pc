@@ -5742,6 +5742,12 @@ function dialogLine(f) {
       // the title over it: bold white letters within a line's height above
       const title = f.pixels({ x: R.x + s0, y: Math.max(y - Math.round(f.h * 0.07), 0), w: n, h: Math.round(f.h * 0.065) }, { step: 2, bright: [215, 255], spread: [0, 40] });
       if (title.count < 40) continue;
+      // (Gamefa, F206: a question's words stand on a dark or coloured page, their letters a small part of it. A chat on
+      // the phone in the hand, its BACK ◎ where the menu's is, has pale rows between its lines and white in its blue
+      // bubbles: its message was drawn over as a question's title and sentence, line by line)
+      const near = { x: R.x + s0, y: Math.max(y - Math.round(f.h * 0.07), 0), w: n, h: Math.round(f.h * 0.15) };
+      const pale = f.pixels(near, { step: 2, low: [165, 255], spread: [0, 40] });
+      if (pale.count > Math.floor(near.w / 2) * Math.floor(near.h / 2) * 0.45) continue;
       if (!best || title.count > best.score) best = { x: R.x + s0, y, w: n, score: title.count };
     }
     if (best) break;
