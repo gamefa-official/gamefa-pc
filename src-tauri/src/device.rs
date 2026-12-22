@@ -307,7 +307,7 @@ pub fn start(name: String, shared: Arc<Shared>, big: bool) -> DeviceCapture {
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = stop.clone();
     let handle = std::thread::spawn(move || {
-        let status = &shared.status;
+        // (0.2.52, support #1458: a card reopened 356 times and no reason in the report: the reasons are kept in its log too)
         init();
         // In its best formats first, each until one sends a frame; then (another app such as OBS has it
         // running in a format of its own) in whatever format it is already sending.
@@ -335,11 +335,11 @@ pub fn start(name: String, shared: Arc<Shared>, big: bool) -> DeviceCapture {
             if why.contains("0xC00D3704") {
                 why = "another app is using it (OBS's Video Capture Device keeps it to itself) — pick the card's OBS source (📺) instead".into();
             }
-            *status.lock().unwrap() = format!("Capture device \"{name}\": {why}");
+            shared.set_status(format!("Capture device \"{name}\": {why}"));
             std::thread::sleep(Duration::from_secs(2)); // the manager retries after this
             return;
         };
-        *status.lock().unwrap() = capturing(&name, w, h, largest, big);
+        shared.set_status(capturing(&name, w, h, largest, big));
         if std::env::var_os("VI_TRANSLATOR_DEBUG").is_some() {
             eprintln!("[device] reading {w}x{h} as {out:?}");
         }
@@ -363,7 +363,7 @@ pub fn start(name: String, shared: Arc<Shared>, big: bool) -> DeviceCapture {
                     Err(e) => format!("{e}"),
                     Ok(()) => format!("flags {flags:#x}"),
                 };
-                *status.lock().unwrap() = format!("Capture device \"{name}\" stopped sending frames ({why})");
+                shared.set_status(format!("Capture device \"{name}\" stopped sending frames ({why})"));
                 break;
             }
             // The card changed its picture (the console switched resolution): follow it, or open the
@@ -372,10 +372,10 @@ pub fn start(name: String, shared: Arc<Shared>, big: bool) -> DeviceCapture {
                 match current(&reader) {
                     Some(now) => {
                         (w, h, out) = now;
-                        *status.lock().unwrap() = capturing(&name, w, h, largest, big);
+                        shared.set_status(capturing(&name, w, h, largest, big));
                     }
                     None => {
-                        *status.lock().unwrap() = format!("Capture device \"{name}\" changed its picture: opening it again");
+                        shared.set_status(format!("Capture device \"{name}\" changed its picture: opening it again"));
                         break;
                     }
                 }

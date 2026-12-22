@@ -167,6 +167,33 @@ function updateGlance() {
   const on = cfg.areas.filter((a) => a.enabled);
   $("ps-areas").textContent = on.map((a) => a.name).join(", ") || "—";
   $("ps-profile").textContent = activeProfile()?.name || "";
+  drawGames();
+}
+
+/** Gamefa 0.2.52 (owner 2026-12-22): the game being played, chosen in Play itself. A player's own copy for a game is used
+ *  again when they come back to that game. */
+const GF_GAMES = ["gta6", "rdr2", "gowr", "re9"];
+function drawGames() {
+  const box = $("gf-games");
+  if (!box) return;
+  const now = activeProfile()?.game || "gta6";
+  box.replaceChildren(...(cfg.builtins || []).filter((b) => GF_GAMES.includes(b.game)).map((g) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.game = g.game;
+    b.textContent = g.name;
+    b.className = g.game === now ? "on" : "";
+    b.setAttribute("aria-pressed", String(g.game === now));
+    b.onclick = () => {
+      const p = activeProfile();
+      if (p?.game === g.game) return;
+      try { if (p) localStorage.setItem("gf_prof_" + p.game, p.id); } catch {}
+      let last = null;
+      try { last = localStorage.getItem("gf_prof_" + g.game); } catch {}
+      useProfile((cfg.profiles || []).some((x) => x.id === last && x.game === g.game) ? last : g.id);
+    };
+    return b;
+  }));
 }
 
 // ------------------------------------------------------------------------------------- preview
