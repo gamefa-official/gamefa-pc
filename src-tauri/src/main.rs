@@ -808,8 +808,11 @@ fn gamefa_pack_again(webview: tauri::Webview) -> Result<(), String> {
 #[tauri::command]
 async fn gamefa_dub_voice(webview: tauri::Webview, state: tauri::State<'_, AppState>, en: String, tr: String) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
-    let token = state.cfg.lock().unwrap().libre_key.clone();
-    tauri::async_runtime::spawn_blocking(move || dub::voice(&data_dir(), &token, &en, &tr)).await.map_err(|e| e.to_string())
+    let (token, game) = {
+        let c = state.cfg.lock().unwrap();
+        (c.libre_key.clone(), c.game())
+    };
+    tauri::async_runtime::spawn_blocking(move || dub::voice(&data_dir(), &token, &game, &en, &tr)).await.map_err(|e| e.to_string())
 }
 
 /// Gamefa PC 0.1.30: the voices of the lines most likely to come after k, fetched in the background.
@@ -993,14 +996,10 @@ async fn gamefa_support_history(webview: tauri::Webview, state: tauri::State<'_,
 
 /// Gamefa PC 0.1.77: the poll of «درباره برنامه» (gtr /poll), with this member's vote when `vote` is given.
 #[tauri::command]
-async fn gamefa_poll(webview: tauri::Webview, state: tauri::State<'_, AppState>, vote: Option<String>) -> Result<serde_json::Value, String> {
+async fn gamefa_news(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
     let token = state.cfg.lock().unwrap().libre_key.clone();
-    if token.trim().is_empty() {
-        return Err("اول با حساب گیمفا وارد شوید.".into());
-    }
-    let vote = vote.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || gamefa::poll(&token, &vote)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || gamefa::news(&token)).await.map_err(|e| e.to_string())?
 }
 
 /// Gamefa PC 0.2.43: is this the test app («Gamefa Test»)? Parts still being tried show there only.
@@ -2911,7 +2910,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_poll, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
         .setup(move |app| {
             gamefa_start::watch();
             if let Some(w) = app.get_webview_window("main") {

@@ -27,6 +27,16 @@
       show({ in: false });
     };
     acct.append(t, out);
+    // 0.2.46 (owner 2026-12-22: "a golden tick for a member with a subscription, until it ends"; the test app only, as the shop)
+    invoke("gamefa_sub_shop", { pay: null }).then((j) => {
+      if (!j.active || j.trial || t.querySelector(".gf-gold")) return;
+      const g = document.createElement("span");
+      g.className = "gf-gold";
+      g.title = "مشترک گیمفا";
+      g.textContent = "✓";
+      g.style.cssText = "display:inline-grid;place-items:center;width:1.15em;height:1.15em;margin-inline-start:.4em;border-radius:50%;background:#e0a100;color:#fff;font-size:.85em;font-weight:900;line-height:1";
+      t.append(g);
+    }, () => {});
   }
 
   // Gamefa PC 0.1.24 (owner 2026-11-23: "the login does not come back and seems hung: a timeout, or a way to close it
@@ -864,7 +874,7 @@
   // ---- the guide's two tabs (Gamefa PC 0.1.61, owner 2026-12-04: "the first tab the app's info, update and sending a
   // report to support; the second the guides; much tidier"): each part belongs to one tab; a part opened from elsewhere
   // (a support answer, the subscription) brings its tab along
-  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-poll", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
+  const GF_APP_SECS = ["gf-sec-account", "gf-sec-support", "gf-sec-news", "gf-sec-subscription", "gf-sec-update", "gf-sec-changes"];
   const gfGroup = (el) => (GF_APP_SECS.includes(el.id) || el.classList.contains("gf-in-app") ? "app" : "help");
   function gfGtab(name) {
     document.querySelectorAll("#tab-guide .gf-gtab").forEach((b) => b.classList.toggle("on", b.dataset.gtab === name));
@@ -1317,54 +1327,35 @@
 })();
 
 
-// Gamefa PC 0.1.77 (owner 2026-12-06: "«نظرسنجی»: which game is added to the translation next; the map's games; one vote a
-// member"): asked from the server when the section opens; the results after voting
+// Gamefa PC 0.2.46 (owner 2026-12-22: "news in place of the poll"): «اخبار», asked from the server when the section opens
 (() => {
-  const sec = document.getElementById("gf-sec-poll");
-  const box = document.getElementById("gamefa-poll");
+  const sec = document.getElementById("gf-sec-news");
+  const box = document.getElementById("gamefa-news");
   if (!sec || !box) return;
   const invoke = window.__TAURI__.core.invoke;
-  const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const el = (tag, text, css) => {
+    const x = document.createElement(tag);
+    if (text) x.textContent = text;
+    if (css) x.style.cssText = css;
+    return x;
+  };
   let asking = false;
-  function draw(j) {
-    const mine = j.mine || "";
-    let h = `<p style="font-weight:600;margin:0 0 8px">${esc(j.q)}</p>`;
-    if (!mine) {
-      h += `<p class="muted small">هر عضو فقط یک بار رأی می‌دهد و بعداً عوض نمی‌شود؛ بعد از رأی، نتیجه را می‌بینید.</p>`;
-      for (const o of j.options || []) h += `<button type="button" class="btn wide gf-vote" data-id="${esc(o.id)}" style="margin:6px 0">${esc(o.name)}</button>`;
-      h += `<p class="muted small" id="gf-poll-msg"></p>`;
-    } else {
-      const total = Math.max(1, j.total || 0);
-      h += `<p class="muted small">رأی شما ثبت شد ✓ ممنون! نتیجه تا الان (${j.total || 0} رأی):</p>`;
-      for (const o of j.options || []) {
-        const n = (j.counts || {})[o.id] || 0, pct = Math.round((100 * n) / total), me = o.id === mine;
-        h += `<div style="margin:8px 0"><div style="${me ? "font-weight:700" : ""}">${esc(o.name)}${me ? " (رأی شما)" : ""} · ${pct}٪</div>`
-          + `<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.1)"><div style="height:8px;border-radius:4px;width:${pct}%;background:${me ? "#e8264f" : "#8a7fa0"}"></div></div></div>`;
-      }
-    }
-    box.innerHTML = h;
-    box.querySelectorAll(".gf-vote").forEach((b) => {
-      let armed = false;
-      b.onclick = async () => {
-        // (two presses: the first asks, as the phone's «رأی می‌دهم»; no window.confirm in the app)
-        if (!armed) {
-          box.querySelectorAll(".gf-vote").forEach((x) => { x.textContent = x.textContent.replace(/ — .*$/, ""); });
-          armed = true;
-          b.textContent = b.textContent + " — دوباره بزنید تا رأی ثبت شود";
-          setTimeout(() => { armed = false; b.textContent = b.textContent.replace(/ — .*$/, ""); }, 6000);
-          return;
-        }
-        try { draw(await invoke("gamefa_poll", { vote: b.dataset.id })); }
-        catch (e) { const m = document.getElementById("gf-poll-msg"); if (m) m.textContent = String(e); }
-      };
-    });
-  }
   async function load() {
     if (asking) return;
     asking = true;
-    box.innerHTML = `<p class="muted small">در حال گرفتن…</p>`;
-    try { draw(await invoke("gamefa_poll", { vote: null })); }
-    catch (e) { box.innerHTML = `<p class="muted small">${esc(e)}</p>`; }
+    box.replaceChildren(el("p", "در حال گرفتن…"));
+    try {
+      const j = await invoke("gamefa_news");
+      box.replaceChildren(...(j.items || []).map((n) => {
+        const a = el("article", "", "padding:8px 0 12px;border-bottom:1px solid rgba(255,255,255,.1)");
+        const ul = el("ul", "", "margin:4px 0 0");
+        ul.append(...(n.points || []).map((p) => el("li", p)));
+        a.append(el("p", n.title, "font-weight:700;margin:0"), el("p", n.day, "opacity:.65;font-size:.85em;margin:2px 0 6px"), el("p", n.text, "margin:0"), ul);
+        return a;
+      }));
+    } catch (e) {
+      box.replaceChildren(el("p", String(e)));
+    }
     asking = false;
   }
   sec.addEventListener("toggle", () => { if (sec.open) load(); });

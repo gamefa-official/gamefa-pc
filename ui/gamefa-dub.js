@@ -243,8 +243,10 @@
     // (read without its name's colon first, it had no voice: with the name it is said)
     if (said.some((x) => (x.named || !named) && sameLine(x, { en, fa }))) return;
     said.push({ en, fa, at: now, named });
-    countNames(en, named);
-    if (!named) return;
+    // (0.2.46, owner 2026-12-22: Resident Evil...): the other games' lines are said without a name too (gtr 0.56.0)
+    const other = typeof profileGame === "function" && profileGame() !== "gta6";
+    if (!other) countNames(en, named);
+    if (!named && (!other || languageTag(en))) return;
     // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
     if (locals(en)) return;
     const p = { en, fa, at: now, state: "asking", url: "", asked: now };

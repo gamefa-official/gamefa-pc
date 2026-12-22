@@ -845,7 +845,8 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa (owner 2026-12-21: "add Red Dead Redemption 2 to the test app, let's see how its translation is"): games only the
 /// test apps have for now — testgamefa and Gamefa PC Test set `GAMEFA_TEST_GAMES` before the settings load; gtr translates
 /// them only for the owner's account (gtr 0.52.0 `TEST_GAMES`). Built-in profiles there, none in the other apps.
-pub const TEST_GAMES: [&str; 1] = ["rdr2"];
+/// (2026-12-22: God of War Ragnarök and Resident Evil Requiem too)
+pub const TEST_GAMES: [&str; 3] = ["rdr2", "gowr", "re9"];
 
 pub fn test_games_on() -> bool {
     std::env::var_os("GAMEFA_TEST_GAMES").is_some_and(|v| !v.is_empty())
@@ -1041,17 +1042,23 @@ pub fn builtin_profile(id: &str) -> Option<Profile> {
         // bottom (one or two lines, ~0.82-0.93 of the height; a mission's objective in the same place between lines), the
         // Persian right above them. A first guess, to be set on the owner's frames.
         // (only where the test games are on: elsewhere an "rdr2" is the server's, as before)
-        "rdr2" if test_games_on() => Some(rdr2_profile()),
+        id if test_games_on() && TEST_GAMES.contains(&id) => Some(test_game_profile(id)),
         _ => None,
     }
 }
 
-fn rdr2_profile() -> Profile {
+/// A test game's profile: its subtitles alone; the three games show them in the same place, bottom centre.
+fn test_game_profile(id: &str) -> Profile {
+    let name = match id {
+        "gowr" => "God of War Ragnarök",
+        "re9" => "Resident Evil Requiem",
+        _ => "Red Dead Redemption 2",
+    };
     {
         Profile {
-            id: "rdr2".into(),
-            name: "Red Dead Redemption 2 (تست)".into(),
-            game: "rdr2".into(),
+            id: id.into(),
+            name: format!("{name} (تست)"),
+            game: id.into(),
             areas: vec![Area {
                 id: "subtitles".into(),
                 name: "Subtitles".into(),
@@ -2110,14 +2117,17 @@ mod profile_tests {
     /// above them), never among every app's `BUILTINS`, and not there unless GAMEFA_TEST_GAMES is set.
     #[test]
     fn rdr2_is_a_test_apps_game_only() {
-        assert!(!BUILTINS.contains(&"rdr2") && TEST_GAMES.contains(&"rdr2"));
-        let p = rdr2_profile();
-        assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), ("rdr2", "rdr2", 1, "subtitles"));
-        let a = &p.areas[0];
-        assert!(a.out_y + a.out_h <= a.y + 0.005, "the Persian above the English");
-        if !test_games_on() {
-            let c = Config::default();
-            assert!(!c.is_builtin("rdr2") && c.builtins.iter().all(|p| p.id != "rdr2"));
+        for (id, name) in [("rdr2", "Red Dead Redemption 2"), ("gowr", "God of War Ragnarök"), ("re9", "Resident Evil Requiem")] {
+            assert!(!BUILTINS.contains(&id) && TEST_GAMES.contains(&id));
+            let p = test_game_profile(id);
+            assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
+            assert!(p.name.starts_with(name));
+            let a = &p.areas[0];
+            assert!(a.out_y + a.out_h <= a.y + 0.005, "the Persian above the English");
+            if !test_games_on() {
+                let c = Config::default();
+                assert!(!c.is_builtin(id) && c.builtins.iter().all(|p| p.id != id));
+            }
         }
     }
 

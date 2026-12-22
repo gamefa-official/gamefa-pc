@@ -40,9 +40,9 @@ pub fn norm(s: &str) -> String {
     one.trim_end_matches('.').to_lowercase()
 }
 
-/// gtr's line_key for the Persian of GTA VI
-pub fn key(en: &str) -> String {
-    format!("{:x}", Sha1::digest(format!("gta6|fa|{}", norm(en)).as_bytes()))
+/// gtr's line_key for the Persian of a game's line
+pub fn key(game: &str, en: &str) -> String {
+    format!("{:x}", Sha1::digest(format!("{game}|fa|{}", norm(en)).as_bytes()))
 }
 
 fn dir(data: &Path) -> PathBuf {
@@ -120,11 +120,11 @@ fn download(data: &Path, k: &str) -> bool {
 }
 
 /// gtr /dub: the voice made now (a few seconds); {ok, k}
-fn make(token: &str, en: &str, tr: &str) -> Result<bool, String> {
+fn make(token: &str, game: &str, en: &str, tr: &str) -> Result<bool, String> {
     let r = reqwest::blocking::Client::new()
         .post(format!("{}/dub", vi_translator_core::gamefa_net::base()))
         .timeout(Duration::from_secs(75))
-        .json(&serde_json::json!({ "key": token, "en": en, "tr": tr }))
+        .json(&serde_json::json!({ "key": token, "en": en, "tr": tr, "game": game }))
         .send()
         .map_err(|_| "net".to_string())?;
     let code = r.status().as_u16();
@@ -143,14 +143,14 @@ fn make(token: &str, en: &str, tr: &str) -> Result<bool, String> {
 
 /// The voice of a named line as a data: address for the page's player, or why there is none
 /// ({"k", "url"} or {"k", "why"}).
-pub fn voice(data: &Path, token: &str, en: &str, tr: &str) -> serde_json::Value {
-    let k = key(en);
+pub fn voice(data: &Path, token: &str, game: &str, en: &str, tr: &str) -> serde_json::Value {
+    let k = key(game, en);
     let f = file(data, &k);
     if !f.exists() && !download(data, &k) {
         if token.trim().is_empty() {
             return serde_json::json!({ "k": k, "why": "login" });
         }
-        match make(token.trim(), en, tr) {
+        match make(token.trim(), game, en, tr) {
             Ok(_) => {
                 if !download(data, &k) {
                     return serde_json::json!({ "k": k, "why": "fetch" });
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn keys_as_gtr() {
         // (the phone's test lines, keys as gtr made them)
-        assert_eq!(super::key("00000 Cal: Oh yeah, yeah."), "d088a0791b35824966d0b36fa8db705badfbbd7e");
+        assert_eq!(super::key("gta6", "00000 Cal: Oh yeah, yeah."), "d088a0791b35824966d0b36fa8db705badfbbd7e");
         assert_eq!(super::norm("Hi  there’s…."), "hi there's…");
     }
 }
