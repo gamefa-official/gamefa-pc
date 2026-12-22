@@ -1140,9 +1140,25 @@
     shop.innerHTML = "";
     shop.hidden = !!j.closed;
     if (j.closed) return;
-    shop.append(elt("p", "خرید اشتراک", "gf-shop-t"));
+    // 0.2.49 (owner 2026-12-23: "once it is active: no card numbers and no receipt until it ends; only the dates")
+    const mine = j.active && !j.trial;
+    shop.append(elt("p", mine ? "اشتراک من" : "خرید اشتراک", "gf-shop-t"));
     shop.firstChild.style.fontWeight = "bold";
-    if (j.active && !j.trial) shop.append(elt("p", "اشتراک شما فعال است ✓ تا " + faDay(j.until)));
+    if (mine) {
+      const m = j.mine || {};
+      const t = elt("div", "", "gf-paycard");
+      for (const [what, v] of [["مدت", m.plan], ["مبلغ", m.price && faMoney(m.price) + " تومان"], ["تاریخ واریز", m.paid_at && faDay(m.paid_at)],
+        ["شروع اشتراک", m.start && faDay(m.start)], ["پایان اشتراک", faDay(j.until)],
+        ["باقی‌مانده", faNum(Math.max(1, Math.ceil((j.until * 1000 - Date.now()) / 86400000))) + " روز"]]) {
+        if (!v) continue;
+        const l = elt("div");
+        l.style.cssText = "display:flex;justify-content:space-between;gap:12px;padding:4px 0";
+        l.append(elt("span", what, "muted"), elt("b", v));
+        t.append(l);
+      }
+      shop.append(t, elt("p", "با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
+      return;
+    }
     const msg = elt("p", said || "", "small");
     const cards = j.cards || (j.card ? [j.card] : []);
     if (j.waiting) shop.append(elt("p", j.trial
@@ -1150,7 +1166,7 @@
       : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
     else if (!cards.length) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
     else {
-      shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید" + (j.active ? " (به پایان اشتراک فعلی اضافه می‌شود)" : "") + ":"));
+      shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید:"));
       const plans = elt("div", "", "gf-plans");
       const sum = elt("b");
       const rial = elt("span");
