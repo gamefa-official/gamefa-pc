@@ -1231,6 +1231,23 @@
   invoke("gamefa_is_test").then((t) => {
     if (!t) return;
     $g("gamefa-sub-buy").hidden = true;
+    // Gamefa PC 0.2.47: the choice of server
+    const names = { auto: "خودکار", ir: "ایران", tr: "ترکیه" };
+    const srv = (j) => {
+      $g("gamefa-server").value = j.choice;
+      const other = (j.choice === "tr" && j.now !== "tr") || (j.choice === "ir" && j.now === "tr");
+      $g("gamefa-server-now").textContent = "الان: " + names[j.now] + (j.ms > 0 ? " (" + j.ms + " میلی‌ثانیه)" : "")
+        + (other ? " · سرور انتخابی جواب نمی‌دهد؛ تا برگشتنش از سرور دیگر استفاده می‌شود." : "");
+    };
+    $g("gamefa-server-box").hidden = false;
+    $g("gf-sec-account").addEventListener("toggle", (e) => e.target.open && invoke("gamefa_server", { choice: null }).then(srv).catch(() => {}));
+    $g("gamefa-server").onchange = () => {
+      const sel = $g("gamefa-server");
+      sel.disabled = true;
+      $g("gamefa-server-now").textContent = "در حال بررسی…";
+      invoke("gamefa_server", { choice: sel.value }).then(srv, (e) => { $g("gamefa-server-now").textContent = String(e); })
+        .finally(() => { sel.disabled = false; });
+    };
     $g("gf-sec-subscription").addEventListener("toggle", (e) => e.target.open && !pay.busy && shopLoad());
     listen("gamefa-login", () => $g("gf-sec-subscription").open && setTimeout(shopLoad, 1500));
   }).catch(() => {});

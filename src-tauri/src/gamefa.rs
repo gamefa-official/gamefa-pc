@@ -304,7 +304,7 @@ pub fn key_rejected(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &Pat
         let _ = app.emit("config", &c.redacted());
     }
     let _ = std::fs::remove_file(account_path(data));
-    let _ = app.emit("gamefa-logged-out", "ورود شما دیگر معتبر نیست (مثلاً با دستگاه دیگری وارد شده‌اید یا از حساب خارج شده‌اید)؛ دوباره «ورود با حساب گیمفا» را بزنید.");
+    let _ = app.emit("gamefa-logged-out", "ورود شما دیگر معتبر نیست (هر حساب روی یک کامپیوتر و یک موبایل می‌ماند؛ شاید با کامپیوتر دیگری وارد شده‌اید)؛ دوباره «ورود با حساب گیمفا» را بزنید.");
 }
 
 pub fn reply_seen(token: &str, id: i64) {

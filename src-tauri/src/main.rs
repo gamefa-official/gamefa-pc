@@ -957,6 +957,7 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "status": state.shared.status.lock().unwrap().clone(),
             "perf": vi_translator_core::perf::perf_status(),
             "meter": gamefa_meter::status(),
+            "server": vi_translator_core::gamefa_net::status(),
             // (0.2.21: what the game's frame drops can come from)
             // (0.2.30: the subtitles' accurate reading: its usual ms, how many times)
             "subtitle_rows": *vi_translator_core::steady::USUAL.lock().unwrap_or_else(|e| e.into_inner()),
@@ -1000,6 +1001,23 @@ async fn gamefa_news(webview: tauri::Webview, state: tauri::State<'_, AppState>)
     main_only(&webview)?;
     let token = state.cfg.lock().unwrap().libre_key.clone();
     tauri::async_runtime::spawn_blocking(move || gamefa::news(&token)).await.map_err(|e| e.to_string())?
+}
+
+/// Gamefa PC 0.2.47 (owner 2026-12-22): the choice of server ("auto", "ir", "tr"), in the test app only for now. Without
+/// `choice` it says what is used now; with one, both servers are looked at first.
+#[tauri::command]
+async fn gamefa_server(webview: tauri::Webview, choice: Option<String>) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(c) = choice.filter(|_| TEST) {
+            vi_translator_core::gamefa_net::choose(&c);
+            let kept = vi_translator_core::gamefa_net::choice();
+            std::fs::write(data_dir().join("server.txt"), kept).map_err(|e| e.to_string())?;
+        }
+        Ok(vi_translator_core::gamefa_net::status())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Gamefa PC 0.2.43: is this the test app («Gamefa Test»)? Parts still being tried show there only.
@@ -2910,7 +2928,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_server, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
         .setup(move |app| {
             gamefa_start::watch();
             if let Some(w) = app.get_webview_window("main") {
@@ -2998,6 +3016,10 @@ fn main() {
             }
             {
                 // Gamefa PC 0.1.39: app.gamefa.com looked at every 10 minutes (app.diginoy.com while it does not answer)
+                if TEST {
+                    let kept = std::fs::read_to_string(data_dir().join("server.txt")).unwrap_or_default();
+                    vi_translator_core::gamefa_net::set_choice(if kept.trim().is_empty() { "auto" } else { kept.trim() });
+                }
                 vi_translator_core::gamefa_net::start();
                 dub::drop_gone(data_dir());
                 // Gamefa PC 0.1.29: the subscription as last known at once (a PC without the internet keeps it), then asked
