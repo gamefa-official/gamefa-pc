@@ -326,7 +326,7 @@ pub fn guard(dir: PathBuf) {
             "گیمفا باز نمی‌شود چون «Microsoft Edge WebView2» (بخشی از ویندوز که صفحهٔ برنامه را نشان می‌دهد) روی این کامپیوتر نصب نیست.\n\nراه حل:\n۱. «Yes» را بزنید: نصب‌کنندهٔ اصلی مایکروسافت از سرور گیمفا دانلود می‌شود (حدود ۳۰۰ مگابایت، بدون نیاز به VPN).\n۲. فایل دانلودشده (WebView2-x64.exe) را باز کنید و صبر کنید تا نصب تمام شود.\n۳. دوباره گیمفا را باز کنید.\n\nگیمفا فقط روی ویندوز ۱۰ و ۱۱ (۶۴ بیتی) کار می‌کند.\n\n----------\nGamefa cannot open: Microsoft Edge WebView2 (the part of Windows that draws the app's pages) is not installed on this computer.\nFix:\n1. Press «Yes»: Microsoft's own installer downloads from Gamefa's server (about 300 MB, no VPN needed).\n2. Open the downloaded file (WebView2-x64.exe) and wait until it finishes.\n3. Open Gamefa again.\nGamefa works on Windows 10 and 11 (64-bit) only.",
             true,
         ) {
-            open("https://app.diginoy.com/dl/WebView2-x64.exe");
+            open("https://play.gamefa.com/gtr/dl/WebView2-x64.exe");
         }
         std::process::exit(3);
     }
