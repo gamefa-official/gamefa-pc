@@ -1135,7 +1135,7 @@
   const faMoney = (n) => n.toLocaleString("fa-IR");
   const faDay = (t) => new Date(t * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
   const card4 = (n) => n.replace(/(.{4})(?=.)/g, "$1 ");
-  const pay = { plan: "m12", file: null, id: "", card: "", busy: false };
+  const pay = { plan: "m12", to: 0, file: null, id: "", card: "", busy: false };
   function shopDraw(j, said) {
     shop.innerHTML = "";
     shop.hidden = !!j.closed;
@@ -1211,6 +1211,23 @@
         box.append(l1, elt("div", "بانک " + x.bank + " · به نام " + x.owner));
         return box;
       });
+      // 0.2.50 (owner 2026-12-23: "the cards as two tabs, not both at once: card number 1 and card number 2")
+      const tabs = elt("div", "", "gf-plans");
+      const showCard = (n) => {
+        pay.to = n < to.length ? n : 0;
+        to.forEach((b, i) => (b.hidden = i !== pay.to));
+        [...tabs.children].forEach((b, i) => {
+          b.classList.toggle("on", i === pay.to);
+          b.setAttribute("aria-pressed", i === pay.to);
+        });
+      };
+      if (to.length > 1) to.forEach((_, i) => {
+        const b = elt("button");
+        b.append(elt("b", "کارت شمارهٔ " + faNum(i + 1)));
+        b.onclick = () => showCard(i);
+        tabs.append(b);
+      });
+      showCard(pay.to || 0);
       const card = elt("input");
       card.type = "text";
       card.dir = "ltr";
@@ -1272,7 +1289,7 @@
           msg.textContent = String(e);
         }
       };
-      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید" + (to.length > 1 ? " (به هر کدام از این کارت‌ها که توانستید، فقط یکی)" : "") + ":"), l3, ...to,
+      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید" + (to.length > 1 ? " (فقط به یکی از دو کارت؛ اگر یکی نشد، کارت دیگر را بزنید)" : "") + ":"), l3, ...(to.length > 1 ? [tabs] : []), ...to,
         ...(j.back_days ? [elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
         elt("p", j.back_days ? "۴. عکس رسید:" : "۳. عکس رسید:"), pick, file, pic, elt("p"), send);
     }
