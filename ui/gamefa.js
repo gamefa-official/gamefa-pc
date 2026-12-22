@@ -1093,9 +1093,11 @@
     shop.hidden = false;
     shop.append(elt("p", "خرید اشتراک (آزمایشی)", "gf-shop-t"));
     shop.firstChild.style.fontWeight = "bold";
-    if (j.active) shop.append(elt("p", "اشتراک شما فعال است ✓ تا " + faDay(j.until)));
+    if (j.active && !j.trial) shop.append(elt("p", "اشتراک شما فعال است ✓ تا " + faDay(j.until)));
     const msg = elt("p", said || "", "small");
-    if (j.waiting) shop.append(elt("p", "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
+    if (j.waiting) shop.append(elt("p", j.trial
+      ? "رسید شما رسید ✓ تا ساعت " + new Date(j.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + faDay(j.trial) + ") می‌توانید از همه چیز استفاده کنید تا گیمفا رسید را بررسی کند. بعد از تأیید، اشتراک خودش شروع می‌شود."
+      : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
     else if (!j.card) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
     else {
       shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید" + (j.active ? " (به پایان اشتراک فعلی اضافه می‌شود)" : "") + ":"));
@@ -1172,7 +1174,7 @@
       send.onclick = async () => {
         if (pay.busy) return;
         const d = pay.card.replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)).replace(/[٠-٩]/g, (c) => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(/\D/g, "");
-        if (d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
+        if (j.back_days && d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
         if (!pay.file) return void (msg.textContent = "عکس رسید را انتخاب کنید.");
         pay.busy = send.disabled = true;
         try {
@@ -1182,7 +1184,7 @@
             pay.id = x.id;
           }
           msg.textContent = "در حال ثبت…";
-          const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, card: d } });
+          const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, ...(j.back_days ? { card: d } : {}) } });
           Object.assign(pay, { file: null, id: "", card: "", busy: false });
           shopDraw(r, "رسید شما ثبت شد ✓");
         } catch (e) {
@@ -1191,10 +1193,11 @@
           msg.textContent = String(e);
         }
       };
-      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید:"), to, elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card,
-        elt("p", "۴. عکس رسید:"), pick, file, pic, elt("p"), send);
+      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید:"), to,
+        ...(j.back_days ? [elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
+        elt("p", j.back_days ? "۴. عکس رسید:" : "۳. عکس رسید:"), pick, file, pic, elt("p"), send);
     }
-    shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود. تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند.", "muted small"));
+    shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود." + (j.back_days ? " تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند." : ""), "muted small"));
     if (j.pays.length) {
       const l = elt("details");
       l.append(elt("summary", "پرداخت‌های من"));
