@@ -63,6 +63,13 @@
     .gf-badge { position: absolute; top: 2px; left: 6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ec204b; color: #fff; font: 700 11px/18px Tahoma, sans-serif; text-align: center; }
     .gf-badge[hidden] { display: none; }
     button[data-tab="guide"] { position: relative; }
+    .gf-plans { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    .gf-plans button { flex: 1 1 130px; padding: 12px 8px; border-radius: 12px; border: 1px solid var(--line, #0003); background: transparent; color: inherit; font: inherit; cursor: pointer; line-height: 1.8; }
+    .gf-plans button.on { border: 2px solid #ec204b; background: rgba(236,32,75,.1); }
+    .gf-plans b { display: block; font-size: 16px; }
+    .gf-paycard { margin: 10px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #0003); line-height: 2; }
+    .gf-paycard bdi { font-size: 20px; font-weight: 700; letter-spacing: 1px; user-select: all; }
+    #gamefa-shop input[type="text"] { width: 100%; max-width: 340px; box-sizing: border-box; padding: 9px; border-radius: 10px; border: 1px solid var(--line, #0003); font: inherit; background: transparent; color: inherit; }
     #gamefa-attach-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
     .gf-att { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line, #0003); max-width: 100%; }
     .gf-att img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
@@ -1059,6 +1066,8 @@
                   <button id="gamefa-sub-check" class="gamefa-btn gamefa-btn-tiny">بررسی اشتراک</button>
                   <span id="gamefa-sub-msg" class="muted small"></span></p>
               </div>
+              <!-- Gamefa PC 0.2.43 (owner 2026-12-22): buying it, card to card; shown in the test app only (gamefa-shop.js) -->
+              <div class="gamefa-box" id="gamefa-shop" hidden></div>
             </div>
           </details>
 
@@ -1083,6 +1092,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0243"><b dir="ltr">0.2.43</b><ul><li>بهبودهای داخلی و پایداری بیشتر.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.42</b><ul><li>خبر پیام گوشی پایین راست دیگر دو بار ترجمه نمی‌شود. صفحه‌های تیرهٔ برنامه‌های گوشی (مثل BuckMe در ماشین) کنار گوشی ترجمه می‌شوند.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.40</b><ul><li>کارت مأموریت‌ها و جاهای بازی وقتی در خود بازی به آن‌ها نگاه می‌کنید (مثل «YASMANI'S JEWELRY JOBS» با دکمهٔ VIEW ON MAP) دوباره ترجمه می‌شود.</li></ul></div>
                 <div class="gf-ch"><b dir="ltr">0.2.39</b><ul><li>تصویر بازی در «نمایش تمام‌صفحه» و «نمایش در پنجرهٔ جدا» روان‌تر و با تأخیر کمتر.</li><li>تصویر PS5 به‌طور پیش‌فرض با H.265: با همان سرعت اینترنت، تصویر و نوشته‌ها واضح‌تر (کارت گرافیکی که H.265 ندارد، خودش H.264 می‌گیرد).</li><li>«تنظیمات پیشرفتهٔ تصویر» در بخش PS5 فقط تنظیم‌های PS5 و در بخش Xbox فقط تنظیم‌های Xbox را نشان می‌دهد؛ و می‌گوید این تنظیم‌ها فقط برای «نمایش داخل برنامه» است.</li></ul></div>

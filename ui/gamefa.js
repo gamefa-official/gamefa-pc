@@ -1075,6 +1075,153 @@
       else await new Promise((ok) => setTimeout(ok, 1000 * tries));
     }
   }
+  // ---- buying the subscription (Gamefa PC 0.2.43, owner 2026-12-19/22): a plan, the money sent card to card, a picture of
+  // the receipt; it starts when gamefa approves it. The test app only: elsewhere gamefa_sub_shop refuses and nothing shows
+  const shop = $g("gamefa-shop");
+  const elt = (tag, text, cls) => {
+    const x = document.createElement(tag);
+    if (text) x.textContent = text;
+    if (cls) x.className = cls;
+    return x;
+  };
+  const faMoney = (n) => n.toLocaleString("fa-IR");
+  const faDay = (t) => new Date(t * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
+  const card4 = (n) => n.replace(/(.{4})(?=.)/g, "$1 ");
+  const pay = { plan: "m12", file: null, id: "", card: "", busy: false };
+  function shopDraw(j, said) {
+    shop.innerHTML = "";
+    shop.hidden = false;
+    shop.append(elt("p", "خرید اشتراک (آزمایشی)", "gf-shop-t"));
+    shop.firstChild.style.fontWeight = "bold";
+    if (j.active) shop.append(elt("p", "اشتراک شما فعال است ✓ تا " + faDay(j.until)));
+    const msg = elt("p", said || "", "small");
+    if (j.waiting) shop.append(elt("p", "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
+    else if (!j.card) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
+    else {
+      shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید" + (j.active ? " (به پایان اشتراک فعلی اضافه می‌شود)" : "") + ":"));
+      const plans = elt("div", "", "gf-plans");
+      const sum = elt("b");
+      const mark = () => {
+        const p = j.plans.find((x) => x.id === pay.plan) || j.plans[0];
+        pay.plan = p.id;
+        [...plans.children].forEach((b) => b.classList.toggle("on", b.dataset.id === p.id));
+        sum.textContent = faMoney(p.price) + " تومان";
+      };
+      for (const p of j.plans) {
+        const b = elt("button");
+        b.dataset.id = p.id;
+        b.append(elt("b", p.name), faMoney(p.price) + " تومان");
+        b.onclick = () => {
+          pay.plan = p.id;
+          mark();
+        };
+        plans.append(b);
+      }
+      mark();
+      const to = elt("div", "", "gf-paycard");
+      const num = elt("bdi", card4(j.card.number));
+      num.dir = "ltr";
+      const copy = elt("button", "کپی", "gamefa-btn gamefa-btn-tiny");
+      copy.onclick = async () => {
+        await navigator.clipboard.writeText(j.card.number).catch(() => {});
+        copy.textContent = "کپی شد ✓";
+        setTimeout(() => (copy.textContent = "کپی"), 2000);
+      };
+      const l1 = elt("div"), l2 = elt("div", "بانک " + j.card.bank + " · به نام " + j.card.owner), l3 = elt("div", "مبلغ: ");
+      l1.append(num, " ", copy);
+      l3.append(sum);
+      to.append(l1, l2, l3);
+      const card = elt("input");
+      card.type = "text";
+      card.dir = "ltr";
+      card.inputMode = "numeric";
+      card.maxLength = 25;
+      card.placeholder = "۱۶ رقم روی کارت خودتان";
+      card.value = pay.card;
+      card.oninput = () => (pay.card = card.value);
+      const file = elt("input");
+      file.type = "file";
+      file.accept = "image/*";
+      file.hidden = true;
+      const pick = elt("button", "📎 انتخاب عکس رسید", "gamefa-btn gamefa-btn-mid");
+      const pic = elt("div");
+      const showPic = () => {
+        pic.querySelectorAll("img").forEach((i) => URL.revokeObjectURL(i.src));
+        pic.innerHTML = "";
+        if (!pay.file) return;
+        const i = elt("img");
+        i.alt = "رسید";
+        i.src = URL.createObjectURL(pay.file);
+        i.style.cssText = "max-width:220px;max-height:260px;border-radius:10px;margin-top:8px";
+        pic.append(i);
+      };
+      showPic();
+      pick.onclick = () => !pay.busy && file.click();
+      file.onchange = () => {
+        const f = file.files[0];
+        file.value = "";
+        if (!f) return;
+        if (!f.type.startsWith("image/")) return void (msg.textContent = "فقط عکس رسید را انتخاب کنید.");
+        if (f.size > ATT_MAX) return void (msg.textContent = "این عکس بیشتر از ۱۰ مگابایت است؛ از آن اسکرین‌شات بگیرید.");
+        pay.file = f;
+        pay.id = "";
+        msg.textContent = "";
+        showPic();
+      };
+      const send = elt("button", "پرداخت کردم، ارسال رسید", "gamefa-btn");
+      send.onclick = async () => {
+        if (pay.busy) return;
+        const d = pay.card.replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)).replace(/[٠-٩]/g, (c) => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(/\D/g, "");
+        if (d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
+        if (!pay.file) return void (msg.textContent = "عکس رسید را انتخاب کنید.");
+        pay.busy = send.disabled = true;
+        try {
+          if (!pay.id) {
+            const x = { file: pay.file, id: "" };
+            await sendAtt(x, (p) => (msg.textContent = "در حال فرستادن عکس رسید: " + faNum(p) + "٪"));
+            pay.id = x.id;
+          }
+          msg.textContent = "در حال ثبت…";
+          const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, card: d } });
+          Object.assign(pay, { file: null, id: "", card: "", busy: false });
+          shopDraw(r, "رسید شما ثبت شد ✓");
+        } catch (e) {
+          pay.id = ""; // (the picture goes again with the next try)
+          pay.busy = send.disabled = false;
+          msg.textContent = String(e);
+        }
+      };
+      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید:"), to, elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card,
+        elt("p", "۴. عکس رسید:"), pick, file, pic, elt("p"), send);
+    }
+    shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود. تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند.", "muted small"));
+    if (j.pays.length) {
+      const l = elt("details");
+      l.append(elt("summary", "پرداخت‌های من"));
+      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + faMoney(p.price) + " تومان · " + p.text + (p.why ? ": " + p.why : ""), "small"));
+      shop.append(l);
+    }
+    const again = elt("button", "تازه کردن", "gamefa-btn gamefa-btn-tiny");
+    again.onclick = () => !pay.busy && shopLoad();
+    shop.append(again);
+  }
+  function shopLoad() {
+    return invoke("gamefa_sub_shop", { pay: null }).then((j) => shopDraw(j), (e) => {
+      shop.innerHTML = "";
+      shop.append(elt("p", String(e), "small"));
+      const again = elt("button", "تلاش دوباره", "gamefa-btn gamefa-btn-tiny");
+      again.onclick = shopLoad;
+      shop.append(again);
+      shop.hidden = false;
+    });
+  }
+  invoke("gamefa_is_test").then((t) => {
+    if (!t) return;
+    $g("gamefa-sub-buy").hidden = true;
+    $g("gf-sec-subscription").addEventListener("toggle", (e) => e.target.open && !pay.busy && shopLoad());
+    listen("gamefa-login", () => $g("gf-sec-subscription").open && setTimeout(shopLoad, 1500));
+  }).catch(() => {});
+
   $g("gamefa-support-send").onclick = async () => {
     const t = $g("gamefa-support-text").value.trim();
     const msg = $g("gamefa-support-msg");

@@ -212,6 +212,30 @@ pub fn poll(token: &str, vote: &str) -> Result<serde_json::Value, String> {
     r.json::<serde_json::Value>().map_err(|e| e.to_string())
 }
 
+/// Gamefa PC 0.2.43 (owner 2026-12-22: "the subscription part in the test app"): gtr /sub (0.55.0): the plans, the card to
+/// pay to and this member's subscription; `pay` = a payment made ({plan, attach, card, note}), its receipt sent before.
+pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let url = format!("{}/sub", vi_translator_core::gamefa_net::base());
+    let c = reqwest::blocking::Client::new();
+    let r = match pay {
+        Some(mut b) if b.is_object() => {
+            b["key"] = token.trim().into();
+            b["v"] = crate::GAMEFA_VERSION.trim().into();
+            b["platform"] = "pc".into();
+            c.post(url).json(&b)
+        }
+        _ => c.get(format!("{url}?key={}", token.trim())),
+    };
+    let r = r.timeout(Duration::from_secs(30)).send().map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string())?;
+    let code = r.status().as_u16();
+    let j = r.json::<serde_json::Value>().unwrap_or_default();
+    match (code, j["error"].as_str()) {
+        (200, _) if j["ok"] == true => Ok(j),
+        (_, Some(e)) if !e.is_ascii() => Err(e.to_string()),
+        _ => Err(format!("جواب نیامد (کد {code})؛ دوباره امتحان کنید.")),
+    }
+}
+
 pub fn support_replies(token: &str) -> Result<serde_json::Value, String> {
     let r = reqwest::blocking::Client::new()
         .get(format!("{}/replies?key={}", vi_translator_core::gamefa_net::base(), token.trim()))
