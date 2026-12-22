@@ -1320,9 +1320,8 @@
     shopLoad();
   });
   listen("gamefa-login", () => $g("gf-sec-subscription").open && setTimeout(shopLoad, 1500));
-  invoke("gamefa_is_test").then((t) => {
-    if (!t) return;
-    // Gamefa PC 0.2.47: the choice of server
+  {
+    // Gamefa PC 0.2.47: the choice of server (0.2.52: in the main app too)
     const names = { auto: "خودکار", ir: "ایران", tr: "ترکیه" };
     const srv = (j) => {
       $g("gamefa-server").value = j.choice;
@@ -1339,7 +1338,7 @@
       invoke("gamefa_server", { choice: sel.value }).then(srv, (e) => { $g("gamefa-server-now").textContent = String(e); })
         .finally(() => { sel.disabled = false; });
     };
-  }).catch(() => {});
+  }
 
   $g("gamefa-support-send").onclick = async () => {
     const t = $g("gamefa-support-text").value.trim();

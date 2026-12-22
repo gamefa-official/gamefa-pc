@@ -1003,13 +1003,13 @@ async fn gamefa_news(webview: tauri::Webview, state: tauri::State<'_, AppState>)
     tauri::async_runtime::spawn_blocking(move || gamefa::news(&token)).await.map_err(|e| e.to_string())?
 }
 
-/// Gamefa PC 0.2.47 (owner 2026-12-22): the choice of server ("auto", "ir", "tr"), in the test app only for now. Without
+/// Gamefa PC 0.2.47 (owner 2026-12-22): the choice of server ("auto", "ir", "tr"); 0.2.52: in the main app too. Without
 /// `choice` it says what is used now; with one, both servers are looked at first.
 #[tauri::command]
 async fn gamefa_server(webview: tauri::Webview, choice: Option<String>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(c) = choice.filter(|_| TEST) {
+        if let Some(c) = choice {
             vi_translator_core::gamefa_net::choose(&c);
             let kept = vi_translator_core::gamefa_net::choice();
             std::fs::write(data_dir().join("server.txt"), kept).map_err(|e| e.to_string())?;
@@ -3009,10 +3009,8 @@ fn main() {
             }
             {
                 // Gamefa PC 0.1.39: app.gamefa.com looked at every 10 minutes (app.diginoy.com while it does not answer)
-                if TEST {
-                    let kept = std::fs::read_to_string(data_dir().join("server.txt")).unwrap_or_default();
-                    vi_translator_core::gamefa_net::set_choice(if kept.trim().is_empty() { "auto" } else { kept.trim() });
-                }
+                let kept = std::fs::read_to_string(data_dir().join("server.txt")).unwrap_or_default();
+                vi_translator_core::gamefa_net::set_choice(if kept.trim().is_empty() { "auto" } else { kept.trim() });
                 vi_translator_core::gamefa_net::start();
                 dub::drop_gone(data_dir());
                 // Gamefa PC 0.1.29: the subscription as last known at once (a PC without the internet keeps it), then asked
