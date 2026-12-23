@@ -212,7 +212,7 @@ pub fn make(frame: &FrameData, private: &[[f64; 4]], tools: Tools, id: String) -
 
     // translated (Gamefa PC 0.1.25: Gamefa online, or the pack on this PC only)
     if service == "gamefa" {
-        let small = jpeg_b64(&frame, 1568, 85)?;
+        let small = gamefa_jpeg(&frame)?;
         let list: Vec<(usize, String)> = blocks.iter().enumerate().map(|(i, b)| (i + 1, b.en.clone())).collect();
         if !list.is_empty() {
             let got = gamefa_snap(&cfg.libre_key, &small, &list)?;
@@ -528,6 +528,22 @@ fn jpeg_b64(frame: &FrameData, max_w: u32, quality: u8) -> Result<String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(&out))
 }
 
+/// gtr's /snap goes through servers that take 256 KB a request (nginx; 2 MB for /snap since 2026-12-23): a busy 4K scene at
+/// 1568 / 85% was up to ~800 KB in base64 and refused (413). The picture is only the context, its texts go apart: made
+/// smaller step by step until it fits, never refused.
+const GAMEFA_SNAP_B64: usize = 190 * 1024;
+
+fn gamefa_jpeg(frame: &FrameData) -> Result<String> {
+    let mut out = String::new();
+    for (w, q) in [(1568, 85), (1568, 72), (1366, 68), (1280, 60), (1120, 55), (960, 50), (800, 45), (640, 40), (480, 35)] {
+        out = jpeg_b64(frame, w, q)?;
+        if out.len() <= GAMEFA_SNAP_B64 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 pub fn jpeg_data_url(frame: &FrameData, max_w: u32, quality: u8) -> Result<String> {
     Ok(format!("data:image/jpeg;base64,{}", jpeg_b64(frame, max_w, quality)?))
 }
@@ -569,6 +585,26 @@ mod tests {
         assert_eq!(g[0].words, vec![0, 1, 2, 3, 4]);
         assert_eq!(g[0].lines, 2);
         assert_eq!(g[1].words, vec![5]);
+    }
+
+    /// F209 (2026-12-23, the proxies' log: /snap 413): whatever is on the screen, the picture sent fits the servers' limit;
+    /// a plain one keeps its size
+    #[test]
+    fn f209_the_snapshot_sent_always_fits() {
+        let (w, h) = (1920u32, 1080u32);
+        let mut x = 0x2545_F491u32;
+        let noise: Vec<u8> = (0..w * h * 4)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x as u8
+            })
+            .collect();
+        let hard = gamefa_jpeg(&FrameData { w, h, rgba: noise, seq: 1 }).unwrap();
+        assert!(hard.len() <= GAMEFA_SNAP_B64, "{} KB", hard.len() / 1024);
+        let easy = FrameData { w, h, rgba: vec![90; (w * h * 4) as usize], seq: 2 };
+        assert_eq!(gamefa_jpeg(&easy).unwrap(), jpeg_b64(&easy, 1568, 85).unwrap());
     }
 
     #[test]
