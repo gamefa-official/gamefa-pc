@@ -1137,7 +1137,21 @@
   const faMoney = (n) => n.toLocaleString("fa-IR");
   const faDay = (t) => new Date(t * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
   const card4 = (n) => n.replace(/(.{4})(?=.)/g, "$1 ");
-  const pay = { plan: "m12", to: 0, file: null, id: "", card: "", busy: false };
+  // 0.2.54 (owner 2026-12-23: "sheba or account to account too, 4 of them, and I write the title myself"; the bank's logo; the
+  // payment's kind said with the receipt): gtr 0.65.0's `pay`; the cards alone from a server before it
+  const payTo = (j) => j.pay || {
+    how: "مبلغ را کارت‌به‌کارت کنید:", ask: "", ways: [],
+    places: (j.cards || (j.card ? [j.card] : [])).map((x) => ({ title: "بانک " + x.bank, who: "بانک " + x.bank + " · به نام " + x.owner, logo: "", numbers: [{ label: "شمارهٔ کارت", number: x.number, show: card4(x.number), note: "" }] })),
+  };
+  const payLogo = (p, size) => {
+    if (!/^data:image\/(png|jpeg|webp);base64,/.test(p.logo || "")) return "";
+    const i = elt("img");
+    i.alt = "";
+    i.src = p.logo;
+    i.style.cssText = `width:${size}px;height:${size}px;object-fit:contain;background:#fff;border-radius:9px;padding:3px;box-sizing:border-box;vertical-align:middle;margin-inline-end:8px`;
+    return i;
+  };
+  const pay = { plan: "m12", to: 0, way: "", file: null, id: "", card: "", busy: false };
   function shopDraw(j, said) {
     shop.innerHTML = "";
     shop.hidden = !!j.closed;
@@ -1162,11 +1176,11 @@
       return;
     }
     const msg = elt("p", said || "", "small");
-    const cards = j.cards || (j.card ? [j.card] : []);
+    const where = payTo(j);
     if (j.waiting) shop.append(elt("p", j.trial
       ? "رسید شما رسید ✓ تا ساعت " + new Date(j.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + faDay(j.trial) + ") می‌توانید از همه چیز استفاده کنید تا گیمفا رسید را بررسی کند. بعد از تأیید، اشتراک خودش شروع می‌شود."
       : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
-    else if (!cards.length) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
+    else if (!where.places.length) shop.append(elt("p", "جای واریز گیمفا هنوز ثبت نشده است (پیشخوان: «اشتراک» › «کارت‌ها و تنظیمات»).", "muted small"));
     else {
       // (owner 2026-12-23: "write in red: send the receipt's picture right here, so the subscription is activated")
       const red = elt("p", "لطفاً عکس رسید واریزی را در همین قسمت ارسال کنید تا اشتراک شما فعال شود.");
@@ -1205,19 +1219,26 @@
       mark();
       const l3 = elt("p", "مبلغ: ");
       l3.append(sum, rial, " ", copyRial);
-      const to = cards.map((x) => {
+      const to = where.places.map((x) => {
         const box = elt("div", "", "gf-paycard");
-        const num = elt("bdi", card4(x.number));
-        num.dir = "ltr";
-        num.style.cssText = "display:block;white-space:nowrap;text-align:center;font-size:clamp(15px,1.5vw,20px)";
-        const copy = elt("button", "کپی شمارهٔ کارت", "gamefa-btn gamefa-btn-tiny");
-        copy.onclick = () => copied(copy, x.number);
         const l1 = elt("div");
-        l1.append(num, " ", copy);
-        box.append(l1, elt("div", "بانک " + x.bank + " · به نام " + x.owner));
+        l1.append(payLogo(x, 48), elt("b", x.who));
+        box.append(l1);
+        for (const n of x.numbers) {
+          const num = elt("bdi", n.show);
+          num.dir = "ltr";
+          num.style.cssText = "display:block;text-align:center;overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)";
+          const copy = elt("button", "کپی " + n.label, "gamefa-btn gamefa-btn-tiny");
+          copy.onclick = () => copied(copy, n.number);
+          const l = elt("div");
+          l.style.cssText = "margin-top:8px;text-align:center";
+          l.append(elt("span", n.label, "muted small"), num, copy);
+          if (n.note) l.append(elt("div", n.note, "muted small"));
+          box.append(l);
+        }
         return box;
       });
-      // 0.2.50 (owner 2026-12-23: "the cards as two tabs, not both at once: card number 1 and card number 2")
+      // 0.2.50 (owner 2026-12-23: "the cards as tabs, not all at once"); 0.2.54: his own titles, the bank's logo
       const tabs = elt("div", "", "gf-plans");
       const showCard = (n) => {
         pay.to = n < to.length ? n : 0;
@@ -1229,11 +1250,34 @@
       };
       if (to.length > 1) to.forEach((_, i) => {
         const b = elt("button");
-        b.append(elt("b", "کارت شمارهٔ " + faNum(i + 1)));
+        const t = elt("b", where.places[i].title);
+        const g = payLogo(where.places[i], 30);
+        if (g) t.prepend(g);
+        b.append(t);
         b.onclick = () => showCard(i);
         tabs.append(b);
       });
       showCard(pay.to || 0);
+      // 0.2.54: how it was sent (a sheba keeps the app open longer): asked where there is more than one way
+      const ways = elt("div", "", "gf-plans");
+      const markWay = () => [...ways.children].forEach((b) => {
+        b.classList.toggle("on", b.dataset.way === pay.way);
+        b.setAttribute("aria-pressed", b.dataset.way === pay.way);
+      });
+      for (const w of where.ways) {
+        const b = elt("button");
+        b.dataset.way = w.id;
+        b.append(elt("b", w.name));
+        if (w.note) b.append(elt("span", w.note, "small"));
+        b.onclick = () => {
+          if (pay.busy) return;
+          pay.way = w.id;
+          msg.textContent = "";
+          markWay();
+        };
+        ways.append(b);
+      }
+      markWay();
       const card = elt("input");
       card.type = "text";
       card.dir = "ltr";
@@ -1276,6 +1320,8 @@
         if (pay.busy) return;
         const d = pay.card.replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)).replace(/[٠-٩]/g, (c) => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(/\D/g, "");
         if (j.back_days && d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
+        const sent = where.ways.length === 1 ? where.ways[0].id : where.ways.some((w) => w.id === pay.way) ? pay.way : "";
+        if (where.ways.length && !sent) return void (msg.textContent = "نوع واریز را انتخاب کنید: " + where.ways.map((w) => w.name).join("، ") + ".");
         if (!pay.file) return void (msg.textContent = "عکس رسید را انتخاب کنید.");
         pay.busy = send.disabled = true;
         try {
@@ -1285,8 +1331,8 @@
             pay.id = x.id;
           }
           msg.textContent = "در حال ثبت…";
-          const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, ...(j.back_days ? { card: d } : {}) } });
-          Object.assign(pay, { file: null, id: "", card: "", busy: false });
+          const r = await invoke("gamefa_sub_shop", { pay: { plan: pay.plan, attach: pay.id, way: sent, ...(j.back_days ? { card: d } : {}) } });
+          Object.assign(pay, { file: null, id: "", card: "", way: "", busy: false });
           shopDraw(r, "رسید شما ثبت شد ✓");
           subAsk(true);
         } catch (e) {
@@ -1295,9 +1341,13 @@
           msg.textContent = String(e);
         }
       };
-      shop.append(plans, elt("p", "۲. مبلغ را کارت‌به‌کارت کنید" + (to.length > 1 ? " (فقط به یکی از دو کارت؛ اگر یکی نشد، کارت دیگر را بزنید)" : "") + ":"), l3, ...(to.length > 1 ? [tabs] : []), ...to,
-        ...(j.back_days ? [elt("p", "۳. شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
-        elt("p", j.back_days ? "۴. عکس رسید:" : "۳. عکس رسید:"), pick, file, pic, elt("p"), send);
+      let step = 3;
+      const wish = elt("p", where.ask);
+      wish.style.cssText = "font-weight:bold;color:#1f9d55";
+      shop.append(plans, elt("p", "۲. " + where.how), ...(where.ask ? [wish] : []), l3, ...(to.length > 1 ? [tabs] : []), ...to,
+        ...(j.back_days ? [elt("p", faNum(step++) + ". شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
+        ...(where.ways.length > 1 ? [elt("p", faNum(step++) + ". واریز را با کدام روش انجام دادید؟"), ways] : []),
+        elt("p", faNum(step) + ". عکس رسید:"), pick, file, pic, elt("p"), send);
     }
     shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود." + (j.back_days ? " تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند." : ""), "muted small"));
     if (j.pays.length) {

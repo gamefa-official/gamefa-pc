@@ -211,7 +211,7 @@ pub fn news(token: &str) -> Result<serde_json::Value, String> {
 /// Gamefa PC 0.2.43 (owner 2026-12-22: "the subscription part in the test app"): gtr /sub (0.55.0): the plans, the card to
 /// pay to and this member's subscription; `pay` = a payment made ({plan, attach, card, note}), its receipt sent before.
 pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
-    let (code, j) = sub_ask(token, pay)?;
+    let (code, j) = sub_ask(token, pay, true)?;
     match (code, j["error"].as_str()) {
         (200, _) if j["ok"] == true => Ok(j),
         (404, _) if j.is_object() => Ok(serde_json::json!({ "closed": true })),
@@ -221,9 +221,9 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
 }
 
 /// /sub: the member's subscription, or a payment sent; the status and the answer.
-fn sub_ask(token: &str, pay: Option<serde_json::Value>) -> Result<(u16, serde_json::Value), String> {
-    // (t=1: the test app, where the subscription is needed already, for the accounts that try it)
-    let url = format!("{}/sub?t={}", vi_translator_core::gamefa_net::base(), crate::TEST as u8);
+fn sub_ask(token: &str, pay: Option<serde_json::Value>, shop: bool) -> Result<(u16, serde_json::Value), String> {
+    // (pay=1: the shop is drawn: the banks' logos too) (t=1: the test app, where the subscription is needed already, for the accounts that try it)
+    let url = format!("{}/sub?pay={}&t={}", vi_translator_core::gamefa_net::base(), shop as u8, crate::TEST as u8);
     let c = reqwest::blocking::Client::new();
     let r = match pay {
         Some(mut b) if b.is_object() => {
@@ -752,7 +752,7 @@ pub fn sub_check(data: &Path, token: &str) -> Sub {
     if token.trim().is_empty() {
         return load_sub(data);
     }
-    if let Ok((code, j)) = sub_ask(token, None) {
+    if let Ok((code, j)) = sub_ask(token, None, false) {
         if let Some(s) = Sub::of(code, &j, unix_now()) {
             save_sub(data, &s);
         }
