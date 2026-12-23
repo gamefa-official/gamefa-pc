@@ -476,7 +476,7 @@ fn fa_letters(s: &str) -> String {
 }
 
 /// The names of the other games (config::MORE_GAMES) as Iranian players write them; the server's prompt has the same.
-const MORE_GAMES_NAMES_FA: [(&str, &str); 129] = [
+const MORE_GAMES_NAMES_FA: [(&str, &str); 146] = [
     ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
     ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
     ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
@@ -499,6 +499,9 @@ const MORE_GAMES_NAMES_FA: [(&str, &str); 129] = [
     ("dollman", "دالمن"), ("rainy", "رینی"), ("tomorrow", "تومارو"), ("higgs", "هیگز"), ("monaghan", "موناهان"), ("deadman", "ددمن"),
     ("heartman", "هارتمن"), ("die-hardman", "دای‌هاردمن"), ("neil", "نیل"), ("vana", "وانا"), ("lucy", "لوسی"), ("lou", "لو"), ("charlie", "چارلی"),
     ("ratatoskr", "راتاتوسکر"), ("deputy", "معاون کلانتر"), ("sheriff", "کلانتر"), ("shopkeeper", "مغازه‌دار"), ("stranger", "غریبه"),
+    // (Phantom Blade Zero)
+    ("soul", "سول"), ("zuo", "زو"), ("shang", "شانگ"), ("mu", "مو"), ("tianmiao", "تیان‌میائو"), ("xiaokui", "شیائوکوی"), ("inanis", "اینانیس"), ("chord", "کورد"), ("meng", "منگ"),
+    ("hua", "هوا"), ("leng", "لنگ"), ("tu", "تو"), ("huangxing", "هوانگ‌شینگ"), ("mó", "مو"), ("yuan", "یوان"), ("lei", "لی"), ("dang", "دانگ"),
 ];
 
 /// F212 (2026-12-23, seen on screenshots): Red Dead Redemption 2 writes the speaker's name in grey with no colon ("Hosea When I
@@ -543,6 +546,17 @@ pub fn bare_name_len(game: &str, tokens: &[&str]) -> usize {
     0
 }
 
+/// Phantom Blade Zero writes who speaks alone on the line over theirs ("Lei Dang"): a few words with their capitals and no mark at the
+/// end. (A sentence that goes on under its first line fills that line: never this short.)
+fn name_alone(tokens: &[&str]) -> bool {
+    let small = |t: &str| matches!(t, "of" | "the" | "and" | "in");
+    (1..=4).contains(&tokens.len())
+        && tokens[0].chars().next().is_some_and(char::is_uppercase)
+        && tokens.iter().all(|t| small(t) || t.chars().next().is_some_and(char::is_uppercase))
+        && tokens.iter().all(|t| t.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’')))
+        && tokens.iter().map(|t| t.chars().count()).sum::<usize>() >= 2
+}
+
 /// The colon a game does not write after its speaker's name, or the reader lost, put on it: the line is then read as every
 /// "Name: line" is. True: one was put.
 pub fn colon_after_name(game: &str, words: &mut [crate::ocr::Word]) -> bool {
@@ -551,7 +565,7 @@ pub fn colon_after_name(game: &str, words: &mut [crate::ocr::Word]) -> bool {
     if crate::ocr::name_len(&tokens).is_some() {
         return false;
     }
-    let n = bare_name_len(game, &tokens);
+    let n = if game == "pbz" && words.len() > line.len() && name_alone(&tokens) { tokens.len() } else { bare_name_len(game, &tokens) };
     let Some(last) = n.checked_sub(1).and_then(|i| line.get(i)) else { return false };
     match words.iter_mut().find(|w| w.rect == last.rect && w.text == last.text) {
         Some(w) => {
@@ -1611,6 +1625,22 @@ mod bare_name_tests {
             ("rdr2", "Hosea"),
         ] {
             assert!(!colon_after_name(game, &mut words(&[line])), "{line}");
+        }
+    }
+
+    #[test]
+    fn phantom_blade_zeros_name_line() {
+        for (name, fa) in [("Lei Dang", "لی دانگ"), ("Soul", "سول"), ("Seventh Elder of the Eleven", ""), ("Mu Xiaokui", "مو شیائوکوی")] {
+            let mut w = words(&[name, "It's our last fight. Let's make it count.", "Come on!"]);
+            let short = name.split(' ').count() <= 4;
+            assert_eq!(colon_after_name("pbz", &mut w), short, "{name}");
+            if short {
+                assert_eq!(crate::ocr::clean(&w), format!("{name}: It's our last fight. Let's make it count. Come on!"));
+                assert_eq!(name_in("fa", name, None), fa);
+            }
+        }
+        for lines in [&["Even if I live for only sixty-six days,", "I want to live as a real person."][..], &["Soul"][..], &["Run!", "Now!"][..]] {
+            assert!(!colon_after_name("pbz", &mut words(lines)), "{lines:?}");
         }
     }
 

@@ -849,7 +849,7 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
 /// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
-pub const MORE_GAMES: [&str; 7] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring"];
+pub const MORE_GAMES: [&str; 8] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1070,6 +1070,9 @@ fn place_of(id: &str) -> Place {
         "ds2" => p("Death Stranding 2: On the Beach", [0.10, 0.79, 0.80, 0.14], (0.61, 0.18, "bottom")),
         // (one line at 0.874-0.907; over it the game's own prompts, "Talk")
         "eldenring" => p("Elden Ring", [0.15, 0.85, 0.70, 0.09], (0.67, 0.18, "bottom")),
+        // (owner 2026-12-23, "the newest one"; from players' screenshots: who speaks alone on a line at 0.797-0.839, the first line under it
+        // always at 0.849-0.89, the second at 0.90-0.94)
+        "pbz" => p("Phantom Blade Zero", [0.15, 0.78, 0.70, 0.17], (0.59, 0.18, "bottom")),
         // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
         _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
     }
@@ -1632,6 +1635,15 @@ impl Config {
                 }
             }
         }
+        // (support #1499, 2026-12-23: a profile of the player's own, a copy of God of War's, kept the place that cut its lines in half)
+        for p in self.profiles.iter_mut().filter(|p| MORE_GAMES.contains(&p.game.as_str())) {
+            let new = builtin_profile(&p.game).map(|d| d.areas).unwrap_or_default();
+            for a in p.areas.iter_mut().filter(|a| a.id == "subtitles" && [a.x - 0.12, a.y - 0.78, a.w - 0.76, a.h - 0.17].iter().all(|d| d.abs() < 0.001)) {
+                if let Some(n) = new.iter().find(|n| n.id == a.id) {
+                    (a.x, a.y, a.w, a.h, a.out_y, a.out_h) = (n.x, n.y, n.w, n.h, n.out_y, n.out_h);
+                }
+            }
+        }
         // (settings from before profiles: their read areas were GTA V's, which the app no longer has)
         self.profiles_version = 1;
         // The single layout version from before per-game ones was GTA V's, which the app no longer
@@ -2150,9 +2162,9 @@ mod profile_tests {
     /// Gamefa (owner 2026-12-22: "four games allowed"; 2026-12-23: "eight games so far"): each a built-in profile of its own
     /// (its subtitles, the Persian clear of them); GTA VI stays the one a new app starts with.
     #[test]
-    fn eight_games_in_every_app() {
+    fn nine_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"]);
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),
@@ -2162,6 +2174,7 @@ mod profile_tests {
             ("witcher3", "The Witcher 3: Wild Hunt"),
             ("ds2", "Death Stranding 2: On the Beach"),
             ("eldenring", "Elden Ring"),
+            ("pbz", "Phantom Blade Zero"),
         ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
@@ -2192,6 +2205,8 @@ mod profile_tests {
             ("witcher3", 0.094, 0.851, 0.906, 0.885),
             ("ds2", 0.197, 0.836, 0.804, 0.912),
             ("eldenring", 0.256, 0.874, 0.742, 0.907),
+            ("pbz", 0.473, 0.808, 0.528, 0.839),
+            ("pbz", 0.237, 0.851, 0.763, 0.940),
         ] {
             let a = at(id);
             assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);
@@ -2213,6 +2228,22 @@ mod profile_tests {
         c.shown.entry("gowr".into()).or_default().areas.insert("subtitles".into(), false);
         c.normalize();
         assert!(!c.areas[0].enabled);
+    }
+
+    /// Support #1499: the player's own copy of a game's profile gets the measured place too, unless they moved it themselves.
+    #[test]
+    fn a_players_copy_gets_the_new_place() {
+        let mut c = Config::default();
+        for (id, y) in [("custom-1", 0.78), ("custom-2", 0.60)] {
+            let mut p = builtin_profile("gowr").unwrap();
+            p.id = id.into();
+            (p.areas[0].x, p.areas[0].y, p.areas[0].w, p.areas[0].h) = (0.12, y, 0.76, 0.17);
+            c.profiles.push(p);
+        }
+        c.profile = "custom-1".into();
+        c.normalize();
+        assert_eq!((c.areas[0].y, c.areas[0].h), (0.70, 0.18));
+        assert_eq!(c.profiles.iter().find(|p| p.id == "custom-2").unwrap().areas[0].y, 0.60);
     }
 
     /// F211: «ظاهر زیرنویس» in every game: its size and colour, and up or down from the game's own place.

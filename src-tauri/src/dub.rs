@@ -109,19 +109,27 @@ fn download(data: &Path, k: &str) -> bool {
         if b.len() < 500 {
             continue;
         }
-        // (one part file a download: the same voice may be fetched for the queue and ahead at once)
-        let part = dir(data).join(format!("{k}.{}.part", uuid::Uuid::new_v4().simple()));
-        if std::fs::write(&part, &b).is_ok() && std::fs::rename(&part, file(data, k)).is_ok() {
+        if keep(data, k, &b) {
             return true;
         }
-        let _ = std::fs::remove_file(&part);
     }
     false
 }
 
-/// gtr /dub: the voice made now (a few seconds); {ok, k}
-fn make(token: &str, game: &str, en: &str, tr: &str, all: bool) -> Result<bool, String> {
-    let mut body = serde_json::json!({ "key": token, "en": en, "tr": tr, "game": game });
+/// A voice kept on this PC (one part file each: the same voice may come for the queue and ahead at once).
+fn keep(data: &Path, k: &str, b: &[u8]) -> bool {
+    let _ = std::fs::create_dir_all(dir(data));
+    let part = dir(data).join(format!("{k}.{}.part", uuid::Uuid::new_v4().simple()));
+    if std::fs::write(&part, b).is_ok() && std::fs::rename(&part, file(data, k)).is_ok() {
+        return true;
+    }
+    let _ = std::fs::remove_file(&part);
+    false
+}
+
+/// gtr /dub: the voice made now (a few seconds); {ok, k}, and the voice itself (0.2.58: no second request for it)
+fn make(token: &str, game: &str, en: &str, tr: &str, all: bool) -> Result<Option<Vec<u8>>, String> {
+    let mut body = serde_json::json!({ "key": token, "en": en, "tr": tr, "game": game, "inline": 1 });
     // (0.2.53: the street's people and the lines without a name have a voice only when asked for: gtr 0.63.0)
     if all {
         body["all"] = 1.into();
@@ -141,7 +149,7 @@ fn make(token: &str, game: &str, en: &str, tr: &str, all: bool) -> Result<bool, 
         return Err("key".into());
     }
     if j["ok"].as_bool() == Some(true) {
-        return Ok(true);
+        return Ok(j["a"].as_str().and_then(|a| base64::engine::general_purpose::STANDARD.decode(a).ok()).filter(|b| b.len() > 500));
     }
     Err(j["why"].as_str().unwrap_or("no").to_string())
 }
@@ -151,13 +159,15 @@ fn make(token: &str, game: &str, en: &str, tr: &str, all: bool) -> Result<bool, 
 pub fn voice(data: &Path, token: &str, game: &str, en: &str, tr: &str, all: bool) -> serde_json::Value {
     let k = key(game, en);
     let f = file(data, &k);
-    if !f.exists() && !download(data, &k) {
+    // (0.2.58, owner 2026-12-23: "the dub late in Evil": the other games' new lines are never among the kept voices' addresses yet, and
+    // looking there first, at two addresses, only made them later: the server has it or makes it)
+    if !f.exists() && (game != "gta6" || !download(data, &k)) {
         if token.trim().is_empty() {
             return serde_json::json!({ "k": k, "why": "login" });
         }
         match make(token.trim(), game, en, tr, all) {
-            Ok(_) => {
-                if !download(data, &k) {
+            Ok(voice) => {
+                if !voice.is_some_and(|b| keep(data, &k, &b)) && !download(data, &k) {
                     return serde_json::json!({ "k": k, "why": "fetch" });
                 }
             }

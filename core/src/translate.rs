@@ -417,6 +417,19 @@ pub fn is_llm(engine: &str) -> bool {
 /// The words read off a document in the hand (doctext.rs).
 pub static DOCUMENT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
+/// Gamefa (owner 2026-12-23: "the dub late in Evil"): the subtitle line on screen as it was read, its speaker's name and all: sent beside
+/// its sentence in the other games, so that the server begins its voice with its translation (gtr 0.67.0).
+pub static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// What the request says of the line it's from: only a lone sentence that ends it.
+fn said_of(texts: &[&str]) -> Option<String> {
+    let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    match texts {
+        [t] if !t.trim().is_empty() && said.trim_end().ends_with(t.trim()) => Some(said.clone()),
+        _ => None,
+    }
+}
+
 /// Gamefa PC 0.1.28: the last notice gtr sent with a translation (a cap full: "you can use the offline translation")
 pub static GTR_NOTICE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -425,6 +438,8 @@ pub struct Translator {
     model_dir: PathBuf,
     local: Option<LocalMt>,
     cache: HashMap<String, Segments>,
+    /// (a document's paragraphs translated together: see `document`)
+    ahead: HashMap<String, String>,
     /// Arabic words for a highlighted English phrase (see `recolor`)
     phrase_words: HashMap<String, Vec<String>>,
     /// target language the local model, phrase words and context are for
@@ -443,7 +458,7 @@ impl Translator {
             .timeout(Duration::from_secs(20))
             .build()
             .expect("http client");
-        Self { http, model_dir, local: None, cache: HashMap::new(), phrase_words: HashMap::new(), lang: String::new(), history: VecDeque::new(), cost_usd: 0.0, lines: 0, local_failed: None }
+        Self { http, model_dir, local: None, cache: HashMap::new(), ahead: HashMap::new(), phrase_words: HashMap::new(), lang: String::new(), history: VecDeque::new(), cost_usd: 0.0, lines: 0, local_failed: None }
     }
 
     /// `line` may contain button-icon placeholders "⟦n⟧" (see `ocr::text_with_icons`); `icons[n-1]` is
@@ -663,7 +678,27 @@ impl Translator {
         }
     }
 
+    /// A document's paragraphs asked for in one request (papers.rs): quicker than one after another, and each understood with the
+    /// others. Kept until each is asked for on its own, right after; nothing's lost if this fails.
+    pub fn document(&mut self, cfg: &Config, texts: &[String]) {
+        let texts: Vec<String> = texts.iter().map(|t| expand_slang(&protect_terms(t).0)).collect();
+        {
+            let mut known = DOCUMENT.lock().unwrap_or_else(|e| e.into_inner());
+            known.extend(texts.iter().cloned());
+        }
+        if let Ok(out) = self.mt_batch(cfg, &texts, &|_| {}) {
+            if out.len() == texts.len() {
+                self.ahead = texts.into_iter().zip(out).collect();
+            }
+        }
+    }
+
     fn mt_batch(&mut self, cfg: &Config, texts: &[String], status: &dyn Fn(String)) -> Result<Vec<String>> {
+        if let [t] = texts {
+            if let Some(got) = self.ahead.remove(t).filter(|g| g != t) {
+                return Ok(vec![got]);
+            }
+        }
         match cfg.engine.as_str() {
             // (the phones: their own on-device translator, when the app gave one and this build has no model)
             "local" if !HAS_OFFLINE && device_mt().is_some() => {
@@ -753,6 +788,9 @@ impl Translator {
                 let game = cfg.game();
                 if game != "gta6" {
                     body["game"] = json!(game);
+                    if let Some(said) = said_of(&texts.iter().map(|t| t.as_ref()).collect::<Vec<&str>>()) {
+                        body["said"] = json!(said);
+                    }
                 }
                 // (Gamefa PC 0.1.39: app.gamefa.com, or app.diginoy.com while the first does not answer)
                 let lb = cfg.libre_url.trim_end_matches('/');

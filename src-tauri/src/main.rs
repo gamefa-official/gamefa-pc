@@ -3070,6 +3070,18 @@ fn main() {
                 });
             }
             {
+                // (Gamefa PC 0.2.58: every minute the game is read, for the hours played by game)
+                let c = cfg.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                    let (token, game) = {
+                        let c = c.lock().unwrap_or_else(|e| e.into_inner());
+                        (c.libre_key.clone(), c.game())
+                    };
+                    gamefa::minute(&token, GAMEFA_VERSION, &game);
+                });
+            }
+            {
                 // (Gamefa Test 0.2.12: a new gamefa-chiaki fetched by itself, for a PC that has it, as 0.1.43)
                 std::thread::spawn(|| loop {
                     std::thread::sleep(Duration::from_secs(10));

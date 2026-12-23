@@ -1,4 +1,4 @@
-// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 e5c9c9d9c17dd5be36b3561ba889d6197049b956322ed7bf32bd22289115fd2f): don't edit by hand
+// Made by tools/legacy-tv-page/build.mjs from web/tv.html and web/common.js (sha256 ae91c40a80659e532df453fd68e0cda82700ede946a6c1139f3f67c323552524): don't edit by hand
 var _excluded = ["tail"];
 function _objectWithoutProperties(e, t) { if (null == e) return {}; var o, r, i = _objectWithoutPropertiesLoose(e, t); if (Object.getOwnPropertySymbols) { var n = Object.getOwnPropertySymbols(e); for (r = 0; r < n.length; r++) o = n[r], -1 === t.indexOf(o) && {}.propertyIsEnumerable.call(e, o) && (i[o] = e[o]); } return i; }
 function _objectWithoutPropertiesLoose(r, e) { if (null == r) return {}; var t = {}; for (var n in r) if ({}.hasOwnProperty.call(r, n)) { if (-1 !== e.indexOf(n)) continue; t[n] = r[n]; } return t; }
@@ -477,9 +477,72 @@ window.AS = function () {
       if (y <= room + 0.3 * fs || fs < 0.0165 * H) break;
     }
   }
+  function holdHelp(set, redraw) {
+    var off = null,
+      has = false;
+    return function (v) {
+      clearTimeout(off);
+      var none = !v || !v.ar && !v.doc;
+      if (none && has) {
+        off = setTimeout(function () {
+          has = false;
+          set(null);
+          redraw();
+        }, PHONE_HOLD_MS);
+        return;
+      }
+      has = !none;
+      set(v);
+      redraw();
+    };
+  }
+  function renderPaper(root, D) {
+    var W = root.clientWidth,
+      H = root.clientHeight;
+    if (!W || !H) return;
+    var x = D.at[0] * W,
+      y = D.at[1] * H,
+      w = D.at[2] * W,
+      h = D.at[3] * H;
+    var line = D.look === "line",
+      panel = D.look === "panel",
+      card = D.look === "card";
+    var d = document.createElement("div");
+    Object.assign(d.style, {
+      position: "absolute",
+      left: "".concat(x.toFixed(1), "px"),
+      top: "".concat(y.toFixed(1), "px"),
+      width: "".concat(w.toFixed(1), "px"),
+      boxSizing: "border-box",
+      padding: panel ? "".concat((0.03 * H).toFixed(1), "px ").concat((0.02 * W).toFixed(1), "px") : "0",
+      background: panel ? "rgba(10,13,20,0.84)" : "none",
+      borderRadius: panel ? "".concat((0.008 * H).toFixed(1), "px") : "0",
+      direction: dir(),
+      textAlign: line ? "center" : rtl() ? "right" : "left",
+      fontFamily: "\"Tajawal\", ".concat(fonts()),
+      color: "#f2f2f4",
+      textShadow: panel ? "none" : "0 0 3px #000, 0 0 3px #000, 0 0 5px #000, 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85)",
+      pointerEvents: "none"
+    });
+    root.appendChild(d);
+    var small = 0.0185 * H;
+    for (var fs = (line ? 0.036 : card ? 0.026 : 0.029) * H;; fs *= 0.94) {
+      d.innerHTML = D.doc.map(function (b, i) {
+        var s = b.title ? "font-weight:700;font-size:1.2em;" : "font-weight:400;";
+        var gap = i ? card ? 0.15 : D.doc[i - 1].title ? 0.7 : 0.6 : 0;
+        return "<div style=\"".concat(s, "line-height:1.45;margin-top:").concat(gap, "em;unicode-bidi:plaintext\">").concat(b.t.map(esc).join(" "), "</div>");
+      }).join("");
+      d.style.fontSize = "".concat(fs.toFixed(1), "px");
+      if (d.offsetHeight <= h || fs < small) break;
+    }
+    if (D.look === "page" && D.doc.length > 1) {
+      var at = Math.max(y, Math.min(D.doc[1].top * H - d.offsetHeight * 0.4, y + h - d.offsetHeight));
+      d.style.top = "".concat(at.toFixed(1), "px");
+    }
+  }
   function renderHelp(root, Hb) {
     if (Hb && Hb.doc) {
-      renderDoc(root, Hb);
+      (Hb.at ? renderPaper : renderDoc)(root, Hb);
       return;
     }
     var W = root.clientWidth,
@@ -576,6 +639,7 @@ window.AS = function () {
     P: null,
     at: 0
   };
+  var PHONE_HOLD_MS = 3000;
   var PHONE_TITLE = {
     p: null,
     at: 0
@@ -1095,20 +1159,28 @@ window.AS = function () {
   function renderPhone(root, P, fit, again) {
     root.innerHTML = "";
     if (P && P.chat) renderChat(root, P.chat);
-    if (P && "read" in P) return renderPhoneRead(root, P);
+    if (P && "read" in P) {
+      if (!again) {
+        var _ref0 = [P, Date.now()];
+        PHONE_LAST.P = _ref0[0];
+        PHONE_LAST.at = _ref0[1];
+      }
+      return renderPhoneRead(root, P);
+    }
     var replay = false;
     if (!P || !P.pieces || !P.pieces.length) {
-      if (!PHONE_LAST.P || Date.now() - PHONE_LAST.at > 700) return;
+      if (!PHONE_LAST.P || Date.now() - PHONE_LAST.at > PHONE_HOLD_MS) return;
       P = PHONE_LAST.P;
       replay = true;
+      if ("read" in P) return renderPhoneRead(root, P);
     } else if (!again) {
       var tP = P.pieces.find(function (p) {
         return p.title;
       });
       if (tP) {
-        var _ref0 = [tP, Date.now()];
-        PHONE_TITLE.p = _ref0[0];
-        PHONE_TITLE.at = _ref0[1];
+        var _ref1 = [tP, Date.now()];
+        PHONE_TITLE.p = _ref1[0];
+        PHONE_TITLE.at = _ref1[1];
       } else if (P.list) PHONE_TITLE.p = null;else if (PHONE_TITLE.p) P = Object.assign({}, P, {
         pieces: [PHONE_TITLE.p].concat(P.pieces)
       });
@@ -1166,9 +1238,9 @@ window.AS = function () {
       panelTop = P.screen_own[1] * H;
     } else {
       var tr = Math.abs(+P.turn || 0) > 0.3 ? Math.abs(+P.turn) * Math.PI / 180 : 0;
-      var _ref1 = [Math.cos(tr), Math.sin(tr)],
-        ct = _ref1[0],
-        st2 = _ref1[1];
+      var _ref10 = [Math.cos(tr), Math.sin(tr)],
+        ct = _ref10[0],
+        st2 = _ref10[1];
       var c2 = ct * ct - st2 * st2;
       colW = sw;
       th = sh;
@@ -1340,11 +1412,11 @@ window.AS = function () {
       var r = function r(d) {
         return d * Math.PI / 180;
       };
-      var _ref10 = [Math.cos(r(T.turn)), Math.sin(r(T.turn)), -Math.sin(r(T.turn + T.slant)), Math.cos(r(T.turn + T.slant))],
-        a = _ref10[0],
-        b = _ref10[1],
-        c = _ref10[2],
-        d2 = _ref10[3];
+      var _ref11 = [Math.cos(r(T.turn)), Math.sin(r(T.turn)), -Math.sin(r(T.turn + T.slant)), Math.cos(r(T.turn + T.slant))],
+        a = _ref11[0],
+        b = _ref11[1],
+        c = _ref11[2],
+        d2 = _ref11[3];
       Object.assign(body.style, {
         transformOrigin: "".concat(sx + sw / 2 - (x - side), "px ").concat(sy + sh / 2 - (panelTop - topB), "px"),
         transform: "matrix(".concat(a.toFixed(4), ", ").concat(b.toFixed(4), ", ").concat(c.toFixed(4), ", ").concat(d2.toFixed(4), ", 0, 0)")
@@ -1399,9 +1471,9 @@ window.AS = function () {
             ph.owner = best;
             var tb = (best.rect[1] + best.rect[3]) * H + 0.3 * fs;
             if (ph[1] < tb) {
-              var _ref11 = [ph[3] - (tb - ph[1]), tb];
-              ph[3] = _ref11[0];
-              ph[1] = _ref11[1];
+              var _ref12 = [ph[3] - (tb - ph[1]), tb];
+              ph[3] = _ref12[0];
+              ph[1] = _ref12[1];
             }
           }
         }
@@ -1439,7 +1511,7 @@ window.AS = function () {
     var overHeld = function overHeld(q) {
       return !q.name && Object.keys(PHONE_ROWS).some(function (k) {
         var r = PHONE_ROWS[k];
-        return r.p.name && nowT - r.at <= 700 && q.rect[1] < r.p.rect[1] + r.p.rect[3] && r.p.rect[1] < q.rect[1] + q.rect[3];
+        return r.p.name && nowT - r.at <= PHONE_HOLD_MS && q.rect[1] < r.p.rect[1] + r.p.rect[3] && r.p.rect[1] < q.rect[1] + q.rect[3];
       });
     };
     var pieces = P.list ? P.pieces.filter(function (q) {
@@ -1467,12 +1539,12 @@ window.AS = function () {
         }
         h.y = y;
         if (h.pending && !p.pending) {
-          var _ref12 = [[], p.ar, !!p.label, p.name || "", false];
-          h.hist = _ref12[0];
-          h.ar = _ref12[1];
-          h.label = _ref12[2];
-          h.name = _ref12[3];
-          h.pending = _ref12[4];
+          var _ref13 = [[], p.ar, !!p.label, p.name || "", false];
+          h.hist = _ref13[0];
+          h.ar = _ref13[1];
+          h.label = _ref13[2];
+          h.name = _ref13[3];
+          h.pending = _ref13[4];
         }
         if (p.pending && !h.pending) {
           h.p = Object.assign({}, p, {
@@ -1508,10 +1580,10 @@ window.AS = function () {
             _best$slice$split2 = _slicedToArray(_best$slice$split, 2),
             w0 = _best$slice$split2[0],
             n0 = _best$slice$split2[1];
-          var _ref13 = [best[0] === "L", w0, n0];
-          h.label = _ref13[0];
-          h.ar = _ref13[1];
-          h.name = _ref13[2];
+          var _ref14 = [best[0] === "L", w0, n0];
+          h.label = _ref14[0];
+          h.ar = _ref14[1];
+          h.name = _ref14[2];
         }
         h.p = Object.assign({}, p, {
           ar: h.ar,
@@ -1529,7 +1601,7 @@ window.AS = function () {
       try {
         var _loop = function _loop() {
           var h = _step0.value;
-          if (!h.seen && h.p && nowH - h.at < 700) {
+          if (!h.seen && h.p && nowH - h.at < PHONE_HOLD_MS) {
             var _ty = h.p.rect[1] * H,
               _tb2 = (h.p.rect[1] + h.p.rect[3]) * H;
             if (!pieces.some(function (q) {
@@ -1546,7 +1618,7 @@ window.AS = function () {
       } finally {
         _iterator0.f();
       }
-      for (var i = held.length - 1; i >= 0; i--) if (nowH - held[i].at > 3000) held.splice(i, 1);
+      for (var i = held.length - 1; i >= 0; i--) if (nowH - held[i].at > PHONE_HOLD_MS + 1000) held.splice(i, 1);
       pieces.sort(function (a, b) {
         return a.title ? -1 : b.title ? 1 : a.rect[1] - b.rect[1];
       });
@@ -1556,13 +1628,13 @@ window.AS = function () {
       var _loop2 = function _loop2() {
           var r = PHONE_ROWS[_k6];
           if (seenNow.has(_k6)) return 0;
-          if (nowT - r.at > 700) {
+          if (nowT - r.at > PHONE_HOLD_MS) {
             delete PHONE_ROWS[_k6];
             return 0;
           }
-          var _ref14 = [r.p.rect[1], r.p.rect[3]],
-            ry = _ref14[0],
-            rh = _ref14[1];
+          var _ref15 = [r.p.rect[1], r.p.rect[3]],
+            ry = _ref15[0],
+            rh = _ref15[1];
           if (!pieces.some(function (q) {
             return q.rect[1] < ry + rh && ry < q.rect[1] + q.rect[3];
           })) pieces.push(r.p);
@@ -1853,9 +1925,9 @@ window.AS = function () {
             for (_iterator17.s(); !(_step17 = _iterator17.n()).done;) {
               var _ph2 = _step17.value;
               if (_ph2.owner === _p4) {
-                var _ref17 = [Math.min(_bx[0], _ph2[0] - 0.4 * fs), Math.max(_bx[0] + _bx[2], _ph2[0] + _ph2[2] + 0.4 * fs)],
-                  x0 = _ref17[0],
-                  x1 = _ref17[1];
+                var _ref18 = [Math.min(_bx[0], _ph2[0] - 0.4 * fs), Math.max(_bx[0] + _bx[2], _ph2[0] + _ph2[2] + 0.4 * fs)],
+                  x0 = _ref18[0],
+                  x1 = _ref18[1];
                 _bx = [x0, _bx[1], x1 - x0, _ph2[1] + _ph2[3] + 0.4 * fs - _bx[1]];
                 _d5.dataset.photo = "1";
                 _ph2.taken = true;
@@ -1875,9 +1947,9 @@ window.AS = function () {
                 owner = _step18$value[1];
               if (owner !== _p4) continue;
               var cb = [_c.rect[0] * W - 0.9 * fs, _c.rect[1] * H - 0.55 * fs, _c.rect[2] * W + 1.8 * fs, _c.rect[3] * H + 1.1 * fs];
-              var _ref18 = [Math.min(_bx[0], cb[0] - 0.5 * fs), Math.max(_bx[0] + _bx[2], cb[0] + cb[2] + 0.5 * fs)],
-                _x = _ref18[0],
-                _x2 = _ref18[1];
+              var _ref19 = [Math.min(_bx[0], cb[0] - 0.5 * fs), Math.max(_bx[0] + _bx[2], cb[0] + cb[2] + 0.5 * fs)],
+                _x = _ref19[0],
+                _x2 = _ref19[1];
               _bx = [_x, _bx[1], _x2 - _x, cb[1] + cb[3] + 0.5 * fs - _bx[1]];
               _d5.dataset.photo = "1";
               _c.cardBox = cb;
@@ -1913,13 +1985,13 @@ window.AS = function () {
           top = panelTop + _bx[1];
           if (!_p4.boxed) {
             var _own = ownB;
-            var _ref15 = [_bx[2], _bx[3]],
-              w = _ref15[0],
-              h = _ref15[1];
+            var _ref16 = [_bx[2], _bx[3]],
+              w = _ref16[0],
+              h = _ref16[1];
             var _r4 = Math.min(0.45 * fs, h / 2, w / 2);
-            var _ref16 = [0.6 * fs, Math.min(0.8 * fs, h - _r4)],
-              tw = _ref16[0],
-              th2 = _ref16[1];
+            var _ref17 = [0.6 * fs, Math.min(0.8 * fs, h - _r4)],
+              tw = _ref17[0],
+              th2 = _ref17[1];
             var sw2 = _p4.edge ? Math.max(1.5, 0.1 * fs) : 0;
             var path = _own ? "M".concat(_r4, ",0 H").concat(w - _r4, " Q").concat(w, ",0 ").concat(w, ",").concat(_r4, " V").concat(h - th2, " L").concat(w + tw, ",").concat(h, " H").concat(_r4, " Q0,").concat(h, " 0,").concat(h - _r4, " V").concat(_r4, " Q0,0 ").concat(_r4, ",0 Z") : "M".concat(_r4, ",0 H").concat(w - _r4, " Q").concat(w, ",0 ").concat(w, ",").concat(_r4, " V").concat(h - _r4, " Q").concat(w, ",").concat(h, " ").concat(w - _r4, ",").concat(h, " H").concat(-tw, " L0,").concat(h - th2, " V").concat(_r4, " Q0,0 ").concat(_r4, ",0 Z");
             var shape = document.createElement("div");
@@ -2039,7 +2111,7 @@ window.AS = function () {
       if (P.stickers && P.stickers.length) PHONE_STK[chatId] = {
         list: P.stickers,
         at: Date.now()
-      };else if (ks && Date.now() - ks.at < 1500) P = Object.assign({}, P, {
+      };else if (ks && Date.now() - ks.at < PHONE_HOLD_MS) P = Object.assign({}, P, {
         stickers: ks.list
       });
     }
@@ -3357,6 +3429,8 @@ window.AS = function () {
     ridePlace: ridePlace,
     measureBox: measureBox,
     renderPhone: renderPhone,
-    renderHelp: renderHelp
+    renderHelp: renderHelp,
+    PHONE_HOLD_MS: PHONE_HOLD_MS,
+    holdHelp: holdHelp
   };
 }();

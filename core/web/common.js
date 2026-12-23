@@ -431,9 +431,53 @@ window.AS = (() => {
     };
   }
 
+  // (Gamefa, F208/F209) Resident Evil Requiem's files, panels and the things in the hand (the core's papers.rs): the translation in
+  // the free part of the picture the core names (`at`), smaller where it's longer than that room.
+  function renderPaper(root, D) {
+    const W = root.clientWidth, H = root.clientHeight;
+    if (!W || !H) return;
+    const [x, y, w, h] = [D.at[0] * W, D.at[1] * H, D.at[2] * W, D.at[3] * H];
+    const line = D.look === "line", panel = D.look === "panel", card = D.look === "card";
+    const d = document.createElement("div");
+    Object.assign(d.style, {
+      position: "absolute",
+      left: `${x.toFixed(1)}px`,
+      top: `${y.toFixed(1)}px`,
+      width: `${w.toFixed(1)}px`,
+      boxSizing: "border-box",
+      padding: panel ? `${(0.03 * H).toFixed(1)}px ${(0.02 * W).toFixed(1)}px` : "0",
+      background: panel ? "rgba(10,13,20,0.84)" : "none",
+      borderRadius: panel ? `${(0.008 * H).toFixed(1)}px` : "0",
+      direction: dir(),
+      textAlign: line ? "center" : rtl() ? "right" : "left",
+      fontFamily: `"Tajawal", ${fonts()}`,
+      color: "#f2f2f4",
+      textShadow: panel ? "none" : "0 0 3px #000, 0 0 3px #000, 0 0 5px #000, 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85)",
+      pointerEvents: "none",
+    });
+    root.appendChild(d);
+    const small = 0.0185 * H;
+    for (let fs = (line ? 0.036 : card ? 0.026 : 0.029) * H; ; fs *= 0.94) {
+      d.innerHTML = D.doc
+        .map((b, i) => {
+          const s = b.title ? "font-weight:700;font-size:1.2em;" : "font-weight:400;";
+          const gap = i ? (card ? 0.15 : D.doc[i - 1].title ? 0.7 : 0.6) : 0;
+          return `<div style="${s}line-height:1.45;margin-top:${gap}em;unicode-bidi:plaintext">${b.t.map(esc).join(" ")}</div>`;
+        })
+        .join("");
+      d.style.fontSize = `${fs.toFixed(1)}px`;
+      if (d.offsetHeight <= h || fs < small) break;
+    }
+    // (a file's page: level with its English, as far down as there's room for all of it)
+    if (D.look === "page" && D.doc.length > 1) {
+      const at = Math.max(y, Math.min(D.doc[1].top * H - d.offsetHeight * 0.4, y + h - d.offsetHeight));
+      d.style.top = `${at.toFixed(1)}px`;
+    }
+  }
+
   function renderHelp(root, Hb) {
     if (Hb && Hb.doc) {
-      renderDoc(root, Hb);
+      (Hb.at ? renderPaper : renderDoc)(root, Hb);
       return;
     }
     const W = root.clientWidth, H = root.clientHeight;

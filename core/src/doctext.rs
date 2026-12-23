@@ -146,6 +146,10 @@ pub fn piece(t: &str, find: &mut dyn FnMut(&str) -> Option<String>) -> Option<St
     if letters(t) < 2 {
         return Some(t.to_string());
     }
+    // ("Overview:" alone over what it's about: the translators take it for someone speaking and leave it)
+    if let Some(l) = t.strip_suffix(':').filter(|l| !l.contains(':')) {
+        return Some(format!("{}:", piece(l, find)?.trim_end_matches([':', '.', '،'])));
+    }
     // (label: number, over and over)
     let mut pairs: Vec<(String, String)> = Vec::new();
     let (mut label, mut value): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
@@ -278,6 +282,7 @@ mod tests {
         assert_eq!(piece("SUBTOTAL 17.10", &mut |t| Some(format!("<{t}>"))).unwrap(), "<Subtotal> 17.10");
         assert_eq!(asked, ["Store", "Register", "Cashier: Rosa", "Customer Receipt Copy"]);
         assert_eq!(piece("STORE: 0001", &mut |_| None), None);
+        assert_eq!(piece("Overview:", &mut |t| Some(format!("{t}."))).unwrap(), "Overview:");
     }
 
     #[test]

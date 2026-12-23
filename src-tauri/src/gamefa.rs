@@ -301,6 +301,20 @@ pub fn seen(token: &str, version: &str) -> u16 {
         .unwrap_or(0)
 }
 
+/// Gamefa PC 0.2.58 (owner 2026-12-23: "a statistic of how many hours each game was played"): a minute in which the game was read, told
+/// as the phone tells it (gtr /beat): Windows' hours were never counted.
+pub fn minute(token: &str, version: &str, game: &str) {
+    let reads = vi_translator_core::perf::perf_status()["read"]["n"].as_u64().unwrap_or(0);
+    if reads < 20 || token.trim().is_empty() {
+        return;
+    }
+    let _ = reqwest::blocking::Client::new()
+        .post(format!("{}/beat", vi_translator_core::gamefa_net::base()))
+        .timeout(Duration::from_secs(15))
+        .json(&serde_json::json!({ "key": token.trim(), "seconds": 60, "platform": "pc", "v": version.trim(), "device": os_name(), "game": game }))
+        .send();
+}
+
 /// Gamefa PC 0.1.40 (owner 2026-11-24: "when it happens, the app logs out by itself and the login page comes"): the key
 /// the site no longer knows (a login on a sixth device drops the oldest; «خروج» elsewhere) is forgotten here, as
 /// «خروج» does (the site has already forgotten it), and the page shows the login screen with why.

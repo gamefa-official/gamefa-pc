@@ -1264,7 +1264,8 @@
         for (const n of x.numbers) {
           const num = elt("bdi", n.show);
           num.dir = "ltr";
-          num.style.cssText = "text-align:center;overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)";
+          // (owner 2026-12-23: "the sheba small, without spaces, on one line")
+          num.style.cssText = "text-align:center;" + (n.show.length > 22 ? "white-space:nowrap;font-size:clamp(12px,1.2vw,16px)" : "overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)");
           const copy = elt("button", "", "gf-copy");
           copy.title = "کپی " + n.label;
           copy.setAttribute("aria-label", copy.title);

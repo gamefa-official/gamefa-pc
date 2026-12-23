@@ -2454,6 +2454,12 @@ impl Reader {
                 (true, Some(f), Some(ocr)) => read_document(ctx, &c, f, ocr, &jobs, &mut seq_counter, &mut menu_asked),
                 _ => false,
             };
+            // (Gamefa, F208/F209/#1491: Resident Evil Requiem's files, panels and the things in the hand, see papers.rs: drawn as a letter is)
+            let papers_on = c.game() == "re9" && kept.is_none() && c.areas.iter().any(|a| a.id == "subtitles" && a.enabled);
+            let paper_up = match (papers_on, frame, ocr_now) {
+                (true, Some(f), Some(ocr)) => read_papers(ctx, &c, f, ocr, &jobs, &mut seq_counter, &mut menu_asked),
+                _ => None,
+            };
             let help_on = info_on && !doc_up;
             if let (true, Some(f), Some(ocr)) = (help_on, frame, ocr_now) {
                 let zone = crate::helpbox::find(&f.rgba, f.w, f.h);
@@ -2526,7 +2532,7 @@ impl Reader {
                     }
                     None => {}
                 }
-            } else if !doc_up {
+            } else if !doc_up && paper_up.is_none() {
                 put_help_away(ctx);
             }
             // (Gamefa, F040: the mission card's area lies over the phone: while the phone shows its messages, the card's
@@ -2763,6 +2769,14 @@ impl Reader {
                 } else {
                     words
                 };
+                let mut words = words;
+                if papers_on && area.id == "subtitles" {
+                    // (a file's page over the subtitles' place, and the game's own signs there)
+                    if paper_up == Some(crate::papers::Kind::File) {
+                        words.clear();
+                    }
+                    crate::papers::no_signs(&mut words);
+                }
                 let (mut text, mut words) = (ocr::clean(&words), words);
                 let read_raw = text.clone();
                 // Subtitles are centred in the picture: text off-centre (a menu's "Browse" at the bottom
@@ -3805,46 +3819,106 @@ fn read_document(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mps
         return true;
     }
     let late = d.read_at.is_some_and(|t| now.saturating_duration_since(t) >= dt::WAIT);
-    let mut missing = false;
-    let items: Vec<serde_json::Value> = {
-        let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
-        let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
-        let mut find = |en: &str| {
-            let got = cache.map.get(en).cloned().or_else(|| m.get(en, &[], &[]).map(|(segs, _)| crate::memory::slot_text(&segs)));
-            if got.is_none() && asked.insert(en.to_string()) {
-                translate::DOCUMENT.lock().unwrap_or_else(|e| e.into_inner()).insert(en.to_string());
-                *seq += 1;
-                let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: *seq, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: now, text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
-            }
-            got
-        };
-        d.blocks
-            .iter()
-            .map(|b| {
-                let cells: Vec<String> = b
-                    .cells
-                    .iter()
-                    .map(|t| {
-                        dt::piece(t, &mut find).unwrap_or_else(|| {
-                            missing = true;
-                            t.clone()
-                        })
-                    })
-                    .collect();
-                serde_json::json!({"t": cells, "top": b.top as f64 / f.h as f64, "bottom": b.bottom as f64 / f.h as f64, "title": b.title})
-            })
-            .collect()
-    };
+    let (items, missing) = blocks_in_persian(ctx, &d.blocks, f.h, jobs, seq, asked);
     if missing && !late {
         return true;
     }
-    let v = serde_json::json!({"doc": items, "lang": c.target_lang});
+    put_document(ctx, serde_json::json!({"doc": items, "lang": c.target_lang}));
+    true
+}
+
+/// A document's paragraphs with their translation, those not known yet asked for: (as the page draws them, whether one is missing).
+fn blocks_in_persian(ctx: &Context, blocks: &[crate::doctext::Block], fh: u32, jobs: &mpsc::Sender<Job>, seq: &mut u64, asked: &mut std::collections::HashSet<String>) -> (Vec<serde_json::Value>, bool) {
+    let mut missing = false;
+    let m = ctx.memory.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = ctx.live.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut find = |en: &str| {
+        let got = cache.map.get(en).cloned().or_else(|| m.get(en, &[], &[]).map(|(segs, _)| crate::memory::slot_text(&segs)));
+        if got.is_none() && asked.insert(en.to_string()) {
+            translate::DOCUMENT.lock().unwrap_or_else(|e| e.into_inner()).insert(en.to_string());
+            *seq += 1;
+            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: *seq, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
+        }
+        got
+    };
+    let items = blocks
+        .iter()
+        .map(|b| {
+            let cells: Vec<String> = b
+                .cells
+                .iter()
+                .map(|t| {
+                    crate::doctext::piece(t, &mut find).unwrap_or_else(|| {
+                        missing = true;
+                        t.clone()
+                    })
+                })
+                .collect();
+            serde_json::json!({"t": cells, "top": b.top as f64 / fh as f64, "bottom": b.bottom as f64 / fh as f64, "title": b.title})
+        })
+        .collect();
+    (items, missing)
+}
+
+/// A document's translation on the screen, if it isn't there already.
+fn put_document(ctx: &Context, v: serde_json::Value) {
     let mut up = ctx.live.help.lock().unwrap_or_else(|e| e.into_inner());
     if up.as_ref() != Some(&v) {
         *up = Some(v.clone());
         ctx.sink.emit("help", v);
     }
-    true
+}
+
+/// Resident Evil Requiem's page on screen (papers.rs): what was read of it, and the reading under way.
+static PAPERS: Mutex<Option<crate::papers::Papers>> = Mutex::new(None);
+
+/// A file, a panel or a thing in the hand of Resident Evil Requiem, translated beside it: which one is up.
+fn read_papers(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc::Sender<Job>, seq: &mut u64, asked: &mut std::collections::HashSet<String>) -> Option<crate::papers::Kind> {
+    use crate::papers as pp;
+    let now = Instant::now();
+    let mut state = PAPERS.lock().unwrap_or_else(|e| e.into_inner());
+    let d = state.get_or_insert_with(Default::default);
+    let due = d.look(&f.rgba, f.w, f.h, now)?;
+    if due && !ocr::Apart::busy() {
+        let (fw, fh, panel) = (f.w, f.h, d.panel);
+        let cut = |(x, y, w, h): (f64, f64, f64, f64)| Crop::from_frame(&f.rgba, fw, fh, x, y, w, h).map(|crop| (crop, (x * fw as f64) as u32, (y * fh as f64) as u32));
+        let (row, page) = (cut(pp::ROW), cut(pp::PAGE));
+        let read = move |ocr: &Ocr| {
+            let words = |x: f64, _: f64, _: f64, _: f64| {
+                let (crop, ox, oy) = if x == pp::ROW.0 { row.as_ref()? } else { page.as_ref()? };
+                let mut words = ocr.recognize_checked(crop).ok()?.0;
+                for w in words.iter_mut() {
+                    w.rect.0 += ox;
+                    w.rect.1 += oy;
+                }
+                Some(words)
+            };
+            pp::read(&words, panel, fw, fh)
+        };
+        let (tx, rx) = mpsc::channel();
+        d.rx = Some(rx);
+        // (on a thread of its own where the reader can: the subtitles don't wait for it)
+        if let Some(engine) = ocr.apart() {
+            let busy = ocr::Apart::new();
+            std::thread::spawn(move || {
+                let got = read(&Ocr::of_pages(engine));
+                drop(busy);
+                let _ = tx.send(got);
+            });
+        } else {
+            let _ = tx.send(read(ocr.pages()));
+        }
+    } else if due {
+        d.forget_read();
+    }
+    d.come(now);
+    let kind = d.kind?;
+    let late = d.read_at.is_some_and(|t| now.saturating_duration_since(t) >= crate::doctext::WAIT);
+    let (items, missing) = blocks_in_persian(ctx, &d.blocks, f.h, jobs, seq, asked);
+    if !missing || late {
+        put_document(ctx, serde_json::json!({"doc": items, "lang": c.target_lang, "at": kind.place(&d.blocks, f.h), "look": kind.look()}));
+    }
+    Some(kind)
 }
 
 /// The help box's translation off the screen now (a page up, or it's switched off).
@@ -4428,6 +4502,20 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
             continue;
         }
         let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // (Gamefa, F208: a file's paragraphs together, see Translator::document: one after another a long page took ten seconds)
+        let in_doc = |en: &str| translate::DOCUMENT.lock().unwrap_or_else(|e| e.into_inner()).contains(en);
+        if job.area == MENU_TEXT && c.engine == "libre" && c.game() != "gta6" && in_doc(&job.en) {
+            std::thread::sleep(Duration::from_millis(20));
+            for j in jobs.try_iter() {
+                if j.area == MENU_TEXT { menu_q.push_back(j) } else { lines_q.push_back(j) }
+            }
+            let mut page: Vec<String> = menu_q.iter().filter(|j| in_doc(&j.en)).map(|j| j.en.clone()).collect();
+            if !page.is_empty() {
+                // (in the page's order)
+                page.insert(0, job.en.clone());
+                tr.document(&c, &page);
+            }
+        }
         let status_sink = sink.clone();
         let status = move |s: String| {
             status_sink.emit("status-msg", serde_json::Value::String(s));
@@ -4439,6 +4527,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
         let t_translate = Instant::now();
         // (a line replaced on screen while it was translated: its translation isn't kept)
         let wanted = || current(&job);
+        *translate::SAID.lock().unwrap_or_else(|e| e.into_inner()) = if job.area == "subtitles" { job.en.clone() } else { String::new() };
         let mut via = Via { tr: Some(&mut tr), wanted: &wanted, hits: Vec::new(), recolor: job.recolor };
         let (parts, hit) = translate_job(&mut via, &c, &memory, &job, &status);
         if job.recolor {

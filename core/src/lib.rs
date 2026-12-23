@@ -10,6 +10,7 @@
 
 pub mod config;
 pub mod doctext;
+pub mod papers;
 pub mod engine;
 pub mod frame;
 pub mod gamefa_vault;
