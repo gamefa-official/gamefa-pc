@@ -174,26 +174,28 @@ function updateGlance() {
  *  again when they come back to that game. */
 const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"];
 function drawGames() {
+  // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
   const box = $("gf-games");
   if (!box) return;
+  const list = (cfg.builtins || []).filter((b) => GF_GAMES.includes(b.game));
+  const key = list.map((g) => g.game + "=" + g.name).join("|");
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    box.replaceChildren(...list.map((g) => new Option(g.name, g.game)));
+    box.onchange = () => playGame(box.value);
+  }
   const now = activeProfile()?.game || "gta6";
-  box.replaceChildren(...(cfg.builtins || []).filter((b) => GF_GAMES.includes(b.game)).map((g) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.game = g.game;
-    b.textContent = g.name;
-    b.className = g.game === now ? "on" : "";
-    b.setAttribute("aria-pressed", String(g.game === now));
-    b.onclick = () => {
-      const p = activeProfile();
-      if (p?.game === g.game) return;
-      try { if (p) localStorage.setItem("gf_prof_" + p.game, p.id); } catch {}
-      let last = null;
-      try { last = localStorage.getItem("gf_prof_" + g.game); } catch {}
-      useProfile((cfg.profiles || []).some((x) => x.id === last && x.game === g.game) ? last : g.id);
-    };
-    return b;
-  }));
+  if (box.value !== now) box.value = now;
+}
+
+function playGame(game) {
+  const p = activeProfile();
+  const g = (cfg.builtins || []).find((b) => b.game === game);
+  if (!g || p?.game === game) return;
+  try { if (p) localStorage.setItem("gf_prof_" + p.game, p.id); } catch {}
+  let last = null;
+  try { last = localStorage.getItem("gf_prof_" + game); } catch {}
+  useProfile((cfg.profiles || []).some((x) => x.id === last && x.game === game) ? last : g.id);
 }
 
 // ------------------------------------------------------------------------------------- preview
