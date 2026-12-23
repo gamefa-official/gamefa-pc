@@ -709,7 +709,7 @@ pub fn split_name(text: &str) -> Option<(String, &str)> {
 }
 
 /// The words of the top line, left to right (by position: the OCR can number two stacked lines alike).
-fn top_line(words: &[Word]) -> Vec<&Word> {
+pub(crate) fn top_line(words: &[Word]) -> Vec<&Word> {
     let Some(top) = words.iter().min_by_key(|w| w.rect.1 + w.rect.3 / 2) else { return Vec::new() };
     let (ty0, ty1) = (top.rect.1, top.rect.1 + top.rect.3);
     let mut line: Vec<&Word> = words.iter().filter(|w| (ty0..=ty1).contains(&(w.rect.1 + w.rect.3 / 2))).collect();
@@ -811,7 +811,8 @@ pub fn speaker_name(word: &str) -> Option<&str> {
     let n = word.strip_suffix(':')?;
     let mut ch = n.chars();
     let ok = ch.next().is_some_and(|c| c.is_ascii_uppercase())
-        && n.chars().count() >= 2
+        // (one letter is a misreading, but for Cyberpunk's V)
+        && (n.chars().count() >= 2 || n == "V")
         && n.chars().all(|c| c.is_alphabetic() || is_apostrophe(c) || is_dash(c) || c == '.');
     ok.then_some(n)
 }

@@ -848,7 +848,8 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
-pub const MORE_GAMES: [&str; 3] = ["rdr2", "gowr", "re9"];
+/// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
+pub const MORE_GAMES: [&str; 7] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1044,45 +1045,69 @@ pub fn builtin_profile(id: &str) -> Option<Profile> {
     }
 }
 
-/// One of MORE_GAMES' profile: its subtitles alone; the three games show them in the same place, bottom centre.
+/// One of MORE_GAMES' places, in parts of the picture: where the game writes its subtitles (x, y, w, h), and the Persian's
+/// (y, h, its edge). Measured 2026-12-23 on screenshots of each game at 16:9 (F210; the first three were a guess before).
+struct Place {
+    name: &'static str,
+    read: [f64; 4],
+    out: (f64, f64, &'static str),
+}
+
+fn place_of(id: &str) -> Place {
+    let p = |name, read, out| Place { name, read, out };
+    match id {
+        // (support #1484, "KatatoSk Indeedy eed of ggdrasil": its lines are at 0.744-0.782, two large ones at 0.716-0.816; the
+        // area began at 0.78 and cut them in half)
+        "gowr" => p("God of War Ragnarök", [0.12, 0.70, 0.76, 0.18], (0.52, 0.18, "bottom")),
+        // (a player's report 2026-12-23: read well; as it was)
+        "re9" => p("Resident Evil Requiem", [0.12, 0.78, 0.76, 0.17], (0.60, 0.18, "bottom")),
+        // (one to three lines round 0.90, 0.837-0.946; the answers to choose from at 0.706-0.80: the Persian over them)
+        "cyberpunk" => p("Cyberpunk 2077", [0.17, 0.82, 0.66, 0.145], (0.51, 0.18, "bottom")),
+        // (the first line always at 0.81-0.84, the second under it, larger ones to 0.885; the answers to choose from at 0.55-0.746, on the right:
+        // the Persian under the English, the one place that covers neither)
+        "witcher3" => p("The Witcher 3: Wild Hunt", [0.07, 0.795, 0.86, 0.10], (0.895, 0.10, "top")),
+        // (the last line at 0.875-0.912, the one before it over it)
+        "ds2" => p("Death Stranding 2: On the Beach", [0.10, 0.79, 0.80, 0.14], (0.61, 0.18, "bottom")),
+        // (one line at 0.874-0.907; over it the game's own prompts, "Talk")
+        "eldenring" => p("Elden Ring", [0.15, 0.85, 0.70, 0.09], (0.67, 0.18, "bottom")),
+        // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
+        _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
+    }
+}
+
+/// One of MORE_GAMES' profile: its subtitles alone, bottom centre in all of them.
 fn more_game_profile(id: &str) -> Profile {
-    let name = match id {
-        "gowr" => "God of War Ragnarök",
-        "re9" => "Resident Evil Requiem",
-        _ => "Red Dead Redemption 2",
-    };
-    {
-        Profile {
-            id: id.into(),
-            name: name.into(),
-            game: id.into(),
-            areas: vec![Area {
-                id: "subtitles".into(),
-                name: "Subtitles".into(),
-                centered_only: true,
-                x: 0.12,
-                y: 0.78,
-                w: 0.76,
-                h: 0.17,
-                placement: "custom".into(),
-                out_x: 0.10,
-                out_y: 0.60,
-                out_w: 0.80,
-                out_h: 0.18,
-                out_valign: "bottom".into(),
-                out_halign: "center".into(),
-                text_pos: "bottom-center".into(),
-                background: "none".into(),
-                font_family: "Noto Sans Arabic Medium".into(),
-                style: Some(gta6_bordered()),
-                font_scale: 1.04,
-                ..Area::default()
-            }],
-            style: Style::default(),
-            pages: ProfileOpts::default(),
-            timing: Timing::default(),
-            fx: Default::default(),
-        }
+    let Place { name, read: [x, y, w, h], out: (out_y, out_h, edge) } = place_of(id);
+    Profile {
+        id: id.into(),
+        name: name.into(),
+        game: id.into(),
+        areas: vec![Area {
+            id: "subtitles".into(),
+            name: "Subtitles".into(),
+            centered_only: true,
+            x,
+            y,
+            w,
+            h,
+            placement: "custom".into(),
+            out_x: 0.10,
+            out_y,
+            out_w: 0.80,
+            out_h,
+            out_valign: edge.into(),
+            out_halign: "center".into(),
+            text_pos: "bottom-center".into(),
+            background: "none".into(),
+            font_family: "Noto Sans Arabic Medium".into(),
+            style: Some(gta6_bordered()),
+            font_scale: 1.04,
+            ..Area::default()
+        }],
+        style: Style::default(),
+        pages: ProfileOpts::default(),
+        timing: Timing::default(),
+        fx: Default::default(),
     }
 }
 
@@ -1601,6 +1626,10 @@ impl Config {
             p.game = p.id.clone();
             if let Some(d) = builtin_profile(&p.id) {
                 p.name = d.name; // (built-in names aren't the player's to change)
+                // (F210: nor MORE_GAMES' places, which no layout tunes: a settings file kept God of War's old one)
+                if MORE_GAMES.contains(&p.id.as_str()) {
+                    p.areas = d.areas;
+                }
             }
         }
         // (settings from before profiles: their read areas were GTA V's, which the app no longer has)
@@ -1864,7 +1893,12 @@ impl Config {
                 gamefa_above_subtitles(a);
             }
         }
-        if let Some(look) = self.gamefa_look.clone().filter(|_| active.game == "gta6") {
+        // (F211: the other games' too, 2026-12-23: the size, colour and place chosen did nothing there; "the game's own place" is
+        // the one their profile has)
+        if let Some(mut look) = self.gamefa_look.clone().filter(|_| active.game == "gta6" || MORE_GAMES.contains(&active.game.as_str())) {
+            if active.game != "gta6" && look.place == "game" {
+                look.place.clear();
+            }
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
                 look.apply(a, &style);
@@ -2113,20 +2147,89 @@ impl Config {
 mod profile_tests {
     use super::*;
 
-    /// Gamefa (owner 2026-12-22: "four games allowed"): RDR2, God of War Ragnarök and Resident Evil Requiem in every app, each
-    /// a built-in profile of its own (its subtitles, the Persian above them); GTA VI stays the one a new app starts with.
+    /// Gamefa (owner 2026-12-22: "four games allowed"; 2026-12-23: "eight games so far"): each a built-in profile of its own
+    /// (its subtitles, the Persian clear of them); GTA VI stays the one a new app starts with.
     #[test]
-    fn four_games_in_every_app() {
+    fn eight_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring"]);
         assert_eq!(c.game(), "gta6");
-        for (id, name) in [("rdr2", "Red Dead Redemption 2"), ("gowr", "God of War Ragnarök"), ("re9", "Resident Evil Requiem")] {
+        for (id, name) in [
+            ("rdr2", "Red Dead Redemption 2"),
+            ("gowr", "God of War Ragnarök"),
+            ("re9", "Resident Evil Requiem"),
+            ("cyberpunk", "Cyberpunk 2077"),
+            ("witcher3", "The Witcher 3: Wild Hunt"),
+            ("ds2", "Death Stranding 2: On the Beach"),
+            ("eldenring", "Elden Ring"),
+        ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
             assert_eq!(p.name, name);
             let a = &p.areas[0];
-            assert!(a.out_y + a.out_h <= a.y + 0.005, "the Persian above the English");
+            let (over, under) = (a.out_y + a.out_h <= a.y + 0.005, a.out_y + 0.005 >= a.y + a.h);
+            assert!(if id == "witcher3" { under } else { over }, "{id}: the Persian never on the English");
+            assert!(a.y + a.h <= 1.0 && a.out_y + a.out_h <= 1.0);
             assert!(c.is_builtin(id) && c.builtins.iter().any(|p| p.id == id));
+        }
+    }
+
+    /// F210: the lines measured on each game's screenshots (their top and bottom edge) are inside its area, and the answers the
+    /// player chooses from (Cyberpunk, The Witcher 3) are neither read nor covered.
+    #[test]
+    fn f210_each_games_subtitles_are_inside_its_area() {
+        let at = |id: &str| builtin_profile(id).unwrap().areas.remove(0);
+        for (id, x0, y0, x1, y1) in [
+            ("rdr2", 0.273, 0.796, 0.726, 0.860),
+            ("rdr2", 0.339, 0.812, 0.659, 0.842),
+            ("gowr", 0.316, 0.744, 0.683, 0.781),
+            ("gowr", 0.216, 0.716, 0.786, 0.816),
+            ("gowr", 0.307, 0.804, 0.694, 0.839),
+            ("re9", 0.386, 0.885, 0.829, 0.930),
+            ("cyberpunk", 0.266, 0.837, 0.732, 0.939),
+            ("cyberpunk", 0.276, 0.883, 0.722, 0.946),
+            ("witcher3", 0.094, 0.811, 0.906, 0.868),
+            ("witcher3", 0.094, 0.851, 0.906, 0.885),
+            ("ds2", 0.197, 0.836, 0.804, 0.912),
+            ("eldenring", 0.256, 0.874, 0.742, 0.907),
+        ] {
+            let a = at(id);
+            assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);
+        }
+        let c = at("cyberpunk");
+        assert!(c.y >= 0.80 && c.out_y + c.out_h <= 0.70);
+        let w = at("witcher3");
+        assert!(w.y >= 0.75 && w.out_y >= 0.868);
+    }
+
+    /// F210: a settings file with God of War's old place gets the new one; what the player hid stays hidden.
+    #[test]
+    fn f210_a_kept_settings_file_gets_the_new_place() {
+        let mut c = Config::default();
+        c.builtins.iter_mut().find(|p| p.id == "gowr").unwrap().areas[0].y = 0.78;
+        c.profile = "gowr".into();
+        c.normalize();
+        assert_eq!(c.areas[0].y, 0.70);
+        c.shown.entry("gowr".into()).or_default().areas.insert("subtitles".into(), false);
+        c.normalize();
+        assert!(!c.areas[0].enabled);
+    }
+
+    /// F211: «ظاهر زیرنویس» in every game: its size and colour, and up or down from the game's own place.
+    #[test]
+    fn f211_the_look_is_for_every_game() {
+        for id in MORE_GAMES {
+            let mut c = Config::default();
+            c.profile = id.into();
+            c.normalize();
+            let was = c.areas[0].clone();
+            c.gamefa_look = Some(GamefaLook { size: "xl".into(), color: "#FFD25A".into(), place: "game".into(), shift: 5, ..Default::default() });
+            c.normalize();
+            c.normalize();
+            let a = &c.areas[0];
+            assert_eq!((a.font_scale, a.style.as_ref().unwrap().text_color.as_str()), (1.45, "#ffd25a"), "{id}");
+            assert!((was.out_y - 0.05 - a.out_y).abs() < 1e-9, "{id}: {} {}", was.out_y, a.out_y);
+            assert_eq!((a.x, a.y, a.w, a.h), (was.x, was.y, was.w, was.h), "what is read stays");
         }
     }
 
@@ -2313,14 +2416,14 @@ mod profile_tests {
         let mut c = Config::default();
         c.normalize();
         let list = serde_json::json!({"games": [{
-            "id": "eldenring", "name": "Red Dead\u{0007} <b>Redemption</b> 2",
+            "id": "sekiro", "name": "Red Dead\u{0007} <b>Redemption</b> 2",
             "style": {"text_color": "#fff\"><img src=x onerror=alert(1)>", "bg_color": "#112233", "font_family": "x';background:url(//e)", "font_size": 9999.0},
             "areas": [{"id": "phone texts", "x": 0.1}, {"id": "subtitles", "x": 5.0, "font_family": "Tajawal", "placement": "<script>"}, {"id": "subtitles", "x": 0.2}],
             "pages": {"title_font": "Lalezar", "more": {"camp": false, "Bad Key": true}},
             "timing": {"interval_ms": 1, "clear_after_ms": 999999}
         }]});
-        assert_eq!(c.apply_games(&list, 1), vec!["eldenring".to_string()]);
-        let p = c.builtins.iter().find(|p| p.id == "eldenring").unwrap();
+        assert_eq!(c.apply_games(&list, 1), vec!["sekiro".to_string()]);
+        let p = c.builtins.iter().find(|p| p.id == "sekiro").unwrap();
         assert_eq!(p.name, "Red Dead <b>Redemption</b> 2", "printable (the window escapes it), no control characters");
         assert_eq!(p.style.text_color, "#ffffff");
         assert_eq!(p.style.bg_color, "#112233");
@@ -2596,29 +2699,29 @@ mod profile_tests {
         let mut c = Config::default();
         c.normalize();
         let list = serde_json::json!({"games": [
-            {"id": "eldenring", "name": "Red Dead Redemption 2", "areas": [], "pages": {"more": {"camp": false}}},
+            {"id": "sekiro", "name": "Red Dead Redemption 2", "areas": [], "pages": {"more": {"camp": false}}},
             {"id": "gta6", "name": "Not this one"},
             {"id": "Bad Id", "name": "x"}
         ]});
-        assert_eq!(c.apply_games(&list, 3), vec!["eldenring".to_string()]);
-        assert!(c.is_builtin("eldenring") && !c.is_builtin("custom-1"));
+        assert_eq!(c.apply_games(&list, 3), vec!["sekiro".to_string()]);
+        assert!(c.is_builtin("sekiro") && !c.is_builtin("custom-1"));
         assert_eq!(c.builtins.iter().find(|p| p.id == "gta6").unwrap().name, "Grand Theft Auto VI");
         assert!(c.apply_games(&list, 3).is_empty(), "same version: nothing new");
-        c.profile = "eldenring".into();
+        c.profile = "sekiro".into();
         c.normalize();
-        assert_eq!((c.game().as_str(), c.areas.len(), c.profile_opts.more.get("camp")), ("eldenring", 0, Some(&false)));
+        assert_eq!((c.game().as_str(), c.areas.len(), c.profile_opts.more.get("camp")), ("sekiro", 0, Some(&false)));
         // kept across a save and a load
         let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         let mut back = back;
         back.normalize();
-        assert_eq!(back.profile, "eldenring");
+        assert_eq!(back.profile, "sekiro");
         // a copy of it is for that game
-        back.profiles.push(Profile { id: "custom-9".into(), name: "Mine".into(), game: "eldenring".into(), ..Profile::default() });
+        back.profiles.push(Profile { id: "custom-9".into(), name: "Mine".into(), game: "sekiro".into(), ..Profile::default() });
         back.normalize();
-        assert_eq!(back.profiles[0].game, "eldenring");
+        assert_eq!(back.profiles[0].game, "sekiro");
         // a newer list that drops it: the game stays
         assert!(back.apply_games(&serde_json::json!({"games": []}), 4).is_empty());
-        assert!(back.is_builtin("eldenring"));
+        assert!(back.is_builtin("sekiro"));
         // (Gamefa: its own games stay its own)
         let ours = serde_json::json!({"games": [{"id": "rdr2", "name": "Another", "areas": []}, {"id": "re9", "name": "Another", "areas": []}]});
         assert!(back.apply_games(&ours, 9).is_empty());

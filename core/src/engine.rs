@@ -2774,6 +2774,10 @@ impl Reader {
                         words = kept;
                         text = ocr::clean(&words);
                     }
+                    // (Gamefa, F212: the other games' speaker written with no colon, or its colon lost)
+                    if c.game() != "gta6" && speaker::colon_after_name(&c.game(), &mut words) {
+                        text = ocr::clean(&words);
+                    }
                 }
                 // Lines stacked up from the area's own line 1: only with a line there, and what's joined to it.
                 // (always its words in reading order, top line first: the band read above line 1's came after
@@ -4618,7 +4622,8 @@ fn translate_spoken(
 /// minute), else the name's letters alone.
 fn plain_speaker<'a>(memory: &Arc<Mutex<memory::Memory>>, c: &Config, en: &'a str) -> Option<(String, String, &'a str)> {
     if let Some((name, rest)) = speaker::plain_name(en) {
-        let known = speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap_or_else(|e| e.into_inner()).knows(rest);
+        // (Gamefa, F212: in the other games only their subtitles are read, where a "Name:" in front is who speaks)
+        let known = (c.game() != "gta6" && !speaker::is_label(&name)) || speaker::is_known(&name) || speaker::is_role(&name) || reviewed_name(memory, c, &name).is_some() || memory.lock().unwrap_or_else(|e| e.into_inner()).knows(rest);
         if known {
             return Some((name, speaker::PLAIN_NAME_COLOR.to_string(), rest));
         }

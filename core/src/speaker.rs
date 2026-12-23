@@ -476,7 +476,7 @@ fn fa_letters(s: &str) -> String {
 }
 
 /// The names of the other games (config::MORE_GAMES) as Iranian players write them; the server's prompt has the same.
-const MORE_GAMES_NAMES_FA: [(&str, &str); 44] = [
+const MORE_GAMES_NAMES_FA: [(&str, &str); 129] = [
     ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
     ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
     ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
@@ -485,7 +485,88 @@ const MORE_GAMES_NAMES_FA: [(&str, &str); 44] = [
     ("hosea", "هوزیا"), ("sadie", "سیدی"), ("micah", "مایکا"), ("charles", "چارلز"), ("javier", "خاویر"), ("bill", "بیل"),
     ("lenny", "لنی"), ("abigail", "ابیگیل"), ("jack", "جک"), ("uncle", "عمو"), ("strauss", "اشتراوس"), ("pearson", "پیرسون"),
     ("sean", "شان"), ("karen", "کارن"),
+    // (2026-12-23: Cyberpunk 2077, Death Stranding 2; The Witcher 3 and Elden Ring write no names)
+    ("v", "وی"), ("johnny", "جانی"), ("silverhand", "سیلورهند"), ("jackie", "جکی"), ("welles", "ولز"), ("judy", "جودی"), ("alvarez", "آلوارز"),
+    ("panam", "پانام"), ("palmer", "پالمر"), ("goro", "گورو"), ("takemura", "تاکمورا"), ("evelyn", "اولین"), ("parker", "پارکر"), ("dexter", "دکستر"),
+    ("dex", "دکس"), ("deshawn", "دشاون"), ("t-bug", "تی‌باگ"), ("viktor", "ویکتور"), ("vik", "ویک"), ("vektor", "وکتور"), ("misty", "میستی"),
+    ("rogue", "روگ"), ("kerry", "کری"), ("eurodyne", "یورودین"), ("river", "ریور"), ("ward", "وارد"), ("claire", "کلر"), ("saul", "ساول"),
+    ("mitch", "میچ"), ("hanako", "هاناکو"), ("yorinobu", "یورینوبو"), ("saburo", "سابورو"), ("arasaka", "آراساکا"), ("adam", "آدام"),
+    ("smasher", "اسمشر"), ("alt", "آلت"), ("cunningham", "کانینگهام"), ("delamain", "دلامین"), ("placide", "پلاسید"), ("brigitte", "بریژیت"),
+    ("meredith", "مردیت"), ("stout", "استاوت"), ("royce", "رویس"), ("oda", "اودا"), ("padre", "پادره"), ("wakako", "واکاکو"), ("okada", "اوکادا"),
+    ("regina", "رجینا"), ("jones", "جونز"), ("songbird", "سانگ‌برد"), ("reed", "رید"), ("solomon", "سالومون"), ("myers", "مایرز"),
+    ("rosalind", "روزالیند"), ("alex", "الکس"), ("hansen", "هنسن"), ("kurt", "کرت"), ("skippy", "اسکیپی"), ("dum", "دام"), ("el", "ال"),
+    ("gallo", "گایو"), ("mama", "ماما"), ("sam", "سم"), ("porter", "پورتر"), ("bridges", "بریجز"), ("fragile", "فرجایل"), ("tarman", "تارمن"),
+    ("dollman", "دالمن"), ("rainy", "رینی"), ("tomorrow", "تومارو"), ("higgs", "هیگز"), ("monaghan", "موناهان"), ("deadman", "ددمن"),
+    ("heartman", "هارتمن"), ("die-hardman", "دای‌هاردمن"), ("neil", "نیل"), ("vana", "وانا"), ("lucy", "لوسی"), ("lou", "لو"), ("charlie", "چارلی"),
+    ("ratatoskr", "راتاتوسکر"), ("deputy", "معاون کلانتر"), ("sheriff", "کلانتر"), ("shopkeeper", "مغازه‌دار"), ("stranger", "غریبه"),
 ];
+
+/// F212 (2026-12-23, seen on screenshots): Red Dead Redemption 2 writes the speaker's name in grey with no colon ("Hosea When I
+/// die, I just want to be buried with friends.", "Deputy You can't have it."), and the reader loses the colon after Cyberpunk's
+/// dark red names ("Dexter Would you rather…"): every line went to the translator with the name as its first word and was
+/// dubbed in the one voice of the lines without a name. The names each game's lines start with.
+const BARE_NAMES: [(&str, &str); 5] = [
+    ("rdr2", "arthur|arthur morgan|dutch|john|hosea|micah|charles|javier|bill|lenny|sean|kieran|sadie|mrs. adler|abigail|mary|miss grimshaw|grimshaw|susan|karen|tilly|mary-beth|molly|jack|strauss|herr strauss|pearson|swanson|reverend swanson|trelawny|bronte|angelo bronte|milton|agent milton|colm|cornwall|eagle flies|rains fall"),
+    ("cyberpunk", "v|johnny|jackie|judy|panam|takemura|goro|evelyn|dexter|dex|t-bug|viktor|vik|misty|rogue|kerry|river|claire|saul|mitch|hanako|yorinobu|saburo|smasher|adam smasher|alt|delamain|placide|brigitte|meredith|royce|oda|padre|wakako|regina|songbird|reed|myers|alex|hansen|skippy|dum dum|el gallo|mama welles"),
+    ("gowr", "kratos|atreus|mimir|freya|freyr|brok|sindri|odin|thor|thrud|sif|heimdall|tyr|angrboda|ratatoskr|the squirrel|durlin|hildisvini|lunda|surtr|faye"),
+    ("re9", "leon|grace|victor|gideon|zeno|emily|alyssa|sherry|nathan|dempsey|chris"),
+    ("ds2", "sam|tarman|dollman|higgs|deadman|heartman|die-hardman|neil|lucy|charlie"),
+];
+/// People without a name of their own: only before a word a sentence starts with ("Sheriff Gray" is a man's name).
+const BARE_ROLES: &str = "uncle|deputy|sheriff|shopkeeper|stranger|man|woman|boy|girl|lawman|guard|gunsmith|doctor|bartender|butcher|barber|clerk|driver|conductor|farmer|soldier|preacher|prisoner|officer";
+/// (family names and the like: "Hosea Matthews is…" is no line of Hosea's)
+const BARE_AFTER: &str = "morgan|marston|matthews|bell|smith|chatenay|escuella|williamson|summers|macguire|duffy|adler|roberts|linton|gillis|jones|jackson|gaskill|o'shea|van|o'driscoll|silverhand|welles|alvarez|palmer|takemura|parker|deshawn|vektor|olszewski|eurodyne|ward|russell|bright|anderson|arasaka|smasher|cunningham|stout|okada|ibarra|reed|xander|odinson|kennedy|ashcroft|gideon|birkin|dempsey|redfield|porter|bridges|monaghan|vana";
+const BARE_STARTS: &str = "i|i'm|i'll|i've|i'd|you|you're|you've|you'll|you'd|we|we're|we've|we'll|he|he's|she|she's|they|they're|it|it's|the|this|that|that's|there|there's|these|those|what|what's|who|who's|where|when|why|how|which|come|go|get|give|let|let's|look|listen|don't|do|did|does|didn't|no|not|yes|yeah|okay|oh|ah|hey|hello|hi|well|now|so|but|and|if|my|your|our|his|her|their|a|an|any|some|can|can't|could|would|will|won't|should|must|just|please|thank|thanks|sorry|sure|good|stop|wait|here|all|are|aren't|is|isn't|was|were|have|haven't|has|had|maybe|never|nothing|nobody|one|as|at|for|from|in|on|with";
+
+/// How many words at the start of a line of `game` are its speaker's name written without a colon (0: none are).
+pub fn bare_name_len(game: &str, tokens: &[&str]) -> usize {
+    let Some((_, names)) = BARE_NAMES.iter().find(|(g, _)| *g == game) else { return 0 };
+    let has = |list: &str, w: &str| list.split('|').any(|x| x == w);
+    let low = |t: &str| crate::ocr::plain_marks(t).to_lowercase();
+    for n in (1..=3usize).rev() {
+        if tokens.len() <= n || !tokens[..n].iter().all(|t| t.chars().next().is_some_and(|c| c.is_ascii_uppercase())) {
+            continue;
+        }
+        let name = low(&tokens[..n].join(" "));
+        let role = has(BARE_ROLES, &name);
+        if !role && !has(names, &name) {
+            continue;
+        }
+        // (the line itself: a capital, a number or a mark that opens one)
+        let next = low(tokens[n].trim_start_matches(|c: char| !c.is_alphanumeric()));
+        let next = next.trim_end_matches(|c: char| !c.is_alphanumeric());
+        let next = next.strip_suffix("'s").filter(|w| !has(BARE_STARTS, &format!("{w}'s"))).unwrap_or(next);
+        let opens = tokens[n].chars().find(|c| c.is_alphanumeric()).is_some_and(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+        let ok = opens && if role { has(BARE_STARTS, next) } else { !has(BARE_AFTER, next) && !has(names, next) };
+        return if ok { n } else { 0 };
+    }
+    0
+}
+
+/// The colon a game does not write after its speaker's name, or the reader lost, put on it: the line is then read as every
+/// "Name: line" is. True: one was put.
+pub fn colon_after_name(game: &str, words: &mut [crate::ocr::Word]) -> bool {
+    let line: Vec<crate::ocr::Word> = crate::ocr::top_line(words).into_iter().cloned().collect();
+    let tokens: Vec<&str> = line.iter().map(|w| w.text.as_str()).collect();
+    if crate::ocr::name_len(&tokens).is_some() {
+        return false;
+    }
+    let n = bare_name_len(game, &tokens);
+    let Some(last) = n.checked_sub(1).and_then(|i| line.get(i)) else { return false };
+    match words.iter_mut().find(|w| w.rect == last.rect && w.text == last.text) {
+        Some(w) => {
+            w.text.push(':');
+            true
+        }
+        None => false,
+    }
+}
+
+/// A label with a colon that is no one speaking ("Tip:", "Objective:"), as the server's NOT_SPEAKERS.
+pub fn is_label(name: &str) -> bool {
+    let low = key(name.split_whitespace().next().unwrap_or(""));
+    "tip|hint|note|objective|mission|goal|warning|tutorial|new|task|time|reward|bonus|challenge|location|press|hold|tap|status|distance|cash|wanted".split('|').any(|w| w == low)
+}
 
 /// A word of a name in Persian letters: the known ones as they are written, any other by its sound.
 fn word_fa(word: &str) -> String {
@@ -1481,5 +1562,65 @@ mod tests {
         let segs = with_name("دوبس", "#ffd69f", vec![("هل يمكنك إصلاح ساقي؟".into(), None)]);
         assert_eq!(segs[0], ("دوبس:".to_string(), Some("name:#ffd69f".to_string())));
         assert_eq!(phrases_without(&gold(), "Dobbs"), Vec::<(String, String)>::new());
+    }
+}
+
+#[cfg(test)]
+mod bare_name_tests {
+    use super::*;
+    use crate::ocr::Word;
+
+    fn words(lines: &[&str]) -> Vec<Word> {
+        let mut out = Vec::new();
+        for (l, line) in lines.iter().enumerate() {
+            for (i, w) in line.split(' ').enumerate() {
+                out.push(Word { text: w.into(), rect: (i as u32 * 60, l as u32 * 40, 50, 30), line: l as u32 });
+            }
+        }
+        out
+    }
+
+    /// F212: a name with no colon gets one; a sentence that only begins with a name is left as it is.
+    #[test]
+    fn f212_a_name_without_its_colon() {
+        for (game, line, want) in [
+            ("rdr2", "Hosea When I die, I just want to be buried with friends.", "Hosea: When I die, I just want to be buried with friends."),
+            ("rdr2", "Deputy You can't have it.", "Deputy: You can't have it."),
+            ("rdr2", "Miss Grimshaw Get up, you lazy lot!", "Miss Grimshaw: Get up, you lazy lot!"),
+            ("rdr2", "Dutch …We need money.", "Dutch: …We need money."),
+            ("cyberpunk", "Dexter Would you rather live in peace", "Dexter: Would you rather live in peace"),
+            ("cyberpunk", "El Gallo How am I supposed to fix it", "El Gallo: How am I supposed to fix it"),
+            ("cyberpunk", "V What's going on?", "V: What's going on?"),
+        ] {
+            let mut w = words(&[line, "And the second line."]);
+            assert!(colon_after_name(game, &mut w), "{line}");
+            assert_eq!(crate::ocr::clean(&w), format!("{want} And the second line."));
+        }
+        for (game, line) in [
+            ("rdr2", "Hosea: When I die, I just want to be buried."),
+            ("rdr2", "Arthur Morgan is a wanted man."),
+            ("rdr2", "John Marston's wife is here."),
+            ("rdr2", "Arthur, You should go."),
+            ("rdr2", "Dutch has a plan."),
+            ("rdr2", "Sheriff Gray wants to see you."),
+            ("rdr2", "Uncle Tacitus wrote to us."),
+            ("rdr2", "My God, wouldn't it been easier just to shoot them?"),
+            ("cyberpunk", "Johnny Silverhand died in 2023."),
+            ("witcher3", "Geralt We are not done."),
+            ("gta6", "Hosea When I die"),
+            ("rdr2", "Hosea"),
+        ] {
+            assert!(!colon_after_name(game, &mut words(&[line])), "{line}");
+        }
+    }
+
+    #[test]
+    fn f212_the_new_games_names_in_persian() {
+        for (en, fa) in [("Johnny", "جانی"), ("V", "وی"), ("Panam", "پانام"), ("El Gallo", "ال گایو"), ("Dollman", "دالمن"), ("Higgs", "هیگز"), ("Hosea", "هوزیا")] {
+            assert_eq!(name_in("fa", en, None), fa, "{en}");
+        }
+        assert_eq!(plain_name("V: What's going on?"), Some(("V".to_string(), "What's going on?")));
+        assert!(plain_name("I: What's going on?").is_none());
+        assert!(is_label("Objective") && !is_label("Kratos"));
     }
 }
