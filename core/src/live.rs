@@ -17,6 +17,8 @@ pub struct MenuCache {
 pub struct Live {
     /// A game page (a menu, a "mission failed" page …) is on screen; the full-window overlay shows it.
     pub screen_active: AtomicBool,
+    /// Gamefa (owner 2026-12-23: "the player sets how long a subtitle stays"): the settings' gamefa_stay_s, in ms
+    pub stay_ms: std::sync::atomic::AtomicU64,
     /// The profile screen currently shown (layout JSON) and its translated reason line, for windows
     /// that open after the screen appeared.
     pub screen: Mutex<Option<serde_json::Value>>,

@@ -306,6 +306,10 @@ pub struct Config {
     /// Windows"): «ظاهر زیرنویس», put on GTA VI's subtitles in whatever profile is in use (a built-in one too)
     #[serde(default)]
     pub gamefa_look: Option<GamefaLook>,
+    /// Gamefa (owner 2026-12-23: "let the player set how long the subtitles stay; who wants them longer on the screen, can"):
+    /// so many seconds more after the game's own line went, or until the next one is ready (0 = as it was; 12 at the most)
+    #[serde(default)]
+    pub gamefa_stay_s: u64,
     /// Gamefa PC 0.1.56 (owner 2026-11-28: "by default only the game's subtitles; the new things off, the player turns
     /// them on with a warning"): the phone's messages, notices and cards were switched off once (see normalize)
     #[serde(default)]
@@ -1140,6 +1144,7 @@ impl Default for Config {
             libre_key: String::new(),
             gamefa_offline: false,
             gamefa_look: None,
+            gamefa_stay_s: 0,
             gamefa_lite_areas: false,
             gamefa_lite_areas2: false,
             gamefa_all_areas: false,
@@ -1527,6 +1532,7 @@ impl Config {
             }
             "show" => {
                 self.gamefa_look = None;
+                self.gamefa_stay_s = 0;
                 self.overlays_enabled = d.overlays_enabled;
                 self.device_overlays = d.device_overlays;
                 self.obs_overlays = d.obs_overlays;

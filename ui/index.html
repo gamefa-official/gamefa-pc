@@ -73,6 +73,8 @@
     .gf-plans button.on { border: 2px solid #ec204b; background: rgba(236,32,75,.1); }
     .gf-plans b { display: block; font-size: 16px; }
     .gf-paycard { margin: 10px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line, #0003); line-height: 2; }
+    .gf-copy { flex: none; width: 38px; height: 38px; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; border: 1px solid #ec204b; background: rgba(236,32,75,.1); color: inherit; cursor: pointer; }
+    .gf-copy:hover, .gf-copy:focus-visible { background: #ec204b; color: #fff; }
     .gf-paycard bdi { font-size: 20px; font-weight: 700; letter-spacing: 1px; user-select: all; }
     #gamefa-shop input[type="text"] { width: 100%; max-width: 340px; box-sizing: border-box; padding: 9px; border-radius: 10px; border: 1px solid var(--line, #0003); font: inherit; background: transparent; color: inherit; }
     #gamefa-attach-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
@@ -583,6 +585,7 @@
             <div class="field"><label>جا</label><select id="gf-look-place"><option value="game">جای زیرنویس بازی (بالای انگلیسی)</option><option value="top">بالای صفحه</option><option value="middle">وسط صفحه</option></select></div>
             <div class="field"><label>پس‌زمینه</label><select id="gf-look-bg"><option value="">مثل حالت اول</option><option value="none">بدون پس‌زمینه</option><option value="soft">کم‌رنگ</option><option value="dark">تیره</option><option value="solid">خیلی تیره</option></select></div>
             <div class="field"><label>بالا / پایین</label><select id="gf-look-shift"><option value="-15">خیلی پایین‌تر (۱۵٪)</option><option value="-10">پایین‌تر (۱۰٪)</option><option value="-6">پایین‌تر (۶٪)</option><option value="-3">کمی پایین‌تر (۳٪)</option><option value="0">همان جا (پیشنهادی)</option><option value="3">کمی بالاتر (۳٪)</option><option value="6">بالاتر (۶٪)</option></select></div>
+            <div class="field"><label>ماندن زیرنویس روی صفحه</label><select id="gf-look-stay"><option value="0">مثل حالت اول</option><option value="1">۱ ثانیه بیشتر</option><option value="2">۲ ثانیه بیشتر</option><option value="3">۳ ثانیه بیشتر</option><option value="5">۵ ثانیه بیشتر</option><option value="8">۸ ثانیه بیشتر</option><option value="12">۱۲ ثانیه بیشتر</option></select><p class="hint">تا وقت خواندن داشته باشید. اگر جملهٔ بعدی زودتر برسد، جای آن را می‌گیرد.</p></div>
             <button id="gf-look-reset" class="link">برگشت به حالت اول</button>
           </div>
 
@@ -1126,7 +1129,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
-                <div class="gf-ch" id="gf-ch-0254"><b dir="ltr">0.2.54</b><ul><li>«اشتراک»: به‌جز کارت‌به‌کارت، واریز با شبا و حساب به حساب هم هست. هر شماره دکمهٔ کپی خودش را دارد و لوگوی بانک کنارش است.</li><li>هنگام فرستادن رسید، نوع واریز را هم انتخاب می‌کنید. اگر با شبا واریز کنید، برنامه تا رسیدن پول بیشتر باز می‌ماند.</li></ul></div>
+                <div class="gf-ch" id="gf-ch-0255"><b dir="ltr">0.2.55</b><ul><li>«نمایش روی» › «ظاهر زیرنویس» › «ماندن زیرنویس روی صفحه»: زیرنویس‌ها را تا ۱۲ ثانیه بیشتر روی صفحه نگه دارید.</li><li>«اشتراک»: به‌جز کارت‌به‌کارت، واریز با شبا و حساب به حساب هم هست. شمارهٔ کارت، شبا و حساب هر کدام آیکن کپی خودش را دارد، و نام و لوگوی هر بانک روی دکمه‌اش است.</li><li>هنگام فرستادن رسید، نوع واریز را هم انتخاب می‌کنید. اگر با شبا واریز کنید، برنامه تا رسیدن پول بیشتر باز می‌ماند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0253"><b dir="ltr">0.2.53</b><ul><li>«دوبلهٔ بیشتر (سلیقه‌ای)»: اگر دوست دارید، مردم خیابان (محلی‌ها، توریست‌ها، راننده‌ها)، جمله‌های بدون نام گوینده و پیامک‌ها و هدف مأموریت هم دوبله شوند. هر کدام کلید خودش را دارد و پیش‌فرض خاموش است («راه‌اندازی» › «منبع» › «دوبلهٔ فارسی»).</li><li>ورود با کد پیامکی: شمارهٔ موبایل درست و از چپ به راست نوشته می‌شود.</li><li>«اشتراک»: جای فرستادن عکس رسید واضح‌تر است.</li><li>اسنپ‌شات («آنلاین گیمفا») روی صفحه‌های پرجزئیات و 4K هم کار می‌کند؛ قبلاً گاهی با خطا رد می‌شد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0252"><b dir="ltr">0.2.52</b><ul><li>«بازی شما» در صفحهٔ «بازی»: بازی را همان‌جا انتخاب کنید، بدون رفتن به «پروفایل بازی».</li><li>انتخاب سرور ترجمه: خودکار، ایران یا ترکیه («پشتیبانی» › «حساب»). اگر سرور انتخابی جواب ندهد، برنامه خودش از سرور دیگر استفاده می‌کند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0251"><b dir="ltr">0.2.51</b><ul><li>سه بازی تازه، با زیرنویس و دوبلهٔ فارسی: Red Dead Redemption 2، God of War Ragnarök و Resident Evil Requiem. از «پروفایل بازی» انتخاب کنید.</li></ul></div>

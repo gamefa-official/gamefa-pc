@@ -112,6 +112,9 @@ fn engine_fields() -> Value {
 /// (`Config::timing`); the ranges are what `Config::timing` and `Timing::sanitize` keep them within.
 fn timing() -> Value {
     json!([
+        // (Gamefa, owner 2026-12-23; Android and Windows have it under «ظاهر زیرنویس»)
+        { "key": "gamefa_stay_s", "kind": "range", "label": "ماندن زیرنویس روی صفحه (ثانیهٔ بیشتر)", "min": 0, "max": 12, "step": 1, "only": ["ios"],
+          "help": "هر زیرنویس چند ثانیه بیشتر بماند تا وقت خواندن داشته باشید. اگر جملهٔ بعدی زودتر برسد، جای آن را می‌گیرد. صفر: مثل حالت اول." },
         { "key": "picture_4k", "kind": "check", "label": "4K picture", "only": ["desktop"],
           "help": "A 4K capture card runs at 4K, and the picture in this app is shown in 4K (also a 4K game window). For playing on this app's picture on a 4K screen. Needs a strong PC; text is read either way." },
         { "key": "capture_fps", "kind": "range", "label": "Frames captured for reading text (per second)", "min": 1, "max": 60, "step": 1,

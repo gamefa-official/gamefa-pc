@@ -673,6 +673,8 @@ pub struct Presenter {
     /// A translation leaves with its English (the app's): not held up for as long as it took to come
     /// (a line the translator took 600 ms for stayed 600 ms after its English left)
     follow: bool,
+    /// Gamefa: the dialogue's lines stay this much longer when no next one is ready (the player's: Config::gamefa_stay_s)
+    stay: Duration,
 }
 
 /// How long the end of an English line is remembered (a translation can come minutes late: the
@@ -744,7 +746,7 @@ impl Presenter {
             // (Gamefa: nothing to take its place yet: the line up stays GAP_HOLD after its English went, then goes)
             if !self.pending.contains_key(&area) {
                 if let Some(s) = self.showing.get(&area) {
-                    if self.ended.get(&(area.clone(), s.seq)).is_some_and(|end| now < *end + GAP_HOLD) {
+                    if self.ended.get(&(area.clone(), s.seq)).is_some_and(|end| now < *end + GAP_HOLD + if area == "subtitles" { self.stay } else { Duration::ZERO }) {
                         continue;
                     }
                 }
@@ -941,6 +943,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                 }
             }
         }
+        p.stay = Duration::from_millis(live.stay_ms.load(std::sync::atomic::Ordering::Relaxed));
         acts.extend(p.tick(Instant::now()));
         for act in acts {
             match act {
@@ -1280,6 +1283,29 @@ mod presenter_tests {
         assert_eq!(p.tick(t + ms(6501)), vec![Act::Hide { area: A.into() }]);
     }
 
+    /// (owner 2026-12-23: "who wants the subtitles longer on the screen, can") never in the next line's way
+    #[test]
+    fn a_line_stays_longer_when_the_player_asks() {
+        let t = Instant::now();
+        let mut p = Presenter { follow: true, stay: ms(3000), ..Presenter::default() };
+        p.ready(A, 1, t);
+        p.ready("help", 2, t);
+        assert_eq!(p.tick(t).len(), 2);
+        p.ended(A, 1, t + ms(2000));
+        p.ended("help", 2, t + ms(2000));
+        assert_eq!(p.tick(t + ms(3001)), vec![Act::Hide { area: "help".into() }], "the dialogue only");
+        assert!(p.tick(t + ms(5990)).is_empty());
+        assert_eq!(p.tick(t + ms(6001)), vec![Act::Hide { area: A.into() }]);
+        // the next line takes its place at once, however long was asked for
+        p.ready(A, 3, t + ms(7000));
+        assert_eq!(p.tick(t + ms(7000)).len(), 1);
+        p.ended(A, 3, t + ms(9000));
+        p.ready(A, 4, t + ms(9500));
+        assert_eq!(p.tick(t + ms(9500)), vec![Act::Show { area: A.into(), seq: 4 }]);
+        // a page of the game: gone at once
+        assert_eq!(p.clear_all(4), vec![Act::Hide { area: A.into() }]);
+    }
+
     #[test]
     fn stacked_lines_replace_the_block_at_once() {
         let t = Instant::now();
@@ -1501,6 +1527,7 @@ impl Reader {
         let t0 = Instant::now();
         // (the player's, or the game's own: see Config::timing)
         let (interval_ms, stable_ms, clear_after_ms) = c.timing();
+        ctx.live.stay_ms.store(c.gamefa_stay_s.min(12) * 1000, std::sync::atomic::Ordering::Relaxed);
         // (VI Translator's ready translations used or not: the memory takes them in or leaves them out)
         ctx.memory.lock().unwrap_or_else(|e| e.into_inner()).use_shared(c.shared_translations);
         if c.target_lang != last_lang {

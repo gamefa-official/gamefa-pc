@@ -1186,6 +1186,12 @@
       const red = elt("p", "لطفاً عکس رسید واریزی را در همین قسمت ارسال کنید تا اشتراک شما فعال شود.");
       red.style.cssText = "color:#ec204b;font-weight:700";
       shop.append(red);
+      // 0.2.55 (owner 2026-12-23: "under the red title write: as far as possible by sheba or inside the bank"): gtr's words
+      if (where.ask) {
+        const wish = elt("p", where.ask);
+        wish.style.cssText = red.style.cssText;
+        shop.append(wish);
+      }
       shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید:"));
       const plans = elt("div", "", "gf-plans");
       const sum = elt("b");
@@ -1224,15 +1230,36 @@
         const l1 = elt("div");
         l1.append(payLogo(x, 48), elt("b", x.who));
         box.append(l1);
+        // 0.2.55 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and write: to
+        // copy, press the icon")
+        const hint = elt("div", "برای کپی، روی آیکن کنار شماره بزنید.", "muted small");
+        hint.style.textAlign = "center";
+        box.append(hint);
         for (const n of x.numbers) {
           const num = elt("bdi", n.show);
           num.dir = "ltr";
-          num.style.cssText = "display:block;text-align:center;overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)";
-          const copy = elt("button", "کپی " + n.label, "gamefa-btn gamefa-btn-tiny");
-          copy.onclick = () => copied(copy, n.number);
+          num.style.cssText = "text-align:center;overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)";
+          const copy = elt("button", "", "gf-copy");
+          copy.title = "کپی " + n.label;
+          copy.setAttribute("aria-label", copy.title);
+          const sign = (d) => (copy.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`);
+          const SHEETS = "M8 8h12v12H8zM4 16V5a1 1 0 0 1 1-1h11";
+          sign(SHEETS);
+          copy.onclick = async () => {
+            const ok = await navigator.clipboard.writeText(n.number).then(() => true, () => false);
+            sign(ok ? "M5 13l4 4L19 7" : "M6 6l12 12M18 6L6 18");
+            hint.textContent = ok ? n.label + " کپی شد ✓" : "کپی نشد؛ شماره را با ماوس انتخاب کنید.";
+            setTimeout(() => {
+              sign(SHEETS);
+              hint.textContent = "برای کپی، روی آیکن کنار شماره بزنید.";
+            }, 2000);
+          };
+          const row = elt("div");
+          row.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px";
+          row.append(copy, num);
           const l = elt("div");
           l.style.cssText = "margin-top:8px;text-align:center";
-          l.append(elt("span", n.label, "muted small"), num, copy);
+          l.append(elt("span", n.label, "muted small"), row);
           if (n.note) l.append(elt("div", n.note, "muted small"));
           box.append(l);
         }
@@ -1342,9 +1369,7 @@
         }
       };
       let step = 3;
-      const wish = elt("p", where.ask);
-      wish.style.cssText = "font-weight:bold;color:#1f9d55";
-      shop.append(plans, elt("p", "۲. " + where.how), ...(where.ask ? [wish] : []), l3, ...(to.length > 1 ? [tabs] : []), ...to,
+      shop.append(plans, elt("p", "۲. " + where.how), l3, ...(to.length > 1 ? [tabs] : []), ...to,
         ...(j.back_days ? [elt("p", faNum(step++) + ". شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
         ...(where.ways.length > 1 ? [elt("p", faNum(step++) + ". واریز را با کدام روش انجام دادید؟"), ways] : []),
         elt("p", faNum(step) + ". عکس رسید:"), pick, file, pic, elt("p"), send);
@@ -1442,6 +1467,7 @@
     if (typeof cfg === "undefined" || !cfg) return false;
     const l = cfg.gamefa_look || {};
     for (const k of ids) el(k).value = l[k] == null || l[k] === "" ? defaults[k] : String(l[k]);
+    el("stay").value = String(cfg.gamefa_stay_s || 0);
     return true;
   }
   for (const k of ids) {
@@ -1453,8 +1479,15 @@
       save();
     });
   }
+  // 0.2.55 (owner 2026-12-23: "let the player set how long the subtitles stay"): the core's gamefa_stay_s
+  el("stay").addEventListener("change", () => {
+    if (!cfg) return;
+    cfg.gamefa_stay_s = parseInt(el("stay").value, 10) || 0;
+    save();
+  });
   document.getElementById("gf-look-reset").addEventListener("click", () => {
     if (!cfg) return;
+    cfg.gamefa_stay_s = 0;
     cfg.gamefa_look = null;
     fill();
     save();
