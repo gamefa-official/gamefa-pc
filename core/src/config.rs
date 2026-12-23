@@ -849,7 +849,7 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
 /// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
-pub const MORE_GAMES: [&str; 8] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"];
+pub const MORE_GAMES: [&str; 10] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1065,7 +1065,8 @@ fn place_of(id: &str) -> Place {
         "cyberpunk" => p("Cyberpunk 2077", [0.17, 0.82, 0.66, 0.145], (0.51, 0.18, "bottom")),
         // (the first line always at 0.81-0.84, the second under it, larger ones to 0.885; the answers to choose from at 0.55-0.746, on the right:
         // the Persian under the English, the one place that covers neither)
-        "witcher3" => p("The Witcher 3: Wild Hunt", [0.07, 0.795, 0.86, 0.10], (0.895, 0.10, "top")),
+        // (the Remastered of 2026 the same, measured on its players' videos: 0.811-0.838, 0.841-0.867; its first film's at 0.786)
+        "witcher3" => p("The Witcher 3: Wild Hunt", [0.07, 0.765, 0.86, 0.13], (0.895, 0.10, "top")),
         // (the last line at 0.875-0.912, the one before it over it)
         "ds2" => p("Death Stranding 2: On the Beach", [0.10, 0.79, 0.80, 0.14], (0.61, 0.18, "bottom")),
         // (one line at 0.874-0.907; over it the game's own prompts, "Talk")
@@ -1073,6 +1074,11 @@ fn place_of(id: &str) -> Place {
         // (owner 2026-12-23, "the newest one"; from players' screenshots: who speaks alone on a line at 0.797-0.839, the first line under it
         // always at 0.849-0.89, the second at 0.90-0.94)
         "pbz" => p("Phantom Blade Zero", [0.15, 0.78, 0.70, 0.17], (0.59, 0.18, "bottom")),
+        // (F214, owner 2026-12-23: "the newest Modern Warfare and Battlefield"; from players' videos. Four rows from 0.798, one each 0.04, a name's
+        // column from 0.35 to 0.384 and the words to 0.745, the gun's counter from 0.76; in films one centred line at 0.78-0.87)
+        "mw4" => p("Call of Duty: Modern Warfare 4", [0.24, 0.765, 0.52, 0.175], (0.585, 0.175, "bottom")),
+        // (0.861-0.92 on foot and in films, 0.306-0.694 across; in a tank or a boat 0.732-0.788, over its buttons at 0.858-0.927)
+        "bf6" => p("Battlefield 6", [0.26, 0.715, 0.48, 0.22], (0.535, 0.175, "bottom")),
         // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
         _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
     }
@@ -2162,9 +2168,9 @@ mod profile_tests {
     /// Gamefa (owner 2026-12-22: "four games allowed"; 2026-12-23: "eight games so far"): each a built-in profile of its own
     /// (its subtitles, the Persian clear of them); GTA VI stays the one a new app starts with.
     #[test]
-    fn nine_games_in_every_app() {
+    fn eleven_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"]);
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),
@@ -2175,6 +2181,8 @@ mod profile_tests {
             ("ds2", "Death Stranding 2: On the Beach"),
             ("eldenring", "Elden Ring"),
             ("pbz", "Phantom Blade Zero"),
+            ("mw4", "Call of Duty: Modern Warfare 4"),
+            ("bf6", "Battlefield 6"),
         ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
@@ -2203,10 +2211,17 @@ mod profile_tests {
             ("cyberpunk", 0.276, 0.883, 0.722, 0.946),
             ("witcher3", 0.094, 0.811, 0.906, 0.868),
             ("witcher3", 0.094, 0.851, 0.906, 0.885),
+            ("witcher3", 0.086, 0.810, 0.913, 0.867),
+            ("witcher3", 0.212, 0.786, 0.796, 0.813),
             ("ds2", 0.197, 0.836, 0.804, 0.912),
             ("eldenring", 0.256, 0.874, 0.742, 0.907),
             ("pbz", 0.473, 0.808, 0.528, 0.839),
             ("pbz", 0.237, 0.851, 0.763, 0.940),
+            ("mw4", 0.351, 0.798, 0.741, 0.901),
+            ("mw4", 0.359, 0.781, 0.640, 0.804),
+            ("mw4", 0.364, 0.844, 0.632, 0.868),
+            ("bf6", 0.302, 0.858, 0.694, 0.921),
+            ("bf6", 0.307, 0.732, 0.689, 0.788),
         ] {
             let a = at(id);
             assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);

@@ -172,7 +172,7 @@ function updateGlance() {
 
 /** Gamefa 0.2.52 (owner 2026-12-22): the game being played, chosen in Play itself. A player's own copy for a game is used
  *  again when they come back to that game. */
-const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz"];
+const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"];
 function drawGames() {
   // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
   const box = $("gf-games");

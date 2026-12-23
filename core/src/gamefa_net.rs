@@ -3,6 +3,8 @@
 //! as it answers again. 0.2.47 (owner 2026-12-22: "two servers, the player can choose the server"): server 1 (Iran; two
 //! names, the second through the CDN) and server 2 (Turkey: the same translations and voices, all that is new made by
 //! server 1). The choice says which goes first; the other takes over by itself when it does not answer; "auto" measures both.
+//! 0.2.60 (owner 2026-12-23: "one more address; app.diginoy.com and app2.diginoy.com first, then app2.gamefa.net, the last
+//! app.gamefa.com"): NET is server 2 under a name of another domain, for the day diginoy.com does not work.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -12,7 +14,8 @@ use std::time::{Duration, Instant};
 pub const MAIN: &str = "https://app.diginoy.com";
 pub const BACKUP: &str = "https://app.gamefa.com";
 pub const TURKEY: &str = "https://app2.diginoy.com";
-const ALL: [&str; 3] = [MAIN, BACKUP, TURKEY];
+pub const NET: &str = "https://app2.gamefa.net";
+const ALL: [&str; 4] = [MAIN, TURKEY, NET, BACKUP];
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 /// 0 = server 1 first, 1 = server 2 first, 2 = by itself
@@ -28,7 +31,7 @@ fn now() -> u64 {
 
 /// the address to use now
 pub fn base() -> &'static str {
-    ALL[NOW.load(Relaxed).min(2)]
+    ALL[NOW.load(Relaxed).min(ALL.len() - 1)]
 }
 
 /// one of gamefa's own addresses as it is now (a mirror)
@@ -62,7 +65,7 @@ pub fn choose(c: &str) {
 /// the choice, the server used now and its last measure, for the page and support reports
 pub fn status() -> serde_json::Value {
     let ms = MS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    serde_json::json!({ "choice": choice(), "now": if base() == TURKEY { "tr" } else { "ir" }, "url": base(), "ms": ms.get(base()), "all": ms })
+    serde_json::json!({ "choice": choice(), "now": if base() == TURKEY || base() == NET { "tr" } else { "ir" }, "url": base(), "ms": ms.get(base()), "all": ms })
 }
 
 pub fn start() {
@@ -99,7 +102,7 @@ fn look(force: bool) {
 /// "auto": server 2 only when it is clearly faster (a quarter and 20 ms), so it does not go back and forth.
 fn pick(choice: &str, now: &'static str, mut measured: impl FnMut(&'static str) -> i64) -> &'static str {
     if choice != "auto" {
-        let order = if choice == "tr" { [TURKEY, MAIN, BACKUP] } else { [MAIN, BACKUP, TURKEY] };
+        let order = if choice == "tr" { [TURKEY, MAIN, NET, BACKUP] } else { [MAIN, TURKEY, NET, BACKUP] };
         return order.into_iter().find(|a| measured(a) >= 0).unwrap_or(now);
     }
     let (a, b) = (measured(MAIN), measured(TURKEY));
@@ -111,10 +114,8 @@ fn pick(choice: &str, now: &'static str, mut measured: impl FnMut(&'static str) 
         MAIN
     } else if b >= 0 {
         TURKEY
-    } else if measured(BACKUP) >= 0 {
-        BACKUP
     } else {
-        now
+        [NET, BACKUP].into_iter().find(|a| measured(a) >= 0).unwrap_or(now)
     }
 }
 
@@ -142,13 +143,30 @@ mod tests {
     use super::*;
 
     fn p(c: &str, now: &'static str, ir: i64, cdn: i64, tr: i64) -> &'static str {
-        pick(c, now, |a| if a == MAIN { ir } else if a == BACKUP { cdn } else { tr })
+        p4(c, now, ir, tr, -1, cdn)
+    }
+
+    fn p4(c: &str, now: &'static str, ir: i64, tr: i64, net: i64, cdn: i64) -> &'static str {
+        pick(c, now, |a| if a == MAIN { ir } else if a == BACKUP { cdn } else if a == NET { net } else { tr })
+    }
+
+    /// owner 2026-12-23: app.diginoy.com and app2.diginoy.com, then app2.gamefa.net, the last app.gamefa.com
+    #[test]
+    fn the_third_address_when_neither_of_the_first_two_answers() {
+        for c in ["ir", "tr", "auto"] {
+            assert_eq!(p4(c, MAIN, -1, -1, 80, 20), NET, "{c}");
+            assert_eq!(p4(c, MAIN, -1, -1, -1, 20), BACKUP, "{c}");
+            assert_eq!(p4(c, NET, 90, -1, 20, 20), MAIN, "{c}: back by itself");
+            assert_eq!(p4(c, NET, -1, 90, 20, 20), TURKEY, "{c}: back by itself");
+            assert_eq!(p4(c, NET, -1, -1, -1, -1), NET, "{c}: no internet, nothing changes");
+        }
     }
 
     #[test]
     fn the_chosen_server_first_the_other_when_it_is_down() {
         assert_eq!(p("ir", MAIN, 90, 200, 20), MAIN);
-        assert_eq!(p("ir", MAIN, -1, 200, 20), BACKUP);
+        assert_eq!(p("ir", MAIN, -1, 200, 20), TURKEY);
+        assert_eq!(p("ir", MAIN, -1, 200, -1), BACKUP);
         assert_eq!(p("ir", MAIN, -1, -1, 20), TURKEY);
         assert_eq!(p("tr", MAIN, 20, 200, 90), TURKEY);
         assert_eq!(p("tr", TURKEY, 20, 200, -1), MAIN);

@@ -636,7 +636,8 @@ enum PMsg {
     /// A translation is ready to show.
     /// `now`: it replaces the area's translation at once (stacked lines: see Presenter::ready_now).
     /// `keep`: its lines keep their places (LineSlots: the translation follows the game's lines).
-    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: bool },
+    /// `late`: its English was replaced on screen meanwhile (F213): shown only if no newer line is ready, and not for long after.
+    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: bool, late: bool },
     /// The line with this seq again, its highlighted words now coloured (see `Job::recolor`): it
     /// takes the place of the one waiting or up, nothing else changing (its time, its lines' places).
     Recolored { seq: u64, ev: TranslationEvent },
@@ -694,6 +695,10 @@ impl Presenter {
         if seq <= self.cleared_upto {
             return false;
         }
+        // (F213: translated side by side, an older line can come back after a newer one: it never takes its place)
+        if self.showing.get(area).is_some_and(|s| s.seq > seq) || self.pending.get(area).is_some_and(|p| p.0 > seq) {
+            return false;
+        }
         self.pending.insert(area.into(), (seq, en_start)); // only the newest ready line waits
         true
     }
@@ -707,6 +712,10 @@ impl Presenter {
             self.now.insert(area.into());
         }
         ok
+    }
+    /// F213: the line's English left the screen too long ago for its translation to go up now.
+    fn too_late(&self, area: &str, seq: u64, now: Instant) -> bool {
+        self.ended.get(&(area.into(), seq)).is_some_and(|end| now > *end + LATE)
     }
     fn ended(&mut self, area: &str, seq: u64, at: Instant) {
         self.ended.insert((area.into(), seq), at);
@@ -746,7 +755,12 @@ impl Presenter {
             // (Gamefa: nothing to take its place yet: the line up stays GAP_HOLD after its English went, then goes)
             if !self.pending.contains_key(&area) {
                 if let Some(s) = self.showing.get(&area) {
-                    if self.ended.get(&(area.clone(), s.seq)).is_some_and(|end| now < *end + GAP_HOLD + if area == "subtitles" { self.stay } else { Duration::ZERO }) {
+                    if self.ended.get(&(area.clone(), s.seq)).is_some_and(|end| {
+                        let hold = *end + GAP_HOLD + if area == "subtitles" { self.stay } else { Duration::ZERO };
+                        // (F213: one that went up after its English had gone: time to read it, as long as its English was up)
+                        let read = s.shown_at + end.saturating_duration_since(s.en_start).clamp(MIN_SHOW, LATE);
+                        now < if area == "subtitles" && s.shown_at >= *end { hold.max(read) } else { hold }
+                    }) {
                         continue;
                     }
                 }
@@ -910,7 +924,10 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
         let mut acts = Vec::new();
         for m in msgs {
             match m {
-                PMsg::Ready { seq, en_start, ev, now, keep } => {
+                PMsg::Ready { seq, en_start, ev, now, keep, late } => {
+                    if late && p.too_late(&ev.area, seq, Instant::now()) {
+                        continue;
+                    }
                     if if now { p.ready_now(&ev.area, seq, en_start) } else { p.ready(&ev.area, seq, en_start) } {
                         events.retain(|(a, _), _| *a != ev.area); // keep only the newest waiting line
                         events.insert((ev.area.clone(), seq), (ev, keep));
@@ -1084,7 +1101,7 @@ mod cover_tests {
         let t0 = Instant::now();
         for seq in 1..=30u64 {
             live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": seq }));
-            tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: false }).unwrap();
+            tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: false, late: false }).unwrap();
             let until = Instant::now() + Duration::from_secs(2);
             while live.covers.lock().unwrap_or_else(|e| e.into_inner()).contains_key("subtitles") && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(1));
@@ -1124,7 +1141,7 @@ mod cover_tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        tx.send(PMsg::Ready { seq: 5, en_start: Instant::now(), ev: line("instructions", "اذهب إلى المركب السكني"), now: true, keep: false }).unwrap();
+        tx.send(PMsg::Ready { seq: 5, en_start: Instant::now(), ev: line("instructions", "اذهب إلى المركب السكني"), now: true, keep: false, late: false }).unwrap();
         wait(1);
         tx.send(coloured(4)).unwrap(); // (another line's: nothing)
         tx.send(coloured(5)).unwrap();
@@ -2783,8 +2800,14 @@ impl Reader {
                 // right) is not a subtitle, and a panel at the side of the area (a garage's car stats) is
                 // left out of the line instead of pushing it off-centre.
                 if area.centered_only && !words.is_empty() {
-                    let kept = ocr::centered_words(&words, area.x.clamp(0.0, 1.0) * fw as f64, fw as f64);
-                    if kept.len() != words.len() {
+                    let x0 = area.x.clamp(0.0, 1.0) * fw as f64;
+                    let game = c.game();
+                    let kept = match game.as_str() {
+                        "mw4" => ocr::named_rows(&words, x0, fw as f64),
+                        "bf6" => ocr::centered_words(&ocr::without_prompts(&words), x0, fw as f64),
+                        _ => ocr::centered_words(&words, x0, fw as f64),
+                    };
+                    if kept.len() != words.len() || game == "mw4" {
                         words = kept;
                         text = ocr::clean(&words);
                     }
@@ -3305,10 +3328,12 @@ impl Reader {
                             let has = |l: &str| if reviewed_only { m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed") } else { m.knows(l) };
                             has(&st.current) || speaker::without_name(&st.current).is_some_and(|r| has(r))
                         };
-                        let (en, icons) = if icons_found.is_empty() || stacks || plain_known { (st.current.clone(), Vec::new()) } else { (en_icons, icons_found) };
+                        let named_game = matches!(c.game().as_str(), "mw4" | "bf6");
+                        let (en, icons) = if icons_found.is_empty() || stacks || plain_known || named_game { (st.current.clone(), Vec::new()) } else { (en_icons, icons_found) };
                         // stacked subtitle lines (not with button icons: those are instructions)
                         let parts = match &crop {
                             // (subtitles only: an instructions box's sentences read as one text)
+                            Some(_) if area.centered_only && matches!(c.game().as_str(), "mw4" | "bf6") => ocr::named_parts(&words),
                             Some(cr) if icons.is_empty() && area.centered_only => stack_parts(cr, &words),
                             // (F040: a bubble of nonsense is left out, not shown as English)
                             Some(_) if area.bubbles => ocr::bubbles(&words).into_iter().filter(|(t, _)| !ocr::garbled(t)).collect(),
@@ -4458,7 +4483,7 @@ fn send_line(ctx: &Context, c: &Config, present: &mpsc::Sender<PMsg>, jobs: &mps
         // (the game highlights words the remembered line has no colours for: up now, plain; the translator
         // finds the highlighted words' Arabic and it's sent again coloured)
         let plain = ev.error.is_none() && !job.phrases.is_empty() && !has_colors(&ev.segments);
-        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now, keep });
+        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now, keep, late: false });
         if plain {
             let _ = jobs.send(Job { recolor: true, ..job });
         }
@@ -4467,14 +4492,139 @@ fn send_line(ctx: &Context, c: &Config, present: &mpsc::Sender<PMsg>, jobs: &mps
     // (a block: what the memory has, now; the rest when the translator has it)
     if job.parts.len() > 1 && any {
         let ev = line_event(&job, job_en_segments(&job), joined_parts(&job, parts), false, "memory hit (in part) · the rest translating".into());
-        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now: true, keep });
+        let _ = present.send(PMsg::Ready { seq: job.seq, en_start: job.en_start, ev, now: true, keep, late: false });
     }
     let _ = jobs.send(job);
 }
 
+/// Gamefa, F213 (owner 2026-12-23: "some of Red Dead's dialogues are not translated"): GTA VI's lines are on the device; another game's are
+/// asked of the server, a second or three each the first time, one after another: in quick talk every second line had left the
+/// screen before its turn came and was never asked for (so the next player lacked it too). They go side by side now, this many at once.
+const LINE_HANDS: usize = 4;
+/// A line whose translation comes this long after its English left the screen is not shown any more.
+const LATE: Duration = Duration::from_millis(2500);
+
+fn side_by_side(c: &Config, job: &Job) -> bool {
+    job.area == "subtitles" && !job.recolor && c.engine == "libre" && c.game() != "gta6"
+}
+
+/// The threads the other games' lines are translated on; they end with the reader's own.
+fn line_hands(ctx: &Context, latest: &Arc<Mutex<HashMap<String, u64>>>, present: &mpsc::Sender<PMsg>) -> mpsc::Sender<Job> {
+    let (tx, rx) = mpsc::channel::<Job>();
+    let rx = Arc::new(Mutex::new(rx));
+    for _ in 0..LINE_HANDS {
+        let (ctx, latest, present, rx) = (ctx.clone(), latest.clone(), present.clone(), rx.clone());
+        std::thread::spawn(move || {
+            let mut tr = Translator::new(ctx.paths.model_dir());
+            loop {
+                let Ok(job) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() else { return };
+                // (a network that stood still: not a minute's lines one after another)
+                if job.en_start.elapsed() > Duration::from_secs(10) && latest.lock().unwrap_or_else(|e| e.into_inner()).get(&job.area).copied() != Some(job.seq) {
+                    continue;
+                }
+                let c = ctx.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                // (one line that breaks the translator takes no hand away)
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| translate_one(&ctx, &latest, &present, &mut tr, &c, job, true)));
+            }
+        });
+    }
+    tx
+}
+
+/// One line (or a menu's words) from the memory or the translator to the presenter. `alone`: side by side with others (see LINE_HANDS).
+fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &mpsc::Sender<PMsg>, tr: &mut Translator, c: &Config, job: Job, alone: bool) {
+    let Context { live: shared, memory, sink, .. } = ctx;
+    let current = |job: &Job| job.area == MENU_TEXT || latest.lock().unwrap_or_else(|e| e.into_inner()).get(&job.area).copied() == Some(job.seq);
+    let status_sink = sink.clone();
+    let status = move |s: String| {
+        status_sink.emit("status-msg", serde_json::Value::String(s));
+    };
+    // Translation memory first: a known line needs no translator at all.
+    // (the Mission Failed reason too: same game text, same reuse)
+    // (from the memory of the job's language only: just after a language switch the memory may
+    // not have followed yet, and its lines would be in the other language)
+    let t_translate = Instant::now();
+    // (a line replaced on screen while it was translated: its translation isn't kept)
+    let wanted = || alone || current(&job);
+    translate::SAID.set(if job.area == "subtitles" { job.en.clone() } else { String::new() });
+    let mut via = Via { tr: Some(&mut *tr), wanted: &wanted, hits: Vec::new(), recolor: job.recolor };
+    let (parts, hit) = translate_job(&mut via, c, memory, &job, &status);
+    if job.recolor {
+        // (shown already, plain: only sent again, coloured, while it's still up)
+        drop(via);
+        if let Ok(segs) = joined_parts(&job, parts) {
+            if has_colors(&segs) && current(&job) {
+                let ev = line_event(&job, job_en_segments(&job), Ok(segs), true, "memory hit · coloured".into());
+                let _ = present.send(PMsg::Recolored { seq: job.seq, ev });
+            }
+        }
+        return;
+    }
+    let found = std::mem::take(&mut via.hits);
+    drop(via);
+    let result = joined_parts(&job, parts);
+    perf_note(PerfKind::Translate, t_translate.elapsed().as_secs_f64() * 1000.0);
+    let hit_from = if hit { "memory" } else { "" };
+    // time from the English line appearing to its Arabic being ready
+    let ready_ms = job.en_start.elapsed().as_secs_f64() * 1000.0;
+    if job.area != MENU_TEXT {
+        perf_note(PerfKind::Ready, ready_ms);
+    }
+    let mem_note = {
+        let mut m = memory.lock().unwrap_or_else(|e| e.into_inner());
+        if m.lang() == c.target_lang {
+            m.record(hit, ready_ms);
+        }
+        if hit { format!("{hit_from} hit · ready {ready_ms:.0} ms after the English") } else { format!("ready {ready_ms:.0} ms after the English · saved to memory") }
+    };
+    // pause-menu text: keep it for the menu page (it appears on the next read)
+    if job.area == MENU_TEXT {
+        let ar: String = result.as_ref().map(|segs| segs.iter().map(|s| s.0.as_str()).collect()).unwrap_or_default();
+        let mut mc = shared.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
+        // (asked in another language than the one in use now: the menu asks again in this one)
+        if mc.lang != c.target_lang {
+            return;
+        }
+        if ar.trim().is_empty() {
+            // (an error, or nothing: asked again later, when it's read again — see ocr_loop)
+            shared.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).push(job.en.clone());
+        } else {
+            mc.map.insert(job.en.clone(), ar.trim().to_string());
+        }
+        return;
+    }
+    // A line replaced on screen while the translator was at it: dropped (the next one is on its
+    // way; shown late, it held the next one up).
+    // (F213: not one of the other games' lines translated side by side: up until the next one's translation is here)
+    let late = !current(&job);
+    if late && !alone {
+        return;
+    }
+    if job.area != SCREEN_REASON {
+        tell_seen(memory, c, &job.area, &found);
+    }
+    let stats = if hit { mem_note } else { format!("{} · {mem_note}", tr.stats(c)) };
+    let stats = if result.is_err() { tr.stats(c) } else { stats };
+    let ev = line_event(&job, job_en_segments(&job), result, hit, stats);
+    let (seq, en_start) = (job.seq, job.en_start);
+    if ev.area == SCREEN_REASON && ev.error.is_none() {
+        *shared.screen_reason.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::to_value(&ev.segments).unwrap_or_default();
+        crate::live::push(shared, SCREEN_REASON, &ev.en, &ev.en_segments, &ev.segments, ev.at);
+    }
+    if ev.area == SCREEN_REASON || ev.error.is_some() {
+        sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default()); // errors go straight to the log
+    } else {
+        // (stacked lines: the new block replaces the one up at once — also the block shown in part)
+        let now = c.fx(&ev.area).stacks(&ev.area) || job.parts.len() > 1;
+        // (riding above the stacked lines, following them: each line keeps its place)
+        let keep = c.fx(&ev.area).stacks(&ev.area) && c.rides(&ev.area);
+        let _ = present.send(PMsg::Ready { seq, en_start, ev, now, keep, late });
+    }
+}
+
 fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: mpsc::Receiver<Job>, present: mpsc::Sender<PMsg>) {
-    let Context { cfg, live: shared, memory, sink, paths } = ctx;
-    let mut tr = Translator::new(paths.model_dir());
+    let mut tr = Translator::new(ctx.paths.model_dir());
+    let mut hands: Option<mpsc::Sender<Job>> = None;
     // Subtitle lines (and a page's reason) first; a page's menu text only when nothing else waits,
     // newest first (the tab on screen now before an old backlog): a menu full of text never holds a
     // subtitle up for more than the one menu line being translated.
@@ -4495,13 +4645,17 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
             }
         }
         let Some(job) = lines_q.pop_front().or_else(|| menu_q.pop_back()) else { continue };
+        let c = ctx.cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if side_by_side(&c, &job) {
+            let _ = hands.get_or_insert_with(|| line_hands(&ctx, &latest, &present)).send(job);
+            continue;
+        }
         // Skip text that was already replaced on screen while we were busy. (Pause-menu lines
         // aren't an area: each is translated once and kept, so never skip those.)
         let current = |job: &Job| job.area == MENU_TEXT || latest.lock().unwrap_or_else(|e| e.into_inner()).get(&job.area).copied() == Some(job.seq);
         if !current(&job) {
             continue;
         }
-        let c = cfg.lock().unwrap_or_else(|e| e.into_inner()).clone();
         // (Gamefa, F208: a file's paragraphs together, see Translator::document: one after another a long page took ten seconds)
         let in_doc = |en: &str| translate::DOCUMENT.lock().unwrap_or_else(|e| e.into_inner()).contains(en);
         if job.area == MENU_TEXT && c.engine == "libre" && c.game() != "gta6" && in_doc(&job.en) {
@@ -4516,89 +4670,7 @@ fn translate_loop(ctx: Context, latest: Arc<Mutex<HashMap<String, u64>>>, jobs: 
                 tr.document(&c, &page);
             }
         }
-        let status_sink = sink.clone();
-        let status = move |s: String| {
-            status_sink.emit("status-msg", serde_json::Value::String(s));
-        };
-        // Translation memory first: a known line needs no translator at all.
-        // (the Mission Failed reason too: same game text, same reuse)
-        // (from the memory of the job's language only: just after a language switch the memory may
-        // not have followed yet, and its lines would be in the other language)
-        let t_translate = Instant::now();
-        // (a line replaced on screen while it was translated: its translation isn't kept)
-        let wanted = || current(&job);
-        *translate::SAID.lock().unwrap_or_else(|e| e.into_inner()) = if job.area == "subtitles" { job.en.clone() } else { String::new() };
-        let mut via = Via { tr: Some(&mut tr), wanted: &wanted, hits: Vec::new(), recolor: job.recolor };
-        let (parts, hit) = translate_job(&mut via, &c, &memory, &job, &status);
-        if job.recolor {
-            // (shown already, plain: only sent again, coloured, while it's still up)
-            drop(via);
-            if let Ok(segs) = joined_parts(&job, parts) {
-                if has_colors(&segs) && current(&job) {
-                    let ev = line_event(&job, job_en_segments(&job), Ok(segs), true, "memory hit · coloured".into());
-                    let _ = present.send(PMsg::Recolored { seq: job.seq, ev });
-                }
-            }
-            continue;
-        }
-        let found = std::mem::take(&mut via.hits);
-        drop(via);
-        let result = joined_parts(&job, parts);
-        perf_note(PerfKind::Translate, t_translate.elapsed().as_secs_f64() * 1000.0);
-        let hit_from = if hit { "memory" } else { "" };
-        // time from the English line appearing to its Arabic being ready
-        let ready_ms = job.en_start.elapsed().as_secs_f64() * 1000.0;
-        if job.area != MENU_TEXT {
-            perf_note(PerfKind::Ready, ready_ms);
-        }
-        let mem_note = {
-            let mut m = memory.lock().unwrap_or_else(|e| e.into_inner());
-            if m.lang() == c.target_lang {
-                m.record(hit, ready_ms);
-            }
-            if hit { format!("{hit_from} hit · ready {ready_ms:.0} ms after the English") } else { format!("ready {ready_ms:.0} ms after the English · saved to memory") }
-        };
-        // pause-menu text: keep it for the menu page (it appears on the next read)
-        if job.area == MENU_TEXT {
-            let ar: String = result.as_ref().map(|segs| segs.iter().map(|s| s.0.as_str()).collect()).unwrap_or_default();
-            let mut mc = shared.menu_cache.lock().unwrap_or_else(|e| e.into_inner());
-            // (asked in another language than the one in use now: the menu asks again in this one)
-            if mc.lang != c.target_lang {
-                continue;
-            }
-            if ar.trim().is_empty() {
-                // (an error, or nothing: asked again later, when it's read again — see ocr_loop)
-                shared.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).push(job.en.clone());
-            } else {
-                mc.map.insert(job.en.clone(), ar.trim().to_string());
-            }
-            continue;
-        }
-        // A line replaced on screen while the translator was at it: dropped (the next one is on its
-        // way; shown late, it held the next one up).
-        if !current(&job) {
-            continue;
-        }
-        if job.area != SCREEN_REASON {
-            tell_seen(&memory, &c, &job.area, &found);
-        }
-        let stats = if hit { mem_note } else { format!("{} · {mem_note}", tr.stats(&c)) };
-        let stats = if result.is_err() { tr.stats(&c) } else { stats };
-        let ev = line_event(&job, job_en_segments(&job), result, hit, stats);
-        let (seq, en_start) = (job.seq, job.en_start);
-        if ev.area == SCREEN_REASON && ev.error.is_none() {
-            *shared.screen_reason.lock().unwrap_or_else(|e| e.into_inner()) = serde_json::to_value(&ev.segments).unwrap_or_default();
-            crate::live::push(&shared, SCREEN_REASON, &ev.en, &ev.en_segments, &ev.segments, ev.at);
-        }
-        if ev.area == SCREEN_REASON || ev.error.is_some() {
-            sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default()); // errors go straight to the log
-        } else {
-            // (stacked lines: the new block replaces the one up at once — also the block shown in part)
-            let now = c.fx(&ev.area).stacks(&ev.area) || job.parts.len() > 1;
-            // (riding above the stacked lines, following them: each line keeps its place)
-            let keep = c.fx(&ev.area).stacks(&ev.area) && c.rides(&ev.area);
-            let _ = present.send(PMsg::Ready { seq, en_start, ev, now, keep });
-        }
+        translate_one(&ctx, &latest, &present, &mut tr, &c, job, false);
     }
 }
 
@@ -6071,6 +6143,146 @@ mod dump_hit_tests {
         // a line the memory hasn't got: to the translator
         send_line(&ctx, &c, &ptx, &jtx, job(3, "Something nobody said.", Vec::new()));
         assert!(prx.try_recv().is_err() && jrx.try_recv().is_ok());
+    }
+}
+
+/// Gamefa, F213 (owner 2026-12-23: "some of Red Dead's dialogues are not translated"): the other games' lines are new to the server the
+/// first time they are said, a second or three each.
+#[cfg(test)]
+mod quick_talk_tests {
+    use super::*;
+    use std::io::{BufRead, Read, Write};
+
+    /// A server that takes `ms` for each line; it tells how many it was asked.
+    fn slow_server(ms: u64) -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+                    let mut s = s;
+                    loop {
+                        let mut n = 0;
+                        loop {
+                            let mut h = String::new();
+                            if r.read_line(&mut h).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                                n = v.trim().parse().unwrap();
+                            }
+                            if h.trim().is_empty() {
+                                break;
+                            }
+                        }
+                        let mut b = vec![0; n];
+                        r.read_exact(&mut b).unwrap();
+                        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+                        let en: Vec<String> = v["q"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+                        seen.lock().unwrap().extend(en.clone());
+                        std::thread::sleep(Duration::from_millis(ms));
+                        let out = serde_json::json!({ "translatedText": en.iter().map(|t| format!("جمله {}", t.len())).collect::<Vec<_>>() }).to_string();
+                        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{out}", out.len());
+                    }
+                });
+            }
+        });
+        (url, asked)
+    }
+
+    const TALK: [&str; 6] = [
+        "He's been gambling, and drinking, and other things...",
+        "he wasn't always this way. But...",
+        "He's drinking and gambling more than ever,",
+        "pawning things off left and right,",
+        "mixing with bad people.",
+        "I should have asked someone else to help me...",
+    ];
+
+    /// The lines said `every` ms, each replacing the one before; what the server was asked, and what went to the presenter in order.
+    fn say(game: &str, every: u64, server_ms: u64) -> (Vec<String>, Vec<u64>) {
+        let (url, asked) = slow_server(server_ms);
+        let tmp = std::env::temp_dir().join(format!("vi-quick-{game}-{every}-{}", std::process::id()));
+        let c = Config { target_lang: "fa".into(), engine: "libre".into(), libre_url: url, profile: game.into(), ..Config::default() };
+        assert_eq!(c.game(), game);
+        let memory = Arc::new(Mutex::new(memory::Memory::load(tmp.clone(), "fa")));
+        let ctx = Context { cfg: Arc::new(Mutex::new(c.clone())), live: Arc::new(Live::default()), memory, sink: Arc::new(crate::NoSink), paths: Paths { data: tmp.clone(), db: tmp.join("db"), config: tmp.join("c.json") } };
+        let latest = Arc::new(Mutex::new(HashMap::new()));
+        let (ptx, prx) = mpsc::channel();
+        let (jtx, jrx) = mpsc::channel();
+        {
+            let (c2, l, p) = (ctx.clone(), latest.clone(), ptx.clone());
+            std::thread::spawn(move || translate_loop(c2, l, jrx, p));
+        }
+        for (i, en) in TALK.iter().enumerate() {
+            let seq = i as u64 + 1;
+            latest.lock().unwrap().insert("subtitles".to_string(), seq);
+            send_line(&ctx, &c, &ptx, &jtx, Job { area: "subtitles".into(), seq, en: en.to_string(), phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
+            std::thread::sleep(Duration::from_millis(every));
+        }
+        std::thread::sleep(Duration::from_millis(server_ms + 400));
+        let shown = prx.try_iter().filter_map(|m| if let PMsg::Ready { seq, .. } = m { Some(seq) } else { None }).collect();
+        let _ = std::fs::remove_dir_all(&tmp);
+        let asked = asked.lock().unwrap().clone();
+        (asked, shown)
+    }
+
+    #[test]
+    fn f213_quick_lines_of_the_other_games_are_all_translated() {
+        // (Mary in Saint Denis: a line a second, the server's answer after two)
+        let (asked, mut shown) = say("rdr2", 200, 500);
+        assert_eq!(asked.len(), TALK.len(), "every line is asked: {asked:?}");
+        shown.sort_unstable();
+        assert_eq!(shown, [1, 2, 3, 4, 5, 6], "and every one comes back to the presenter");
+    }
+
+    /// GTA VI as before: one at a time, a line replaced meanwhile not asked for (its lines are on the device).
+    #[test]
+    fn f213_gta_vi_is_as_before() {
+        let (asked, shown) = say("gta6", 200, 500);
+        assert!(asked.len() < TALK.len() && shown.len() <= asked.len(), "{asked:?} {shown:?}");
+        assert_eq!(shown.last(), Some(&6), "the line on screen is");
+    }
+
+    const A: &str = "subtitles";
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Late lines go up one after the other, each long enough to read, never over a newer one.
+    #[test]
+    fn f213_late_lines_follow_each_other() {
+        let t = Instant::now();
+        let mut p = Presenter { follow: true, ..Presenter::default() };
+        // line 1 at 0, line 2 at 1 s, line 3 at 2 s; each translation takes 1.4 s
+        p.ended(A, 1, t + ms(1000));
+        assert!(!p.too_late(A, 1, t + ms(1400)));
+        assert!(p.ready(A, 1, t));
+        assert_eq!(p.tick(t + ms(1400)), vec![Act::Show { area: A.into(), seq: 1 }]);
+        assert!(p.tick(t + ms(2200)).is_empty(), "up while the next one is on its way");
+        p.ended(A, 2, t + ms(2000));
+        assert!(p.ready(A, 2, t + ms(1000)));
+        assert_eq!(p.tick(t + ms(2400)), vec![Act::Show { area: A.into(), seq: 2 }]);
+        assert!(p.ready(A, 3, t + ms(2000)));
+        assert!(p.tick(t + ms(2900)).is_empty(), "line 2 has its moment");
+        assert_eq!(p.tick(t + ms(3000)), vec![Act::Show { area: A.into(), seq: 3 }]);
+        // an older one that comes back only now
+        assert!(!p.ready(A, 2, t + ms(1000)));
+        // the last one, its English gone at 5 s: as ever
+        p.ended(A, 3, t + ms(5000));
+        assert!(p.tick(t + ms(5900)).is_empty());
+        assert_eq!(p.tick(t + ms(6000)), vec![Act::Hide { area: A.into() }]);
+        // a line up for 1.2 s whose translation comes 1 s after it went, nothing after it: up for 1.2 s; one 3 s late is not shown
+        p.ended(A, 4, t + ms(8200));
+        assert!(p.ready(A, 4, t + ms(7000)));
+        assert_eq!(p.tick(t + ms(9200)), vec![Act::Show { area: A.into(), seq: 4 }]);
+        assert!(p.tick(t + ms(10_300)).is_empty());
+        assert_eq!(p.tick(t + ms(10_400)), vec![Act::Hide { area: A.into() }]);
+        assert!(p.too_late(A, 4, t + ms(10_701)));
     }
 }
 

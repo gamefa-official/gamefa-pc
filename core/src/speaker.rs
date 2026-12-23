@@ -476,7 +476,7 @@ fn fa_letters(s: &str) -> String {
 }
 
 /// The names of the other games (config::MORE_GAMES) as Iranian players write them; the server's prompt has the same.
-const MORE_GAMES_NAMES_FA: [(&str, &str); 146] = [
+const MORE_GAMES_NAMES_FA: [(&str, &str); 219] = [
     ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
     ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
     ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
@@ -502,6 +502,16 @@ const MORE_GAMES_NAMES_FA: [(&str, &str); 146] = [
     // (Phantom Blade Zero)
     ("soul", "سول"), ("zuo", "زو"), ("shang", "شانگ"), ("mu", "مو"), ("tianmiao", "تیان‌میائو"), ("xiaokui", "شیائوکوی"), ("inanis", "اینانیس"), ("chord", "کورد"), ("meng", "منگ"),
     ("hua", "هوا"), ("leng", "لنگ"), ("tu", "تو"), ("huangxing", "هوانگ‌شینگ"), ("mó", "مو"), ("yuan", "یوان"), ("lei", "لی"), ("dang", "دانگ"),
+    // (Call of Duty: Modern Warfare 4, Battlefield 6)
+    ("park", "پارک"), ("cho", "چو"), ("chow", "چاو"), ("dunn", "دان"), ("jae", "جه"), ("jae-woo", "جه‌وو"), ("yun", "یون"), ("west", "وست"), ("lt.", "ستوان"),
+    ("sgt.", "گروهبان"), ("cpl.", "سرجوخه"), ("pvt.", "سرباز"), ("pfc.", "سرباز"), ("capt.", "سروان"), ("maj.", "سرگرد"), ("col.", "سرهنگ"), ("gen.", "ژنرال"), ("captain", "کاپیتان"),
+    ("sergeant", "گروهبان"), ("price", "پرایس"), ("laswell", "لاسول"), ("graves", "گریوز"), ("valeria", "والریا"), ("milena", "میلنا"), ("archer", "آرچر"), ("makarov", "ماکاروف"), ("ghost", "گوست"),
+    ("soap", "سوپ"), ("gaz", "گز"), ("kyle", "کایل"), ("garrick", "گریک"), ("farah", "فرح"), ("alejandro", "الخاندرو"), ("nikolai", "نیکولای"), ("shepherd", "شپرد"), ("ri", "ری"),
+    ("seung-ho", "سونگ‌هو"), ("ju-young", "جو‌یونگ"), ("ko", "کو"), ("kwon", "کوون"), ("moon", "مون"), ("shaw", "شاو"), ("blix", "بلیکس"), ("watcher", "واچر"), ("murphy", "مورفی"),
+    ("mills", "میلز"), ("carter", "کارتر"), ("haz", "هز"), ("gecko", "گکو"), ("espina", "اسپینا"), ("lopez", "لوپز"), ("kincaid", "کینکید"), ("hemlock", "هملاک"), ("selim", "سلیم"),
+    ("fayek", "فایق"), ("al-khatib", "الخطیب"), ("blake", "بلیک"), ("pax", "پکس"), ("armata", "آرماتا"), ("spokesperson", "سخنگو"), ("fernandez", "فرناندز"), ("alpha-one", "آلفا یک"), ("tempest", "تمپست"),
+    ("vortex", "ورتکس"), ("dagger", "دگر"), ("news", "خبر"), ("reporter", "خبرنگار"), ("marine", "تفنگدار"), ("soldier", "سرباز"), ("pilot", "خلبان"), ("operator", "اپراتور"), ("radio", "بی‌سیم"),
+    ("commander", "فرمانده"),
 ];
 
 /// F212 (2026-12-23, seen on screenshots): Red Dead Redemption 2 writes the speaker's name in grey with no colon ("Hosea When I
@@ -1647,6 +1657,9 @@ mod bare_name_tests {
     #[test]
     fn f212_the_new_games_names_in_persian() {
         for (en, fa) in [("Johnny", "جانی"), ("V", "وی"), ("Panam", "پانام"), ("El Gallo", "ال گایو"), ("Dollman", "دالمن"), ("Higgs", "هیگز"), ("Hosea", "هوزیا")] {
+            assert_eq!(name_in("fa", en, None), fa, "{en}");
+        }
+        for (en, fa) in [("Lt. West", "ستوان وست"), ("Price", "پرایس"), ("Laswell", "لاسول"), ("Al-Khatib", "الخطیب"), ("Pax Spokesperson", "پکس سخنگو"), ("Gecko", "گکو"), ("Soap", "سوپ")] {
             assert_eq!(name_in("fa", en, None), fa, "{en}");
         }
         assert_eq!(plain_name("V: What's going on?"), Some(("V".to_string(), "What's going on?")));

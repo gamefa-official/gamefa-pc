@@ -417,15 +417,18 @@ pub fn is_llm(engine: &str) -> bool {
 /// The words read off a document in the hand (doctext.rs).
 pub static DOCUMENT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
-/// Gamefa (owner 2026-12-23: "the dub late in Evil"): the subtitle line on screen as it was read, its speaker's name and all: sent beside
-/// its sentence in the other games, so that the server begins its voice with its translation (gtr 0.67.0).
-pub static SAID: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+thread_local! {
+    /// Gamefa (owner 2026-12-23: "the dub late in Evil"): the subtitle line on screen as it was read, its speaker's name and all: sent beside
+    /// its sentence in the other games, so that the server begins its voice with its translation (gtr 0.67.0).
+    /// (F213: a line's own, on the thread that translates it: several are on their way at once)
+    pub static SAID: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
 
 /// What the request says of the line it's from: only a lone sentence that ends it.
 fn said_of(texts: &[&str]) -> Option<String> {
-    let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    let said = SAID.with_borrow(|s| s.clone());
     match texts {
-        [t] if !t.trim().is_empty() && said.trim_end().ends_with(t.trim()) => Some(said.clone()),
+        [t] if !t.trim().is_empty() && said.trim_end().ends_with(t.trim()) => Some(said),
         _ => None,
     }
 }

@@ -880,6 +880,134 @@ pub fn centered_words(words: &[Word], crop_x: f64, frame_w: f64) -> Vec<Word> {
     }
 }
 
+/// The words' rows on the picture, top to bottom, each left to right (by position: the reader can number them otherwise).
+fn rows_of(words: &[Word]) -> (f64, Vec<Vec<Word>>) {
+    let mut hs: Vec<u32> = words.iter().map(|w| w.rect.3).collect();
+    hs.sort_unstable();
+    let mh = hs.get(hs.len() / 2).map_or(1.0, |&h| h.max(4) as f64);
+    let cy = |w: &Word| w.rect.1 as f64 + w.rect.3 as f64 / 2.0;
+    let mut by_y: Vec<Word> = words.to_vec();
+    by_y.sort_by(|a, b| cy(a).total_cmp(&cy(b)));
+    let mut rows: Vec<(f64, Vec<Word>)> = Vec::new();
+    for w in by_y {
+        match rows.last_mut() {
+            Some((y, row)) if cy(&w) - *y < 0.6 * mh => row.push(w),
+            _ => rows.push((cy(&w), vec![w])),
+        }
+    }
+    let rows = rows.into_iter().map(|(_, mut r)| {
+        r.sort_by_key(|w| w.rect.0);
+        r
+    });
+    (mh, rows.collect())
+}
+
+/// Where Call of Duty: Modern Warfare 4's column of names ends and its lines begin, in parts of the picture's width.
+const NAMES_END: f64 = 0.388;
+
+/// Gamefa, F214 (owner 2026-12-23: "add the newest Modern Warfare and Battlefield"; measured on players' videos): Modern Warfare 4's films
+/// have a centred "Park: [He called me 'sir'. We're the same rank.]"; in play its lines are a table, up to four rows, one for each thing
+/// said: who speaks in a column of its own that ends at 0.384 of the picture's width, with no colon, the words from 0.392 on. A row reaches
+/// as far to the right as its line is long, so `centered_words` lost most of them. Here each row's name gets its colon, and what
+/// stands beside the lines (the gun's counter) is left out.
+pub fn named_rows(words: &[Word], crop_x: f64, frame_w: f64) -> Vec<Word> {
+    if words.is_empty() || frame_w <= 0.0 {
+        return Vec::new();
+    }
+    let (mh, rows) = rows_of(words);
+    let left = |w: &Word| (crop_x + w.rect.0 as f64) / frame_w;
+    let right = |w: &Word| (crop_x + (w.rect.0 + w.rect.2) as f64) / frame_w;
+    let mut out: Vec<Word> = Vec::new();
+    let (mut line, mut table) = (0, false);
+    for row in rows {
+        // (its pieces, a gap wider than three text heights between them: the one over the names' edge, else the one in the middle)
+        let mut runs: Vec<Vec<Word>> = Vec::new();
+        for w in row {
+            match runs.last_mut() {
+                Some(r) if (w.rect.0 as f64) <= r.last().map_or(0.0, |l| (l.rect.0 + l.rect.2) as f64) + 3.0 * mh => r.push(w),
+                _ => runs.push(vec![w]),
+            }
+        }
+        let ends = |r: &[Word]| (left(&r[0]), r.iter().map(&right).fold(0.0, f64::max));
+        let at_edge = |r: &Vec<Word>| ends(r).0 <= NAMES_END + 0.02 && ends(r).1 >= NAMES_END - 0.02;
+        let middle = |r: &Vec<Word>| ((ends(r).0 + ends(r).1) / 2.0 - 0.5).abs() <= 0.04;
+        let Some(mut r) = runs.iter().position(at_edge).or_else(|| runs.iter().position(middle)).map(|i| runs.swap_remove(i)) else { continue };
+        let tokens: Vec<&str> = r.iter().map(|w| w.text.as_str()).collect();
+        let has_name = name_len(&tokens).is_some();
+        let split = (1..r.len().min(5)).find(|&i| right(&r[i - 1]) <= NAMES_END + 0.006 && left(&r[i]) >= NAMES_END - 0.006 && is_name_cell(&tokens[..i]));
+        if let Some(n) = split.filter(|_| !has_name) {
+            // (at most two words of it, no number: "Marine 2", "LT. WEST" -> "Marine:", "Lt. West:")
+            let mut name: Vec<Word> = r.drain(..n).filter(|w| w.text.chars().any(char::is_alphabetic)).collect();
+            name.drain(..name.len().saturating_sub(2));
+            for w in &mut name {
+                let letters = w.text.chars().filter(|c| c.is_alphabetic()).count();
+                if letters > 2 && !w.text.chars().any(char::is_lowercase) || w.text.ends_with('.') && letters == 2 {
+                    w.text = w.text.chars().enumerate().map(|(i, c)| if i == 0 { c } else { c.to_ascii_lowercase() }).collect();
+                }
+            }
+            if let Some(w) = name.last_mut() {
+                w.text.push(':');
+            }
+            name.append(&mut r);
+            r = name;
+            table = true;
+        } else if !has_name && !middle(&r) && !(table && left(&r[0]) >= NAMES_END - 0.006) {
+            // (neither a name's row, nor a centred line, nor a row's words going on under it)
+            continue;
+        }
+        for mut w in r {
+            w.line = line;
+            out.push(w);
+        }
+        line += 1;
+    }
+    out
+}
+
+/// A cell of `named_rows`' column of names: words with their capital ("Valeria", "Lt. West", "SK Marine", "Marine 2"), not a sentence's.
+fn is_name_cell(tokens: &[&str]) -> bool {
+    const TITLES: [&str; 12] = ["lt.", "sgt.", "col.", "cpl.", "pvt.", "pfc.", "capt.", "gen.", "maj.", "mr.", "mrs.", "dr."];
+    tokens[0].chars().next().is_some_and(char::is_uppercase)
+        && tokens.iter().all(|t| {
+            let c = t.chars().next().unwrap_or(' ');
+            (c.is_uppercase() || c.is_ascii_digit())
+                && t.chars().all(|c| c.is_alphanumeric() || is_dash(c) || is_apostrophe(c) || c == '.')
+                && (!t.ends_with('.') || TITLES.contains(&t.to_lowercase().as_str()))
+        })
+        && tokens.iter().any(|t| t.chars().filter(|c| c.is_alphabetic()).count() >= 2)
+}
+
+/// `named_rows`' and the like: each thing said on its own, a row with no name of its own the one's above it going on. (`speaker_lines` goes
+/// by GTA VI's brightness and by a sentence's end: two people's rows became one when the first ended with "(chuckles)".) Fewer than two: none.
+pub fn named_parts(words: &[Word]) -> Vec<(String, f64)> {
+    let mut out: Vec<String> = Vec::new();
+    for row in rows_of(words).1 {
+        let text = row.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+        let text = fix_contractions(&text.split_whitespace().collect::<Vec<_>>().join(" "));
+        match out.last_mut() {
+            Some(p) if split_name(&text).is_none() => {
+                p.push(' ');
+                p.push_str(&text);
+            }
+            _ => out.push(text),
+        }
+    }
+    if out.len() < 2 { Vec::new() } else { out.into_iter().map(|t| (t, 1.0)).collect() }
+}
+
+/// F214: Battlefield 6 writes a tank's and a boat's buttons where its lines are on foot ("ZOOM", "SWITCH WEAPON", "BOOST"), the lines going up
+/// over them: a row with hardly a small letter in it is no line ("Carter: GO!" has its name's).
+pub fn without_prompts(words: &[Word]) -> Vec<Word> {
+    let mut out = Vec::new();
+    for row in rows_of(words).1 {
+        let count = |f: fn(char) -> bool| row.iter().flat_map(|w| w.text.chars()).filter(|&c| f(c)).count();
+        if count(char::is_lowercase) * 5 >= count(char::is_alphabetic) {
+            out.extend(row);
+        }
+    }
+    out
+}
+
 /// Join words and drop OCR noise (almost no letters).
 pub fn clean(words: &[Word]) -> String {
     let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -3097,5 +3225,75 @@ mod centered_tests {
         assert_eq!(colon_case(&["Lucia: I told you about", "Dunk He's a good guy"], 0, true, d), "Lucia: I told you about Dunk He's a good guy");
         // in its colour but said to: "Dunk, you're good." keeps its comma
         assert_eq!(colon_case(&["Dunk, you're good."], 1, true, d), "Dunk, you're good.");
+    }
+}
+
+/// F214: the places are the ones measured on players' videos, 2026-12-23 (parts of the picture; the reader's boxes).
+#[cfg(test)]
+mod named_rows_tests {
+    use super::*;
+
+    /// Pieces of text at (x0, x1, y): their words side by side over the piece's width, in the area's crop of a 1920x1080 picture.
+    fn at(area: (f64, f64), pieces: &[(f64, f64, f64, &str)]) -> Vec<Word> {
+        let mut out = Vec::new();
+        for (n, &(x0, x1, y, text)) in pieces.iter().enumerate() {
+            let per = (x1 - x0) * 1920.0 / text.chars().count() as f64;
+            let mut c = 0;
+            for w in text.split(' ') {
+                let len = w.chars().count();
+                let (x, wd) = ((x0 - area.0) * 1920.0 + c as f64 * per, len as f64 * per);
+                if !w.is_empty() {
+                    out.push(Word { text: w.into(), rect: (x as u32, ((y - area.1) * 1080.0) as u32, wd as u32, 24), line: n as u32 });
+                }
+                c += len + 1;
+            }
+        }
+        out
+    }
+    const MW4: (f64, f64) = (0.24, 0.765);
+    fn mw4(pieces: &[(f64, f64, f64, &str)]) -> (String, Vec<String>) {
+        let w = named_rows(&at(MW4, pieces), MW4.0 * 1920.0, 1920.0);
+        (clean(&w), named_parts(&w).into_iter().map(|p| p.0).collect())
+    }
+
+    #[test]
+    fn f214_modern_warfare_4s_rows() {
+        // in play: the name's column, no colon; each row its own line
+        let (t, p) = mw4(&[(0.351, 0.383, 0.799, "Valeria"), (0.392, 0.529, 0.798, "Luca, we're on foot. Keep driving."), (0.351, 0.383, 0.839, "Valeria"), (0.393, 0.485, 0.839, "We'll find a way to you.")]);
+        assert_eq!(t, "Valeria: Luca, we're on foot. Keep driving. Valeria: We'll find a way to you.");
+        assert_eq!(p, ["Valeria: Luca, we're on foot. Keep driving.", "Valeria: We'll find a way to you."]);
+        // three people, one row with its name and words read as one piece
+        let (_, p) = mw4(&[(0.359, 0.383, 0.800, "Jae"), (0.391, 0.501, 0.800, "Dunn... Dunn, grab his tags."), (0.359, 0.383, 0.838, "Dunn"), (0.393, 0.640, 0.839, "What are you talking about? We gotta get him outta here, man!"), (0.364, 0.506, 0.878, "Cho  Huh? No! We can't leave him.")]);
+        assert_eq!(p, ["Jae: Dunn... Dunn, grab his tags.", "Dunn: What are you talking about? We gotta get him outta here, man!", "Cho: Huh? No! We can't leave him."]);
+        // the first ends with no full stop, the second is another's; the gun's counter beside them
+        let (_, p) = mw4(&[(0.358, 0.383, 0.799, "DUNN"), (0.393, 0.709, 0.800, "Well I'm just gonna get myself a drink so I can wash this 'hwe' down... (chuckles)"), (0.361, 0.383, 0.838, "Park"), (0.393, 0.531, 0.840, "(chuckles) [You're a fucking idiot.]"), (0.752, 0.760, 0.838, "16")]);
+        assert_eq!(p, ["Dunn: Well I'm just gonna get myself a drink so I can wash this 'hwe' down... (chuckles)", "Park: (chuckles) [You're a fucking idiot.]"]);
+        for (name, words, want) in [("LT. WEST", "A-firm. Echo platoon is pinned down.", "Lt. West: A-firm. Echo platoon is pinned down."), ("SK Marine", "Delta's in contact!", "SK Marine: Delta's in contact!"), ("Marine 2", "Move up!", "Marine: Move up!")] {
+            assert_eq!(mw4(&[(0.383 - 0.005 * name.len() as f64, 0.383, 0.80, name), (0.392, 0.392 + 0.0045 * words.len() as f64, 0.80, words)]).0, want);
+        }
+        // a row too long goes on under itself
+        assert_eq!(mw4(&[(0.359, 0.384, 0.808, "Price"), (0.392, 0.741, 0.808, "Do you even remember which side"), (0.392, 0.45, 0.847, "you're on?!")]).0, "Price: Do you even remember which side you're on?!");
+        // films: the colon is there, the line in the middle
+        assert_eq!(mw4(&[(0.405, 0.593, 0.844, "Park: [He called me 'sir'. We're the same rank.]")]).0, "Park: [He called me 'sir'. We're the same rank.]");
+        assert_eq!(mw4(&[(0.359, 0.640, 0.782, "News Reporter: the son of the recently deceased leader, Ri Seung-Ho.")]).0, "News Reporter: the son of the recently deceased leader, Ri Seung-Ho.");
+        // no line at all: the counter, a button's words at the side
+        assert_eq!(mw4(&[(0.70, 0.76, 0.85, "TOGGLE ZOOM"), (0.25, 0.33, 0.88, "Take Cover")]).0, "");
+    }
+
+    #[test]
+    fn f214_battlefield_6s_buttons_are_no_line() {
+        const A: (f64, f64) = (0.26, 0.715);
+        let read = |p: &[(f64, f64, f64, &str)]| {
+            let w = centered_words(&without_prompts(&at(A, p)), A.0 * 1920.0, 1920.0);
+            (clean(&w), named_parts(&w).len())
+        };
+        let buttons = [(0.408, 0.441, 0.883, "ZOOM"), (0.544, 0.651, 0.883, "SWITCH WEAPON"), (0.399, 0.458, 0.858, "BOOST")];
+        assert_eq!(read(&buttons).0, "");
+        let mut tank = vec![(0.307, 0.689, 0.732, "Al-Khatib: Vortex 2-1, keep up the pressure. I'll advance to take down"), (0.307, 0.383, 0.763, "that overpass.")];
+        tank.extend(buttons);
+        assert_eq!(read(&tank), ("Al-Khatib: Vortex 2-1, keep up the pressure. I'll advance to take down that overpass.".into(), 0));
+        // two lines, the second starting at the left with the first
+        assert_eq!(read(&[(0.306, 0.691, 0.861, "Mills: Every person who has believed they were smarter than I am is no"), (0.306, 0.562, 0.892, "longer alive. And I've never had to pull a trigger.")]).0, "Mills: Every person who has believed they were smarter than I am is no longer alive. And I've never had to pull a trigger.");
+        assert_eq!(read(&[(0.44, 0.56, 0.891, "Carter: GO! GO!")]).0, "Carter: GO! GO!");
     }
 }

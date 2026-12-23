@@ -121,9 +121,9 @@ pub fn check() -> Result<Option<Update>> {
     let mut got = None;
     // (Gamefa for Mac, 0.2.32: its own mac.json, the same version as Windows' (one code, both built together))
     let bases = if cfg!(target_os = "macos") {
-        ["https://app.diginoy.com/dl/mac.json", "https://app.gamefa.com/dl/mac.json", "https://play.gamefa.com/gtr/dl/mac.json"]
+        ["https://app.diginoy.com/dl/mac.json", "https://app2.gamefa.net/dl/mac.json", "https://app.gamefa.com/dl/mac.json", "https://play.gamefa.com/gtr/dl/mac.json"]
     } else {
-        [GAMEFA_PC_JSON, "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"]
+        [GAMEFA_PC_JSON, "https://app2.gamefa.net/dl/pc.json", "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"]
     };
     for base in bases {
         match http().get(format!("{base}?t={t}")).timeout(Duration::from_secs(12)).send() {
