@@ -806,21 +806,21 @@ fn gamefa_pack_again(webview: tauri::Webview) -> Result<(), String> {
 /// Gamefa PC 0.1.30 (owner 2026-11-24: "the dub in Windows too"): a named line's voice ({"k", "url"} or {"k", "why"}),
 /// from this PC's copy, the game server, or made now (gtr /dub).
 #[tauri::command]
-async fn gamefa_dub_voice(webview: tauri::Webview, state: tauri::State<'_, AppState>, en: String, tr: String) -> Result<serde_json::Value, String> {
+async fn gamefa_dub_voice(webview: tauri::Webview, state: tauri::State<'_, AppState>, en: String, tr: String, all: Option<bool>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
     let (token, game) = {
         let c = state.cfg.lock().unwrap();
         (c.libre_key.clone(), c.game())
     };
-    tauri::async_runtime::spawn_blocking(move || dub::voice(&data_dir(), &token, &game, &en, &tr)).await.map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || dub::voice(&data_dir(), &token, &game, &en, &tr, all.unwrap_or(false))).await.map_err(|e| e.to_string())
 }
 
 /// Gamefa PC 0.1.30: the voices of the lines most likely to come after k, fetched in the background.
 #[tauri::command]
-fn gamefa_dub_ahead(webview: tauri::Webview, state: tauri::State<'_, AppState>, k: String) -> Result<(), String> {
+fn gamefa_dub_ahead(webview: tauri::Webview, state: tauri::State<'_, AppState>, k: String, all: Option<bool>) -> Result<(), String> {
     main_only(&webview)?;
     let token = state.cfg.lock().unwrap().libre_key.clone();
-    dub::ahead(data_dir(), token, k);
+    dub::ahead(data_dir(), token, k, all.unwrap_or(false));
     Ok(())
 }
 

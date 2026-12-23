@@ -17,6 +17,17 @@
     return Number.isFinite(v) && localStorage.getItem(VOL) !== null ? Math.min(100, Math.max(0, v)) : 100;
   };
 
+  // ---- 0.2.53 (owner 2026-12-23: "a player asks for the voices of the people of the street and of everything in GTA; the
+  // default is good as it is, but let whoever wants it turn it on"): what is said besides the story's characters, each
+  // under its own switch, all off until chosen (as Android's DubMore). The story comes first: these wait for it.
+  const STORY = 0, STREET = 1, PLAIN = 2, TEXTS = 3;
+  const MORE = { [STREET]: "gamefa-dub-street", [PLAIN]: "gamefa-dub-plain", [TEXTS]: "gamefa-dub-texts" };
+  const more = (kind) => kind === STORY || localStorage.getItem(MORE[kind]) === "1";
+  const TEXT_AREAS = ["phone", "instructions", "mission_card", "help"];
+  const LATE = { [STORY]: 15000, [STREET]: 8000, [PLAIN]: 8000, [TEXTS]: 20000 };
+  // may a line of this kind join the queue? the story's always; the others not while the story waits
+  const joins = (kind) => kind === STORY || (kind === TEXTS ? !queue.length : queue.length < 2 && !queue.some((p) => p.kind === STORY));
+
   // ---- the same line read again (perhaps a letter off), as gtr's norm and the phone's similar()
   const QUOTES = { "‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", " ": " " };
   const norm = (s) => s.replace(/[‘’“”–— ]/g, (c) => QUOTES[c]).replace(/[\s\u001c-\u001f]+/g, " ").trim().replace(/\.+$/, "").toLowerCase();
@@ -81,6 +92,8 @@
   let player = null;
   let curAt = 0; // when the line now spoken appeared
   let curRate = 1;
+  let curKind = STORY;
+  const texts = []; // {en, at}: the game's texts read out in the last 15 minutes (a goal stays on the screen for minutes)
   let newestAt = 0; // when the newest dialogue line appeared
   let newestText = "";
   const st = { played: 0, skipped: 0, fast: 0, err: "" };
@@ -89,6 +102,7 @@
   // each line waiting 0.15 faster, a voice 3 / 5 / 8 s behind its line at least 1.3 / 1.5 / 1.7, at most 1.7 (the pitch kept)
   const MAX_RATE = 1.7;
   function wanted() {
+    if (curKind === TEXTS) return 1; // (a message read out has no picture to keep up with)
     let n = queue.length;
     if (newestAt > curAt + 300) n++;
     let s = 1 + 0.15 * Math.min(n, 4);
@@ -112,6 +126,7 @@
     const a = new Audio(p.url);
     player = a;
     curAt = p.at;
+    curKind = p.kind;
     a.volume = vol() / 100;
     a.preservesPitch = true;
     curRate = wanted();
@@ -135,7 +150,7 @@
     while (!player && queue.length) {
       const p = queue[0];
       // (0.2.8: far behind, the oldest lines are not said at all: more than two waiting, or said 15 s after their line)
-      if (queue.length > 2 || Date.now() - p.at > 15000) {
+      if (queue.length > 2 || Date.now() - p.at > LATE[p.kind]) {
         queue.shift();
         st.skipped++;
         continue;
@@ -159,6 +174,7 @@
     login: "اول با حساب گیمفا وارد شوید",
     "no-speaker": "نام گوینده شناخته نشد",
     locals: "",
+    long: "",
     "no-persian": "ترجمهٔ فارسی جمله نبود",
     fetch: "صدا ساخته شد ولی دانلود نشد",
     disk: "روی دیسک نوشته نشد",
@@ -166,14 +182,14 @@
 
   async function ask(p) {
     p.asked = Date.now();
-    const r = await invoke("gamefa_dub_voice", { en: p.en, tr: p.fa }).catch(() => null);
+    const r = await invoke("gamefa_dub_voice", { en: p.en, tr: p.fa, all: p.kind !== STORY }).catch(() => null);
     if (r && r.url) {
       p.url = r.url;
       p.state = "ready";
-      invoke("gamefa_dub_ahead", { k: r.k }).catch(() => {});
+      if (p.kind !== TEXTS) invoke("gamefa_dub_ahead", { k: r.k, all: more(STREET) || more(PLAIN) }).catch(() => {});
     } else {
       p.state = "failed";
-      if (!r || r.why !== "locals") st.err = (r && (WHY[r.why] || r.why)) || "خطا";
+      if (!r || (r.why !== "locals" && p.kind === STORY)) st.err = (r && (WHY[r.why] || r.why)) || "خطا";
     }
     pump();
   }
@@ -195,7 +211,12 @@
     if (!on() || ev.error || !ev.en || !ev.segments || !ev.segments.length) return;
     // (0.2.10, owner 2026-12-06: "the text messages are not dubbed"): only spoken lines - never the phone's messages, the
     // message notices, the cards or the tips (as Android's GameAreas)
-    if (["help", "instructions", "__screen_reason", "phone", "notices", "mission_card", "car_card"].includes(ev.area)) return;
+    // (0.2.53: the messages, the goal and the tips read out only for whoever turned that on)
+    if (TEXT_AREAS.includes(ev.area)) {
+      if (more(TEXTS)) readOut(ev);
+      return;
+    }
+    if (["__screen_reason", "notices", "car_card"].includes(ev.area)) return;
     const ens = linesOf(ev.en_segments), fas = linesOf(ev.segments);
     if (ens.length > 1) {
       // (0.2.23: not as many Persian lines as English ones: the whole block was said as one, the lines already said too;
@@ -229,6 +250,30 @@
     const ws = en.slice(0, c).replace(/\s+in\s+\S+$/i, "").split(/\s+/).filter(Boolean);
     return ws.some((w) => oneOf(w, NO_DUB)) || (ws.length === 1 && oneOf(ws[0], NO_DUB_ALONE));
   }
+  function put(p) {
+    // (a line of the story is here: the street's and the texts still waiting give way, a text being read stops)
+    if (p.kind === STORY) {
+      for (let i = queue.length - 1; i >= 0; i--) if (queue[i].kind !== STORY) queue.splice(i, 1);
+      if (player && curKind === TEXTS) {
+        player.pause();
+        player = null;
+      }
+    }
+    queue.push(p);
+    ask(p);
+    draw();
+  }
+  function readOut(ev) {
+    const ens = linesOf(ev.en_segments), fas = linesOf(ev.segments);
+    const rows = ens.length > 1 && ens.length === fas.length ? ens.map((en, i) => [en, fas[i]]) : [[String(ev.en), textOf(ev.segments).trim()]];
+    const now = Date.now();
+    while (texts.length && now - texts[0].at > 15 * 60000) texts.shift();
+    for (const [en, fa] of rows) {
+      if ((en.match(/[a-z]/gi) || []).length < 2 || !/[؀-ۿ]/.test(fa) || !joins(TEXTS) || texts.some((x) => similar(x.en, en))) continue;
+      texts.push({ en, at: now });
+      put({ en, fa, at: now, state: "asking", url: "", asked: now, kind: TEXTS });
+    }
+  }
   function heard(en, fa) {
     if (!en || (fa !== null && !/[؀-ۿ]/.test(fa))) return;
     fa = fa || "";
@@ -241,18 +286,20 @@
     const named = NAMED.test(en) && !languageTag(en);
     while (said.length && now - said[0].at > 30000) said.shift();
     // (read without its name's colon first, it had no voice: with the name it is said)
-    if (said.some((x) => (x.named || !named) && sameLine(x, { en, fa }))) return;
-    said.push({ en, fa, at: now, named });
+    // (0.2.53: nor when it was said already without its name: x.plain)
+    if (said.some((x) => (x.named || x.plain || !named) && sameLine(x, { en, fa }))) return;
+    const me = { en, fa, at: now, named };
+    said.push(me);
     // (0.2.46, owner 2026-12-22: Resident Evil...): the other games' lines are said without a name too (gtr 0.56.0)
     const other = typeof profileGame === "function" && profileGame() !== "gta6";
     if (!other) countNames(en, named);
-    if (!named && (!other || languageTag(en))) return;
-    // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" never said
-    if (locals(en)) return;
-    const p = { en, fa, at: now, state: "asking", url: "", asked: now };
-    queue.push(p);
-    ask(p);
-    draw();
+    const plain1 = !named && (!other || languageTag(en));
+    // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" said only for whoever
+    // turned them on (0.2.53)
+    const kind = locals(en) ? STREET : plain1 ? PLAIN : STORY;
+    if (!more(kind) || !joins(kind)) return;
+    me.plain = kind === PLAIN;
+    put({ en, fa, at: now, state: "asking", url: "", asked: now, kind });
   }
 
   // a newer subtitle while a voice plays: that voice faster at once (never slower mid-line)
@@ -293,6 +340,11 @@
     if (!box.checked) stopAll();
     draw();
   };
+  for (const id of Object.values(MORE)) {
+    const c = $g(id);
+    c.checked = localStorage.getItem(id) === "1";
+    c.onchange = () => localStorage.setItem(id, c.checked ? "1" : "0");
+  }
   const slider = $g("gamefa-dub-vol");
   slider.value = vol();
   $g("gamefa-dub-vol-n").textContent = vol().toLocaleString("fa-IR") + "٪";

@@ -120,11 +120,16 @@ fn download(data: &Path, k: &str) -> bool {
 }
 
 /// gtr /dub: the voice made now (a few seconds); {ok, k}
-fn make(token: &str, game: &str, en: &str, tr: &str) -> Result<bool, String> {
+fn make(token: &str, game: &str, en: &str, tr: &str, all: bool) -> Result<bool, String> {
+    let mut body = serde_json::json!({ "key": token, "en": en, "tr": tr, "game": game });
+    // (0.2.53: the street's people and the lines without a name have a voice only when asked for: gtr 0.63.0)
+    if all {
+        body["all"] = 1.into();
+    }
     let r = reqwest::blocking::Client::new()
         .post(format!("{}/dub", vi_translator_core::gamefa_net::base()))
         .timeout(Duration::from_secs(75))
-        .json(&serde_json::json!({ "key": token, "en": en, "tr": tr, "game": game }))
+        .json(&body)
         .send()
         .map_err(|_| "net".to_string())?;
     let code = r.status().as_u16();
@@ -143,14 +148,14 @@ fn make(token: &str, game: &str, en: &str, tr: &str) -> Result<bool, String> {
 
 /// The voice of a named line as a data: address for the page's player, or why there is none
 /// ({"k", "url"} or {"k", "why"}).
-pub fn voice(data: &Path, token: &str, game: &str, en: &str, tr: &str) -> serde_json::Value {
+pub fn voice(data: &Path, token: &str, game: &str, en: &str, tr: &str, all: bool) -> serde_json::Value {
     let k = key(game, en);
     let f = file(data, &k);
     if !f.exists() && !download(data, &k) {
         if token.trim().is_empty() {
             return serde_json::json!({ "k": k, "why": "login" });
         }
-        match make(token.trim(), game, en, tr) {
+        match make(token.trim(), game, en, tr, all) {
             Ok(_) => {
                 if !download(data, &k) {
                     return serde_json::json!({ "k": k, "why": "fetch" });
@@ -167,14 +172,14 @@ pub fn voice(data: &Path, token: &str, game: &str, en: &str, tr: &str) -> serde_
 
 /// The voices of the ~150 lines most likely to come after k (about ten minutes of play), fetched in the
 /// background; a newer call stops an older one.
-pub fn ahead(data: PathBuf, token: String, k: String) {
+pub fn ahead(data: PathBuf, token: String, k: String, all: bool) {
     if !ok_key(&k) || token.trim().is_empty() {
         return;
     }
     let ahead_gen = AHEAD_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let Ok(r) = reqwest::blocking::Client::new()
-            .get(format!("{}/next?n=150&k={k}&key={}", vi_translator_core::gamefa_net::base(), token.trim()))
+            .get(format!("{}/next?n=150&k={k}&key={}{}", vi_translator_core::gamefa_net::base(), token.trim(), if all { "&all=1" } else { "" }))
             .timeout(Duration::from_secs(20))
             .send()
         else {

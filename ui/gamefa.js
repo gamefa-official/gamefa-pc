@@ -90,6 +90,8 @@
   nat.hidden = true;
   btn.after(nat);
   const L = { phone: "", local: "", ticket: "", purpose: "", wait: 0, busy: false, stack: [], cur: null, err: null };
+  // (owner 2026-12-23: the number beside «کد پیامک‌شده» came in reverse: in one piece, left to right, inside the sentence)
+  const ltrNum = (n) => (n ? "\u2066" + n.replace(/ /g, "") + "\u2069" : "");
   let codeTimer = 0;
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -168,7 +170,7 @@
     });
   }
   function passScreen(byName = false) {
-    screen("pass" + byName, () => passScreen(byName), "ورود با رمز", byName ? "" : "رمز حساب گیمفای " + L.local + " را بنویسید.", () => {
+    screen("pass" + byName, () => passScreen(byName), "ورود با رمز", byName ? "" : "رمز حساب گیمفای " + ltrNum(L.local) + " را بنویسید.", () => {
       const who = byName ? box("نام کاربری، ایمیل یا شمارهٔ موبایل", "text") : null;
       const pass = box("رمز", "password");
       main("ورود", () => step("password", { login: byName ? who.value : L.phone, password: pass.value }));
@@ -184,9 +186,9 @@
     });
   }
   function codeScreen() {
-    const words = L.purpose === "register" ? "کد پیامک‌شده به " + L.local + " را بنویسید؛ بعد حساب گیمفایتان را می‌سازید."
-      : L.purpose === "forgot" ? "کد پیامک‌شده به " + L.local + " را بنویسید؛ بعد رمز تازه می‌گذارید."
-      : "کد پیامک‌شده به " + L.local + " را بنویسید.";
+    const words = L.purpose === "register" ? "کد پیامک‌شده به " + ltrNum(L.local) + " را بنویسید؛ بعد حساب گیمفایتان را می‌سازید."
+      : L.purpose === "forgot" ? "کد پیامک‌شده به " + ltrNum(L.local) + " را بنویسید؛ بعد رمز تازه می‌گذارید."
+      : "کد پیامک‌شده به " + ltrNum(L.local) + " را بنویسید.";
     let again;
     screen("code", codeScreen, "کد پیامکی", words, () => {
       const c = box("کد", "text");
@@ -264,7 +266,7 @@
       return;
     }
     if (j.phone) L.phone = j.phone;
-    if (j.local) L.local = j.local;
+    if (j.local) L.local = j.local.replace(/ /g, "");
     if ("ticket" in j) L.ticket = j.ticket || "";
     switch (j.step) {
       case "password": return passScreen();
@@ -1166,6 +1168,10 @@
       : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
     else if (!cards.length) shop.append(elt("p", "شمارهٔ کارت گیمفا هنوز ثبت نشده است (پیشخوان: «تنظیمات» › «اشتراک»).", "muted small"));
     else {
+      // (owner 2026-12-23: "write in red: send the receipt's picture right here, so the subscription is activated")
+      const red = elt("p", "لطفاً عکس رسید واریزی را در همین قسمت ارسال کنید تا اشتراک شما فعال شود.");
+      red.style.cssText = "color:#ec204b;font-weight:700";
+      shop.append(red);
       shop.append(elt("p", "۱. مدت اشتراک را انتخاب کنید:"));
       const plans = elt("div", "", "gf-plans");
       const sum = elt("b");
