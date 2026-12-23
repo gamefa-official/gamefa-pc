@@ -37,11 +37,11 @@
     if (!t) return;
     t.querySelector(".gf-gold")?.remove();
     if (!s || !(s.until * 1000 > Date.now()) || s.trial) return;
+    // 0.2.56 (owner 2026-12-23): the words «مشترک گیمفا» with a crown in place of the tick, as on the site and on Android
     const g = document.createElement("span");
     g.className = "gf-gold";
-    g.title = "مشترک گیمفا";
-    g.textContent = "✓";
-    g.style.cssText = "display:inline-grid;place-items:center;width:1.15em;height:1.15em;margin-inline-start:.4em;border-radius:50%;background:#e0a100;color:#fff;font-size:.85em;font-weight:900;line-height:1";
+    g.innerHTML = '<svg viewBox="0 0 24 24" width="1.25em" height="1.25em" style="vertical-align:-.25em" aria-hidden="true"><path fill="#e0a100" d="M3 7.5l4.7 3.6L12 4.5l4.3 6.6L21 7.5 19.2 18H4.8z"/></svg> مشترک گیمفا';
+    g.style.cssText = "margin-inline-start:.5em;color:#c98f00;font-size:.85em;font-weight:700;white-space:nowrap";
     t.append(g);
   }
 
@@ -841,6 +841,12 @@
   // window comes back to the front, so a subscription bought or approved elsewhere shows at once
   let subAt = 0;
   const subDay = (t) => new Date(t * 1000).toLocaleDateString("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" });
+  // 0.2.56: a newcomer's free hours (gtr 0.61.0): until when, or how many (as Android's SubShop.newcomer)
+  const subHour = (t) => {
+    const d = new Date(t * 1000);
+    return d.toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + (d.toDateString() === new Date().toDateString() ? "" : " فردا");
+  };
+  const subHours = (t) => Math.max(1, Math.round((t - Date.now() / 1000) / 3600)).toLocaleString("fa-IR");
   function subDraw(s) {
     if (!s) return;
     subNow = s;
@@ -853,6 +859,8 @@
       note.textContent = n;
     };
     if (s.stale) say("✗ یک بار به اینترنت وصل شوید", "#ec204b", "مدتی است وضعیت اشتراک شما از سرور گیمفا پرسیده نشده است. به اینترنت وصل شوید و «بررسی اشتراک» را بزنید.");
+    else if (paid && s.newcomer && s.begun) say("آزمایش رایگان شما باز است ✓", "#1f9d55", "تا ساعت " + subHour(s.until) + " زیرنویس و دوبله کار می‌کند. برای بعد از آن اشتراک بخرید.");
+    else if (paid && s.newcomer) say(subHours(s.until) + " ساعت آزمایش رایگان دارید ✓", "#1f9d55", "زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن اشتراک بخرید.");
     else if (paid && s.trial) say("رسید شما در حال بررسی است ✓", "#1f9d55", "تا ساعت " + new Date(s.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + subDay(s.trial) + ") همه چیز باز است؛ بعد از تأیید، اشتراک خودش شروع می‌شود.");
     else if (paid) say("اشتراک شما فعال است ✓", "#1f9d55", "تا " + subDay(s.until) + " (" + Math.max(1, Math.ceil((s.until * 1000 - Date.now()) / 86400000)).toLocaleString("fa-IR") + " روز دیگر)؛ روی موبایل هم با همین حساب فعال است.");
     else if (s.free) say("ترجمه فعلاً برای همه رایگان است 🎉", "#1f9d55", "ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید.");
@@ -1151,6 +1159,16 @@
     i.style.cssText = `width:${size}px;height:${size}px;object-fit:contain;background:#fff;border-radius:9px;padding:3px;box-sizing:border-box;vertical-align:middle;margin-inline-end:8px`;
     return i;
   };
+  // 0.2.56 (owner 2026-12-23: "my Telegram id for the subscription only"): a button where the owner has written one in the panel
+  const tgHelp = (j) => {
+    const id = (/^https:\/\/t\.me\/(\w{4,40})$/.exec(j.support?.url || "") || [])[1];
+    if (!id) return [];
+    const p = elt("p");
+    const b = elt("button", "پشتیبانی تلگرامی (فقط اشتراک)", "gamefa-btn gamefa-btn-tiny");
+    b.onclick = () => invoke("gamefa_open_telegram", { id }).catch((e) => (b.textContent = String(e)));
+    p.append(b);
+    return [p];
+  };
   const pay = { plan: "m12", to: 0, way: "", file: null, id: "", card: "", busy: false };
   function shopDraw(j, said) {
     shop.innerHTML = "";
@@ -1172,11 +1190,19 @@
         l.append(elt("span", what, "muted"), elt("b", v));
         t.append(l);
       }
-      shop.append(t, elt("p", "با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
+      shop.append(t, ...tgHelp(j), elt("p", "با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
       return;
     }
     const msg = elt("p", said || "", "small");
     const where = payTo(j);
+    // 0.2.56: a newcomer's free hours, the shop open meanwhile
+    if (j.newcomer && j.newcomer.until * 1000 > Date.now()) {
+      const free = elt("p", j.newcomer.start
+        ? "آزمایش رایگان شما تا ساعت " + subHour(j.newcomer.until) + " باز است ✓ زیرنویس و دوبله کار می‌کند. برای بعد از آن، همین‌جا اشتراک بخرید."
+        : subHours(j.newcomer.until) + " ساعت آزمایش رایگان دارید ✓ زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن، همین‌جا اشتراک بخرید.");
+      free.style.cssText = "color:#1f9d55;font-weight:700";
+      shop.append(free);
+    }
     if (j.waiting) shop.append(elt("p", j.trial
       ? "رسید شما رسید ✓ تا ساعت " + new Date(j.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + faDay(j.trial) + ") می‌توانید از همه چیز استفاده کنید تا گیمفا رسید را بررسی کند. بعد از تأیید، اشتراک خودش شروع می‌شود."
       : "رسید شما رسید و در انتظار تأیید گیمفاست. بعد از تأیید، اشتراک خودش شروع می‌شود."));
@@ -1383,7 +1409,7 @@
     }
     const again = elt("button", "تازه کردن", "gamefa-btn gamefa-btn-tiny");
     again.onclick = () => !pay.busy && shopLoad();
-    shop.append(again);
+    shop.append(...tgHelp(j), again);
   }
   function shopLoad() {
     return invoke("gamefa_sub_shop", { pay: null }).then((j) => shopDraw(j), (e) => {

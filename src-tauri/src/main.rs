@@ -1305,9 +1305,14 @@ fn gamefa_quit(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
 
 /// Gamefa PC 0.2.26 (owner 2026-12-17): the support channel on Telegram, in the default browser.
 #[tauri::command]
-async fn gamefa_open_telegram(webview: tauri::Webview) -> Result<(), String> {
+async fn gamefa_open_telegram(webview: tauri::Webview, id: Option<String>) -> Result<(), String> {
     main_only(&webview)?;
-    open_url("https://t.me/app_gamefa")
+    // (0.2.56: the subscription's own support, the id the owner wrote in the panel; only a Telegram id is opened)
+    match id {
+        None => open_url("https://t.me/app_gamefa"),
+        Some(i) if (4..=40).contains(&i.len()) && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') => open_url(&format!("https://t.me/{i}")),
+        Some(_) => Err("نشانی تلگرام درست نیست.".into()),
+    }
 }
 
 /// Gamefa PC 0.1.24 (owner 2026-11-23): the globe at the top opens gamefa.com's main page in the browser.

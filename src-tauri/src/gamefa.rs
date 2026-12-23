@@ -223,7 +223,8 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
 /// /sub: the member's subscription, or a payment sent; the status and the answer.
 fn sub_ask(token: &str, pay: Option<serde_json::Value>, shop: bool) -> Result<(u16, serde_json::Value), String> {
     // (pay=1: the shop is drawn: the banks' logos too) (t=1: the test app, where the subscription is needed already, for the accounts that try it)
-    let url = format!("{}/sub?pay={}&t={}", vi_translator_core::gamefa_net::base(), shop as u8, crate::TEST as u8);
+    // (0.2.56: tg=1, nc=1: this app draws the Telegram button and a newcomer's free hours itself)
+    let url = format!("{}/sub?tg=1&nc=1&pay={}&t={}", vi_translator_core::gamefa_net::base(), shop as u8, crate::TEST as u8);
     let c = reqwest::blocking::Client::new();
     let r = match pay {
         Some(mut b) if b.is_object() => {
@@ -671,6 +672,9 @@ pub struct Sub {
     pub until: i64,
     /// until when a receipt that still waits opens the app (0: none)
     pub trial: i64,
+    /// 0.2.56: a newcomer's free hours (gtr 0.61.0): given now, and begun (they count from the first translation)
+    pub newcomer: bool,
+    pub begun: bool,
     pub waiting: bool,
     /// the shop is open to this member
     pub open: bool,
@@ -683,7 +687,7 @@ pub struct Sub {
 
 impl Default for Sub {
     fn default() -> Self {
-        Sub { active: true, free: true, until: 0, trial: 0, waiting: false, open: false, stale: false, offline_days: 14, checked: 0 }
+        Sub { active: true, free: true, until: 0, trial: 0, newcomer: false, begun: false, waiting: false, open: false, stale: false, offline_days: 14, checked: 0 }
     }
 }
 
@@ -707,6 +711,8 @@ impl Sub {
                 free: !j["required"].as_bool().unwrap_or(false),
                 until: j["until"].as_i64().unwrap_or(0),
                 trial: j["trial"].as_i64().unwrap_or(0),
+                newcomer: j["newcomer"]["until"].as_i64().unwrap_or(0) > now,
+                begun: j["newcomer"]["start"].as_i64().unwrap_or(0) > 0,
                 waiting: j["waiting"].as_bool().unwrap_or(false),
                 offline_days: j["offline_days"].as_i64().unwrap_or(14),
                 open: true,
@@ -782,6 +788,12 @@ mod sub_tests {
         assert!(!a.clone().at(now + 86400 * 13).stale && a.clone().at(now + 86400 * 13).active);
         assert!(a.clone().at(now + 86400 * 15).stale && !a.clone().at(now + 86400 * 15).active);
         assert!(!a.clone().at(now - 86400 * 3).active);
+        // a newcomer's free hours (0.2.56): open, and known from a receipt's hours; none once a receipt is sent
+        let n = s(200, json!({"ok": true, "required": true, "until": now + 43200, "trial": now + 43200, "newcomer": {"until": now + 43200, "start": 0}})).unwrap();
+        assert!(n.active && n.newcomer && !n.begun && !n.waiting);
+        let n = s(200, json!({"ok": true, "required": true, "until": now + 600, "trial": now + 600, "newcomer": {"until": now + 600, "start": now - 60}})).unwrap();
+        assert!(n.active && n.newcomer && n.begun);
+        assert!(!s(200, json!({"ok": true, "required": true, "until": now + 600, "trial": now + 600, "waiting": true, "newcomer": null})).unwrap().newcomer);
         let hours = Sub { until: now + 3600, trial: now + 3600, ..a };
         assert!(hours.clone().at(now + 3500).active && !hours.at(now + 3700).active);
     }
