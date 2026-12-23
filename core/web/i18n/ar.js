@@ -174,6 +174,8 @@ I18N.add("ar", {
   "Lower = faster reaction, more CPU.": "أقل = استجابة أسرع واستهلاك أكبر للمعالج.",
   "Wait for text to settle before translating (ms)": "انتظار استقرار النص قبل الترجمة (ملي ثانية)",
   "Avoids translating half-faded lines.": "يتجنب ترجمة الأسطر نصف الظاهرة.",
+  "Keep each subtitle on screen longer (seconds)": "إبقاء الترجمة على الشاشة مدة أطول (ثوانٍ)",
+  "Each subtitle stays this many seconds longer, to give you time to read. If the next line comes sooner, it takes its place. 0: as it was.": "تبقى كل ترجمة هذا العدد من الثواني أكثر لتجد وقتًا للقراءة. إذا جاء السطر التالي قبل ذلك أخذ مكانها. 0: كما كانت.",
   "Treat the English as gone after (ms)": "اعتبار النص الإنجليزي اختفى بعد (ملي ثانية)",
   "Ignores short OCR blinks. The translation then stays as long as the English was on screen, and switches to the next line as soon as it is ready.": "يتجاهل الومضات القصيرة في القراءة. تبقى الترجمة طالما بقي النص الإنجليزي على الشاشة، وتنتقل إلى السطر التالي فور جاهزيته.",
   "Clear memory": "مسح الذاكرة",

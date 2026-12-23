@@ -174,6 +174,8 @@ I18N.add("fa", {
   "Lower = faster reaction, more CPU.": "کمتر = واکنش سریع‌تر، مصرف CPU بیشتر.",
   "Wait for text to settle before translating (ms)": "انتظار برای ثابت شدن متن پیش از ترجمه (ms)",
   "Avoids translating half-faded lines.": "از ترجمه خطوط نیمه‌محو جلوگیری می‌کند.",
+  "Keep each subtitle on screen longer (seconds)": "ماندن زیرنویس روی صفحه (ثانیهٔ بیشتر)",
+  "Each subtitle stays this many seconds longer, to give you time to read. If the next line comes sooner, it takes its place. 0: as it was.": "هر زیرنویس چند ثانیه بیشتر بماند تا وقت خواندن داشته باشید. اگر جملهٔ بعدی زودتر برسد، جای آن را می‌گیرد. صفر: مثل حالت اول.",
   "Treat the English as gone after (ms)": "متن انگلیسی پس از این مدت رفته تلقی شود (ms)",
   "Ignores short OCR blinks. The translation then stays as long as the English was on screen, and switches to the next line as soon as it is ready.": "چشمک‌های کوتاه OCR را نادیده می‌گیرد. سپس ترجمه به همان مدتی که متن انگلیسی روی صفحه بود باقی می‌ماند و به‌محض آماده شدن خط بعدی، به آن می‌رود.",
   "Clear memory": "پاک کردن حافظه",
