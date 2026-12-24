@@ -1062,6 +1062,20 @@ pub fn tinted_names(game: &str, crop: Option<&Crop>, words: &mut Vec<Word>) -> b
     changed
 }
 
+/// The Witcher 3's answers to choose from are yellow, everything said is white: only the yellow words stay ([yellow]), or only the others.
+/// By rows: a word whose colour can't be told goes with its row.
+pub fn keep_yellow(crop: Option<&Crop>, words: &mut Vec<Word>, yellow: bool) {
+    let Some(crop) = crop else { return };
+    let mut out = Vec::new();
+    for row in rows_of(words).1 {
+        let is = |w: &Word| ink_of(crop, w.rect).map(|i| i.c[0] >= 0.9 && (0.62..1.02).contains(&i.c[1]) && i.c[2] <= 0.6);
+        let each: Vec<Option<bool>> = row.iter().map(is).collect();
+        let most = each.iter().filter(|v| **v == Some(true)).count() * 2 > each.iter().flatten().count();
+        out.extend(row.into_iter().zip(each).filter(|(_, v)| v.unwrap_or(most) == yellow).map(|(w, _)| w));
+    }
+    *words = out;
+}
+
 /// A word's letters: their colour, its strongest channel 1 (white: 1, 1, 1), and how bright they are (0 to 255).
 struct Ink {
     c: [f64; 3],

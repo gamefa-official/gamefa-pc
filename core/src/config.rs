@@ -1922,6 +1922,11 @@ impl Config {
             if active.game != "gta6" && look.place == "game" {
                 look.place.clear();
             }
+            // (#1563: The Witcher 3's Persian is under its English, the answers to choose from are over it: moved up for GTA VI, it
+            // covered them. "Top" and "middle" are there for whoever wants it higher)
+            if active.game == "witcher3" && look.place.is_empty() {
+                look.shift = look.shift.min(0);
+            }
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
                 look.apply(a, &style);
@@ -2285,7 +2290,9 @@ mod profile_tests {
             c.normalize();
             let a = &c.areas[0];
             assert_eq!((a.font_scale, a.style.as_ref().unwrap().text_color.as_str()), (1.45, "#ffd25a"), "{id}");
-            assert!((was.out_y - 0.05 - a.out_y).abs() < 1e-9, "{id}: {} {}", was.out_y, a.out_y);
+            // (F227: not up in The Witcher 3: it would cover its English, or the answers to choose from)
+            let up = if id == "witcher3" { 0.0 } else { 0.05 };
+            assert!((was.out_y - up - a.out_y).abs() < 1e-9, "{id}: {} {}", was.out_y, a.out_y);
             assert_eq!((a.x, a.y, a.w, a.h), (was.x, was.y, was.w, was.h), "what is read stays");
         }
     }
@@ -3047,6 +3054,23 @@ mod gamefa_look_tests {
         let mut b = Area::default();
         GamefaLook { place: "game".into(), shift: -90, ..Default::default() }.apply(&mut b, &Style::default());
         assert!((b.out_y - 0.76).abs() < 1e-9, "at most 20 down: {}", b.out_y);
+    }
+
+    /// F227 (#1563): moved up for GTA VI, The Witcher 3's Persian would cover the answers to choose from: it stays under its English;
+    /// the other games' moves, and "top" and "middle" do here too.
+    #[test]
+    fn f227_the_witchers_subtitle_never_covers_the_answers() {
+        let y = |game: &str, place: &str, shift: i32| {
+            let mut c = Config { profile: game.into(), ..Config::default() };
+            c.gamefa_look = Some(GamefaLook { place: place.into(), shift, ..Default::default() });
+            c.normalize();
+            c.areas.iter().find(|a| a.id == "subtitles").map(|a| a.out_y).expect("subtitles")
+        };
+        assert_eq!(y("witcher3", "", 0), y("witcher3", "", 20));
+        assert_eq!(y("witcher3", "", 0), y("witcher3", "game", 9));
+        assert!(y("witcher3", "", 0) > 0.88);
+        assert!(y("witcher3", "top", 0) < 0.1 && y("witcher3", "middle", 0) < 0.4);
+        assert!(y("cyberpunk", "", 10) < y("cyberpunk", "", 0) - 0.09);
     }
 
     #[test]

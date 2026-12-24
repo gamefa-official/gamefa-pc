@@ -2472,7 +2472,8 @@ impl Reader {
                 _ => false,
             };
             // (Gamefa, F208/F209/#1491: Resident Evil Requiem's files, panels and the things in the hand, see papers.rs: drawn as a letter is)
-            let papers_on = c.game() == "re9" && kept.is_none() && c.areas.iter().any(|a| a.id == "subtitles" && a.enabled);
+            // (and The Witcher 3's pages, notes and answers: witcher.rs)
+            let papers_on = matches!(c.game().as_str(), "re9" | "witcher3") && kept.is_none() && c.areas.iter().any(|a| a.id == "subtitles" && a.enabled);
             let paper_up = match (papers_on, frame, ocr_now) {
                 (true, Some(f), Some(ocr)) => read_papers(ctx, &c, f, ocr, &jobs, &mut seq_counter, &mut menu_asked),
                 _ => None,
@@ -2789,10 +2790,15 @@ impl Reader {
                 let mut words = words;
                 if papers_on && area.id == "subtitles" {
                     // (a file's page over the subtitles' place, and the game's own signs there)
-                    if paper_up == Some(crate::papers::Kind::File) {
+                    if paper_up.is_some_and(|k| k.whole()) {
                         words.clear();
                     }
-                    crate::papers::no_signs(&mut words);
+                    if c.game() == "witcher3" {
+                        // (#1563: a long list of answers comes down into the subtitles' place and was read as their end)
+                        ocr::keep_yellow(crop.as_ref(), &mut words, false);
+                    } else {
+                        crate::papers::no_signs(&mut words);
+                    }
                 }
                 let (mut text, mut words) = (ocr::clean(&words), words);
                 let read_raw = text.clone();
@@ -3906,13 +3912,33 @@ fn read_papers(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc:
     use crate::papers as pp;
     let now = Instant::now();
     let mut state = PAPERS.lock().unwrap_or_else(|e| e.into_inner());
+    let witcher = c.game() == "witcher3";
     let d = state.get_or_insert_with(Default::default);
+    if d.witcher != witcher {
+        *d = pp::Papers::of(witcher);
+    }
     let due = d.look(&f.rgba, f.w, f.h, now)?;
     if due && !ocr::Apart::busy() {
         let (fw, fh, panel) = (f.w, f.h, d.panel);
         let cut = |(x, y, w, h): (f64, f64, f64, f64)| Crop::from_frame(&f.rgba, fw, fh, x, y, w, h).map(|crop| (crop, (x * fw as f64) as u32, (y * fh as f64) as u32));
-        let (row, page) = (cut(pp::ROW), cut(pp::PAGE));
+        let (row, page) = match (witcher, panel) {
+            (false, _) => (cut(pp::ROW), cut(pp::PAGE)),
+            (true, true) => (None, cut(crate::witcher::PAGE)),
+            (true, false) => (None, cut(crate::witcher::ANSWERS)),
+        };
         let read = move |ocr: &Ocr| {
+            if witcher {
+                let (crop, ox, oy) = page.as_ref()?;
+                let mut words = ocr.recognize_checked(crop).ok()?.0;
+                if !panel {
+                    ocr::keep_yellow(Some(crop), &mut words, true);
+                }
+                for w in words.iter_mut() {
+                    w.rect.0 += ox;
+                    w.rect.1 += oy;
+                }
+                return if panel { crate::witcher::page(words, fw, fh) } else { crate::witcher::answers(words, fw, fh) };
+            }
             let words = |x: f64, _: f64, _: f64, _: f64| {
                 let (crop, ox, oy) = if x == pp::ROW.0 { row.as_ref()? } else { page.as_ref()? };
                 let mut words = ocr.recognize_checked(crop).ok()?.0;

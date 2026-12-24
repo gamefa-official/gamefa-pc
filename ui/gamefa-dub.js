@@ -149,8 +149,10 @@
   function pump() {
     while (!player && queue.length) {
       const p = queue[0];
-      // (0.2.8: far behind, the oldest lines are not said at all: more than two waiting, or said 15 s after their line)
-      if (queue.length > 2 || Date.now() - p.at > LATE[p.kind]) {
+      // (0.2.8: far behind, the oldest lines are not said at all. F226, support #1547: only when they are late (6 s, with
+      // more than two waiting), not because two more came while a long one was playing; the voices go faster meanwhile)
+      const behind = Date.now() - p.at;
+      if (behind > LATE[p.kind] || (queue.length > 2 && behind > 6000) || queue.length > 6) {
         queue.shift();
         st.skipped++;
         continue;

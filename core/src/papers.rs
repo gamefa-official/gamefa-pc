@@ -24,6 +24,16 @@ pub enum Kind {
     Line,
     /// a thing in the hand: its card on the right
     Card,
+    /// The Witcher 3 (witcher.rs): a character, a beast or a quest, its text down the right
+    Story,
+    /// its books in the glossary: the text in the middle
+    Book,
+    /// one too long for the room beside it: its Persian over the English
+    LongBook,
+    /// a note opened in the world, in a frame in the middle
+    Note,
+    /// the answers to choose from in a talk
+    Answers,
 }
 
 impl Kind {
@@ -38,6 +48,13 @@ impl Kind {
                 [0.14, y, 0.72, 0.925 - y]
             }
             Kind::Card => [0.664, 0.795, 0.262, 0.155],
+            // (over the figure in the middle, or the list of what was done for a quest)
+            Kind::Story => [0.368, 0.205, 0.288, 0.70],
+            Kind::Book => [0.803, 0.205, 0.182, 0.70],
+            Kind::LongBook => [0.392, 0.205, 0.415, 0.70],
+            Kind::Note => [0.692, 0.125, 0.29, 0.70],
+            // (left of them, each beside its own)
+            Kind::Answers => [0.27, 0.50, 0.335, 0.33],
         }
     }
 
@@ -47,11 +64,19 @@ impl Kind {
             Kind::Panel => "panel",
             Kind::Line => "line",
             Kind::Card => "card",
+            Kind::Story | Kind::LongBook => "cover",
+            Kind::Book | Kind::Note => "page",
+            Kind::Answers => "answers",
         }
+    }
+
+    /// It takes the whole picture: nothing written on it is a subtitle.
+    pub fn whole(self) -> bool {
+        matches!(self, Kind::File | Kind::Story | Kind::Book | Kind::LongBook | Kind::Note)
     }
 }
 
-fn lum(rgba: &[u8], i: usize) -> i32 {
+pub(crate) fn lum(rgba: &[u8], i: usize) -> i32 {
     (rgba[i] as i32 * 299 + rgba[i + 1] as i32 * 587 + rgba[i + 2] as i32 * 114) / 1000
 }
 
@@ -104,7 +129,7 @@ fn round_button(rgba: &[u8], fw: u32, fh: u32) -> Option<u32> {
 }
 
 /// Words put together in their lines, top to bottom.
-fn lines(mut words: Vec<Word>) -> Vec<Vec<Word>> {
+pub(crate) fn lines(mut words: Vec<Word>) -> Vec<Vec<Word>> {
     words.retain(|w| !w.text.trim().is_empty());
     words.sort_by_key(|w| w.rect.1 + w.rect.3 / 2);
     let mut out: Vec<Vec<Word>> = Vec::new();
@@ -121,17 +146,17 @@ fn lines(mut words: Vec<Word>) -> Vec<Vec<Word>> {
     out
 }
 
-struct Line {
-    text: String,
-    x0: f64,
-    x1: f64,
-    top: u32,
-    bottom: u32,
+pub(crate) struct Line {
+    pub text: String,
+    pub x0: f64,
+    pub x1: f64,
+    pub top: u32,
+    pub bottom: u32,
     /// (its letters' height, a part of the picture's)
-    h: f64,
+    pub h: f64,
 }
 
-fn line_of(ws: &[Word], fw: u32, fh: u32) -> Line {
+pub(crate) fn line_of(ws: &[Word], fw: u32, fh: u32) -> Line {
     let mut hs: Vec<u32> = ws.iter().map(|w| w.rect.3).collect();
     hs.sort_unstable();
     Line {
@@ -148,7 +173,12 @@ fn line_of(ws: &[Word], fw: u32, fh: u32) -> Line {
 const LONG: usize = 480;
 
 /// Lines as their paragraphs: a new one after a gap, after a short line, or after one that ended its sentence before the column's end.
-fn paragraphs(ls: Vec<Line>, fh: u32) -> Vec<Block> {
+pub(crate) fn paragraphs(ls: Vec<Line>, fh: u32) -> Vec<Block> {
+    paragraphs_by(ls, fh, None)
+}
+
+/// [gap]: how far under each other two paragraphs' lines are, a part of the picture (none: by the letters' height).
+pub(crate) fn paragraphs_by(ls: Vec<Line>, fh: u32, gap: Option<f64>) -> Vec<Block> {
     let left = ls.iter().map(|l| l.x0).fold(1.0, f64::min);
     let wide = (ls.iter().map(|l| l.x1).fold(0.0, f64::max) - left).max(0.001);
     let mut out: Vec<Block> = Vec::new();
@@ -157,7 +187,7 @@ fn paragraphs(ls: Vec<Line>, fh: u32) -> Vec<Block> {
         let new = match (&last, out.last()) {
             (Some((top, share, h)), Some(b)) => {
                 let ended = b.cells[0].trim_end_matches(['"', '”', '’', ')']).ends_with(['.', '!', '?', ':']);
-                l.top.saturating_sub(*top) as f64 > (h.max(l.h) * 2.15).max(0.040) * fh as f64 || *share < 0.45 || (ended && *share < 0.75)
+                l.top.saturating_sub(*top) as f64 > gap.unwrap_or((h.max(l.h) * 2.15).max(0.040)) * fh as f64 || *share < 0.45 || (ended && *share < 0.75)
             }
             _ => true,
         };
@@ -193,7 +223,7 @@ fn shorter(b: Block) -> Vec<Block> {
     parts.into_iter().map(|t| Block { cells: vec![t], ..b.clone() }).collect()
 }
 
-fn letters(t: &str) -> usize {
+pub(crate) fn letters(t: &str) -> usize {
     t.chars().filter(|c| c.is_alphabetic()).count()
 }
 
@@ -205,6 +235,14 @@ fn row_says(text: &str) -> Option<Kind> {
         return Some(Kind::Line);
     }
     (has("close") && letters(&low) <= 8).then_some(Kind::File)
+}
+
+/// A column's lines: those that start where most of them do, in letters of one size.
+pub(crate) fn column(ws: Vec<Word>, fw: u32, fh: u32) -> Vec<Line> {
+    let ls: Vec<Line> = lines(ws).iter().map(|l| line_of(l, fw, fh)).filter(|l| (0.012..0.04).contains(&l.h)).collect();
+    let most = ls.iter().map(|a| ls.iter().filter(|b| (a.x0 - b.x0).abs() < 0.012).count()).enumerate().max_by_key(|&(i, n)| (n, usize::MAX - i)).map(|(i, _)| ls[i].x0);
+    let Some(left) = most else { return Vec::new() };
+    ls.into_iter().filter(|l| l.x0 > left - 0.012).collect()
 }
 
 /// The page's words (frame pixels) as what it says; `None`: none of these.
@@ -231,13 +269,7 @@ pub fn page(sign: Kind, words: Vec<Word>, fw: u32, fh: u32) -> Option<(Kind, Vec
         out.extend(body);
         out
     };
-    // (a column's lines: those that start where most of them do, in letters of one size)
-    let column = |ws: Vec<Word>| -> Vec<Line> {
-        let ls: Vec<Line> = lines(ws).iter().map(|l| line_of(l, w, h)).filter(|l| (0.012..0.04).contains(&l.h)).collect();
-        let most = ls.iter().map(|a| ls.iter().filter(|b| (a.x0 - b.x0).abs() < 0.012).count()).enumerate().max_by_key(|&(i, n)| (n, usize::MAX - i)).map(|(i, _)| ls[i].x0);
-        let Some(left) = most else { return Vec::new() };
-        ls.into_iter().filter(|l| l.x0 > left - 0.012).collect()
-    };
+    let column = |ws: Vec<Word>| column(ws, w, h);
     match sign {
         Kind::File => {
             let t = title_at(0.25, 0.75, 0.13, 0.235, 0.5)?;
@@ -273,6 +305,8 @@ pub fn page(sign: Kind, words: Vec<Word>, fw: u32, fh: u32) -> Option<(Kind, Vec
             let text = got.iter().rev().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
             Some((Kind::Line, vec![Block { cells: vec![text], top: first.top, bottom: end.bottom, title: false }]))
         }
+        // (The Witcher 3's: witcher.rs)
+        Kind::Story | Kind::Book | Kind::LongBook | Kind::Note | Kind::Answers => None,
     }
 }
 
@@ -309,8 +343,14 @@ pub struct Papers {
     still: Option<Instant>,
     read_sig: Vec<u16>,
     asked: Option<Instant>,
-    /// (the panel's button in the frame that's to be read)
+    /// (the panel's button in the frame that's to be read; The Witcher 3: it's a page, not a talk's answers)
     pub panel: bool,
+    /// The Witcher 3's pages and answers (witcher.rs), not Resident Evil's
+    pub witcher: bool,
+    /// (a page was up in the frame before, or a talk's answers)
+    page: bool,
+    /// (something was read here: what follows it is read without waiting)
+    known: bool,
     pub rx: Option<mpsc::Receiver<Found>>,
     pub kind: Option<Kind>,
     pub blocks: Vec<Block>,
@@ -318,19 +358,23 @@ pub struct Papers {
 }
 
 impl Papers {
+    /// Nothing known yet, of The Witcher 3 or of Resident Evil Requiem.
+    pub fn of(witcher: bool) -> Papers {
+        Papers { witcher, ..Papers::default() }
+    }
+
     /// The frame's page: `Some(true)`: it's to be read now; `None`: there's none (any more).
     pub fn look(&mut self, rgba: &[u8], fw: u32, fh: u32, now: Instant) -> Option<bool> {
         if fw < 640 || fh < 360 || rgba.len() < (fw * fh * 4) as usize {
             return None;
         }
+        if self.witcher {
+            return self.look_witcher(rgba, fw, fh, now);
+        }
         let row = row_of(rgba, fw, fh);
         let button = round_button(rgba, fw, fh);
         if row.is_none() && button.is_none() {
-            if self.seen.is_some_and(|t| now.saturating_duration_since(t) < GONE) {
-                return Some(false);
-            }
-            *self = Papers::default();
-            return None;
+            return self.gone(now);
         }
         self.seen = Some(now);
         // (a file's page and a panel by their writing; a thing in the hand turns: by its row alone, and looked at again now and then)
@@ -354,6 +398,41 @@ impl Papers {
         Some(due)
     }
 
+    /// Nothing of it in this frame: put away a moment later.
+    fn gone(&mut self, now: Instant) -> Option<bool> {
+        if self.seen.is_some_and(|t| now.saturating_duration_since(t) < GONE) {
+            return Some(false);
+        }
+        *self = Papers::of(self.witcher);
+        None
+    }
+
+    fn look_witcher(&mut self, rgba: &[u8], fw: u32, fh: u32, now: Instant) -> Option<bool> {
+        let Some((page, sig)) = crate::witcher::look(rgba, fw, fh) else { return self.gone(now) };
+        // (a page opened over a talk, or closed: what was read of the other goes at once)
+        if self.still.is_some() && self.page != page {
+            *self = Papers::of(true);
+        }
+        (self.seen, self.page) = (Some(now), page);
+        if self.still.is_none() || !same_rows(&self.sig, &sig) {
+            (self.sig, self.still) = (sig, Some(now));
+            return Some(false);
+        }
+        let since = self.asked.map_or(Duration::MAX, |t| now.saturating_duration_since(t));
+        let due = self.rx.is_none()
+            && now.saturating_duration_since(self.still?) >= STILL
+            && !same_rows(&self.read_sig, &sig)
+            && (self.known || since >= AGAIN);
+        if due {
+            (self.read_sig, self.asked, self.panel) = (sig, Some(now), page);
+            // (the next one of the list: the one before's Persian does not stay beside it)
+            if page {
+                (self.kind, self.blocks) = (None, Vec::new());
+            }
+        }
+        Some(due)
+    }
+
     /// The reader was busy: the page is read at the next look.
     pub fn forget_read(&mut self) {
         self.read_sig.clear();
@@ -368,11 +447,12 @@ impl Papers {
                 self.rx = None;
                 match found {
                     Some((kind, blocks)) => {
+                        self.known = true;
                         if self.kind != Some(kind) || self.blocks != blocks {
                             (self.kind, self.blocks, self.read_at) = (Some(kind), blocks, Some(now));
                         }
                     }
-                    None => (self.kind, self.blocks) = (None, Vec::new()),
+                    None => (self.kind, self.blocks, self.known) = (None, Vec::new(), false),
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => self.rx = None,

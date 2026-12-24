@@ -437,7 +437,12 @@ window.AS = (() => {
     const W = root.clientWidth, H = root.clientHeight;
     if (!W || !H) return;
     const [x, y, w, h] = [D.at[0] * W, D.at[1] * H, D.at[2] * W, D.at[3] * H];
-    const line = D.look === "line", panel = D.look === "panel", card = D.look === "card";
+    if (D.look === "answers") {
+      renderAnswers(root, D, x, w, H);
+      return;
+    }
+    // ("cover": a panel with the game's own writing under it)
+    const line = D.look === "line", cover = D.look === "cover", panel = cover || D.look === "panel", card = D.look === "card";
     const d = document.createElement("div");
     Object.assign(d.style, {
       position: "absolute",
@@ -446,7 +451,7 @@ window.AS = (() => {
       width: `${w.toFixed(1)}px`,
       boxSizing: "border-box",
       padding: panel ? `${(0.03 * H).toFixed(1)}px ${(0.02 * W).toFixed(1)}px` : "0",
-      background: panel ? "rgba(10,13,20,0.84)" : "none",
+      background: cover ? "rgba(13,13,16,0.965)" : panel ? "rgba(10,13,20,0.84)" : "none",
       borderRadius: panel ? `${(0.008 * H).toFixed(1)}px` : "0",
       direction: dir(),
       textAlign: line ? "center" : rtl() ? "right" : "left",
@@ -472,6 +477,35 @@ window.AS = (() => {
     if (D.look === "page" && D.doc.length > 1) {
       const at = Math.max(y, Math.min(D.doc[1].top * H - d.offsetHeight * 0.4, y + h - d.offsetHeight));
       d.style.top = `${at.toFixed(1)}px`;
+    }
+  }
+
+  // (Gamefa, F227: The Witcher 3's answers to choose from, the core's witcher.rs: each one's Persian beside it, ending where the
+  // English begins; one under the other where a long one needs two lines)
+  function renderAnswers(root, D, x, w, H) {
+    let low = 0;
+    for (const b of D.doc) {
+      const d = document.createElement("div");
+      Object.assign(d.style, {
+        position: "absolute",
+        left: `${x.toFixed(1)}px`,
+        width: `${w.toFixed(1)}px`,
+        direction: dir(),
+        textAlign: "right",
+        fontFamily: `"Tajawal", ${fonts()}`,
+        fontWeight: "500",
+        fontSize: `${(0.028 * H).toFixed(1)}px`,
+        lineHeight: "1.3",
+        color: "#f3d36b",
+        textShadow: "0 0 3px #000, 0 0 3px #000, 0 0 5px #000, 0 1px 3px #000, 0 0 12px rgba(0,0,0,0.85)",
+        unicodeBidi: "plaintext",
+        pointerEvents: "none",
+      });
+      d.innerHTML = b.t.map(esc).join(" ");
+      root.appendChild(d);
+      const top = Math.max(((b.top + b.bottom) / 2) * H - 0.0182 * H, low);
+      d.style.top = `${top.toFixed(1)}px`;
+      low = top + d.offsetHeight;
     }
   }
 
