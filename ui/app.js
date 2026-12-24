@@ -7,6 +7,7 @@ let frameSize = { w: 0, h: 0 }; // captured window size (physical px)
 let shown = { w: 0, h: 0 }; // preview image size on screen (CSS px)
 let selected = null; // selected area id
 const lastSegs = {}; // area id -> latest Arabic segments
+const lastLines = {}; // area id -> the number of each of their lines (F231: a line stays where it went up)
 const lastLineH = {}; // area id -> English line height (fraction of the frame), for size matching
 const lastTextBox = {}; // area id -> English text block [x, y, w, h] (fractions of the frame)
 const lastGameBox = {}; // area id -> the game's own box around it, when found (same units)
@@ -279,7 +280,7 @@ function drawLayer() {
   // and a hidden box to measure them in.
   const shownNow = {};
   for (const a of cfg.areas) {
-    if (overlays && lastSegs[a.id]?.length) shownNow[a.id] = { segments: lastSegs[a.id], text_box: lastTextBox[a.id], game_box: lastGameBox[a.id], line_h: lastLineH[a.id] };
+    if (overlays && lastSegs[a.id]?.length) shownNow[a.id] = { segments: lastSegs[a.id], lines: lastLines[a.id], text_box: lastTextBox[a.id], game_box: lastGameBox[a.id], line_h: lastLineH[a.id] };
   }
   const probe = document.createElement("div");
   layer.appendChild(probe);
@@ -298,6 +299,7 @@ function drawLayer() {
       const box = document.createElement("div");
       band.appendChild(box);
       AS.anchor(band, a.placement, a);
+      layer.appendChild(band); // (its lines are measured as they're placed)
       const seen = overlays ? lastSeen[a.id] || null : null;
       if (shownNow[a.id] || seen) {
         // A real line: drawn as the overlays draw it (the profile's look, riding above the stacked lines,
@@ -317,7 +319,6 @@ function drawLayer() {
         addHandles(band, a, "out");
         band.addEventListener("mousedown", (e) => startDrag(e, a, "move", "out"));
       }
-      layer.appendChild(band);
     }
     if (!a.unlisted) layer.appendChild(areaBox(a));
   }
@@ -2863,6 +2864,7 @@ listen("translation", (e) => {
   } else {
     if (ev.area === "notices") clearTimeout(noticeGone);
     lastSegs[ev.area] = ev.segments;
+    lastLines[ev.area] = ev.lines;
     if (ev.line_h) lastLineH[ev.area] = ev.line_h;
     if (ev.text_box) lastTextBox[ev.area] = ev.text_box;
     lastGameBox[ev.area] = ev.game_box || null;

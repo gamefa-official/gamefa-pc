@@ -252,7 +252,15 @@ pub fn find_screen_unsure(rgba: &[u8], fw: u32, fh: u32) -> Option<(u32, u32, u3
 /// "SELECT" with "BACK"), read: what tells a phone's short light part from a light wall.
 pub fn phone_buttons(buttons: &[((u32, u32, u32, u32), String)]) -> bool {
     let has = |w: &str| buttons.iter().any(|(_, t)| t == w);
-    ["VIEW COMMENTS", "OPTIONS", "SCROLL", "SEND"].iter().any(|w| has(w)) || (has("SELECT") && has("BACK"))
+    // (F233, owner 2026-12-24, film F217: a group's chat has "SCROLL" and "EXIT"; a letter of the longer words read wrong)
+    let near = |w: &str| buttons.iter().any(|(_, t)| t == w || crate::ocr::similar(t, w) || w == "SCROLL" && crate::speaker::closeness(t, w) >= 0.8);
+    ["VIEW COMMENTS", "OPTIONS", "SCROLL", "SEND"].iter().any(|w| near(w)) || (has("SELECT") && (has("BACK") || has("EXIT")))
+}
+
+/// What a chat has beside it when there's nothing to scroll: "BACK" alone, or a group's "EXIT" (F233) — that word stands at
+/// the bottom right of other things too: only with a phone's screen surely there (`sure`).
+pub fn way_out(buttons: &[((u32, u32, u32, u32), String)], sure: impl Fn() -> bool) -> bool {
+    buttons.iter().any(|(_, t)| t == "BACK") || buttons.iter().any(|(_, t)| t == "EXIT") && sure()
 }
 
 fn find_screen_at(rgba: &[u8], fw: u32, fh: u32, light_from: i32, sure: bool) -> Option<(u32, u32, u32, u32)> {

@@ -2533,6 +2533,88 @@ window.AS = (() => {
     }
   }
 
+  // (Gamefa, F231, owner 2026-12-24, films F214-F217: "a subtitle isn't over, a new one comes and the one before jumps up;
+  // better the new one sits above it") The translation at the area's own fixed place, each of its lines with a number (the
+  // core's Column: ev.lines): a line stays where it went up until it goes; a new one takes the lowest free place it fits in —
+  // over the ones up, or under them where a line has gone. Nothing up is ever moved (but for a line grown into the next).
+  const COLUMN_MAX = 0.38; // (of the picture's height: the Windows app's window for it is 0.40)
+  const column = {}; // by area: { at: { number: { y, h } (shares of the picture's height, from the fixed edge) }, base }
+  function columnParts(ev) {
+    const ids = ev && Array.isArray(ev.lines) ? ev.lines : [];
+    if (!ids.length) return null;
+    const parts = [[]];
+    for (const sg of ev.segments) {
+      if (sg[0] === "\n" && !sg[1]) parts.push([]);
+      else parts[parts.length - 1].push(sg);
+    }
+    return parts.length === ids.length ? parts.map((p, i) => [ids[i], p]) : null;
+  }
+  // `at`: the places before; `now`: [number, height] top to bottom -> the places now (heights and places in one unit).
+  function columnPlaces(at, now, gap) {
+    const put = [], out = {};
+    const add = (id, y, h) => {
+      out[id] = { y: y, h: h };
+      put.push(out[id]);
+    };
+    const old = now.filter((n) => at[n[0]]).sort((a, b) => at[a[0]].y - at[b[0]].y || a[0] - b[0]);
+    let top = 0;
+    for (const [id, h] of old) {
+      const y = Math.max(at[id].y, top);
+      add(id, y, h);
+      top = y + h + gap;
+    }
+    // (more than one new at once: in the game's own order, its last line lowest)
+    for (const [id, h] of now.filter((n) => !at[n[0]]).reverse()) {
+      const free = (y) => put.every((p) => y >= p.y + p.h + gap - 1e-9 || y + h + gap <= p.y + 1e-9);
+      const ys = [0].concat(put.map((p) => p.y + p.h + gap)).sort((a, b) => a - b);
+      add(id, ys.find(free), h);
+    }
+    // (too many up for the room there is: closed up, once)
+    if (put.some((p) => p.y + p.h > COLUMN_MAX)) {
+      let y = 0;
+      for (const p of put.sort((a, b) => a.y - b.y)) {
+        p.y = y;
+        y += p.h + gap;
+      }
+    }
+    return out;
+  }
+  function drawColumn(box, a, parts, style, al, fadeMs, lh, sizeH) {
+    const st = column[a.id] || (column[a.id] = { at: {}, base: 0 });
+    const boxLook = {};
+    for (const p of BOX_LOOK) boxLook[p] = box.style[p];
+    Object.assign(box.style, {
+      background: "transparent", padding: "0", border: "none", borderImage: "none", boxShadow: "none", borderRadius: "0",
+      position: "relative", width: "100%", maxWidth: "100%", margin: "4px 0",
+    });
+    box.innerHTML = "";
+    const els = [];
+    for (const [id, segs] of parts) {
+      if (!segs.some((sg) => sg[0].trim())) continue; // (not translated yet)
+      const el = document.createElement("div");
+      el.innerHTML = segHtml(segs, style.keep_colors);
+      Object.assign(el.style, boxLook, {
+        display: "block", position: "absolute", left: "0", right: "0", width: "fit-content", maxWidth: "calc(100% - 8px)", boxSizing: "border-box",
+        margin: al.h === "left" ? "0 auto 0 4px" : al.h === "right" ? "0 4px 0 auto" : "0 auto",
+      });
+      if (fadeMs > 0 && !st.at[id]) Object.assign(el.style, { opacity: "0", transition: `opacity ${fadeMs}ms ease-out` });
+      box.appendChild(el);
+      els.push([id, el]);
+    }
+    const H = sizeH || 1;
+    st.at = columnPlaces(st.at, els.map(([id, el]) => [id, el.offsetHeight / H]), (0.08 * lh) / H);
+    if (!st.base && els.length) st.base = els[els.length - 1][1].offsetHeight / H;
+    // (its height is the first line's: a region whose text is in its middle stays where it is as lines come)
+    box.style.minHeight = `${st.base * H}px`;
+    for (const [id, el] of els) {
+      el.style[al.v === "top" ? "top" : "bottom"] = `${(st.at[id].y * H).toFixed(1)}px`;
+      if (el.style.opacity === "0") {
+        void el.offsetWidth;
+        el.style.opacity = "1";
+      }
+    }
+  }
+
   // Draw one read area's line in `box`: its translation (ev), or, with the "over the game's text"
   // look, the black box alone over text seen there and not translated yet (cover). k, sizeH: as for
   // renderBox and matchedPx. P: { W, H, ox, oy, areaW, areaH } for placeAtText, and noBoxes: where
@@ -2549,6 +2631,7 @@ window.AS = (() => {
     if (!src) {
       renderBox(box, [], baseStyle, k, 1, "", a);
       delete kept[a.id];
+      delete column[a.id];
       delete covered[a.id];
       return false;
     }
@@ -2558,11 +2641,15 @@ window.AS = (() => {
     const L = look(a, styleOf(a, baseStyle), opts, tb);
     const parts = has && P.ride && !atText(L.placement) ? keptParts(ev) : null;
     if (!parts) delete kept[a.id];
+    const col = has && !P.ride && !P.whole && !atText(L.placement) ? columnParts(ev) : null;
+    if (!col) delete column[a.id];
     // (where the black box went, px: see placeOnText)
     let at = null;
     renderBox(box, has ? ev.segments : [], L.style, k, a.font_scale, L.placement, L.area, matchedPx(a, src.line_h, sizeH, L.placement === "on_text" ? coverMatch(a) : 0),
-      { fadeMs: parts ? 0 : fx.fade_ms, empty: early, accent: fx.accent });
-    if (parts) {
+      { fadeMs: parts || col ? 0 : fx.fade_ms, empty: early, accent: fx.accent });
+    if (col) {
+      drawColumn(box, a, col, L.style, alignOf(L.placement, a), fx.fade_ms, (src.line_h || 0.025) * sizeH, sizeH);
+    } else if (parts) {
       drawKept(box, a, parts, ev, L.style, P.ride, P, fx.fade_ms, (src.line_h || 0.025) * P.H);
     } else if (atText(L.placement)) {
       // (the text seen since, under the box too: lines stacking up, or this line's English grown since it was sent)
@@ -2578,7 +2665,7 @@ window.AS = (() => {
       placeRide(box, { bottom: r.y + r.h, cx: r.x + r.w / 2, maxW: r.w }, P, fx.fade_ms);
     }
     // (the same translation, drawn again: where it was; riding above stacked lines it moves with them)
-    if (has && !P.ride) {
+    if (has && !P.ride && !col) {
       // (and at the same size: the game's settings show the same line at each subtitle size picked — its black
       // box stayed as big as the first)
       // (and at the same place: the same translation for another line elsewhere — "Yeah." — went where the first was;
@@ -2634,5 +2721,5 @@ window.AS = (() => {
   // An area's text style: its own, else the profile's (areas from before had none of their own).
   const styleOf = (area, base) => (area && area.style) || base;
 
-  return { _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, renderButtons, matchedPx, COVER_MATCH, coverMatch, placeUnderText, atText, placeAtText, look, COVER, FOLLOW, fxOf, coverLook, followLook, drawLine, ridePlace, measureBox, renderPhone, renderHelp, PHONE_HOLD_MS, holdHelp };
+  return { _column: columnPlaces, _phone: { PHONE_BOX: PHONE_BOX, PHONE_FIT: PHONE_FIT, PHONE_QUAD: PHONE_QUAD }, STEADY, steady, setLang, styleOf, esc, segHtml, rectFor, alignOf, anchor, renderBox, renderScreen, renderButtons, matchedPx, COVER_MATCH, coverMatch, placeUnderText, atText, placeAtText, look, COVER, FOLLOW, fxOf, coverLook, followLook, drawLine, ridePlace, measureBox, renderPhone, renderHelp, PHONE_HOLD_MS, holdHelp };
 })();

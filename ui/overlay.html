@@ -20,6 +20,7 @@
       const box = document.getElementById("box");
       let cfg = null;
       let segments = [];
+      let lines = []; // the number of each of its lines (F231: a line stays where it went up)
       let lineH = 0; // English line height (fraction of the frame) for size matching
       let textBox = null; // English text block [x, y, w, h] (fractions of the frame)
       let gameBox = null; // the game's own box around it, when found (same units)
@@ -43,7 +44,9 @@
 
       // The phone window's content made like `from`'s, keeping every node that is the same kind in the same place:
       // only its text, attributes and style changed (a node built anew, a picture above all, showed a frame late)
-      let phoneSig = null, phonePut = 0;
+      let phoneSig = null, phonePut = 0, phoneKey = null, phoneLater = null;
+      // (drawn again although nothing new came: the letters' font in, the phone's hold over)
+      const anew = () => { phoneKey = null; draw(); };
       function morph(to, from) {
         const a = Array.from(to.childNodes), b = Array.from(from.childNodes);
         for (let i = 0; i < b.length; i++) {
@@ -65,9 +68,17 @@
           // times a second, on a Windows 10 PC: the window emptied and filled again with each one. Drawn first in a
           // hidden twin the same size, and the window's own content touched only when what it shows has changed,
           // all at once.)
-          const twin = document.createElement("div");
-          Object.assign(twin.style, { position: "fixed", inset: "0", visibility: "hidden", pointerEvents: "none" });
-          document.body.appendChild(twin);
+          // (F233, owner 2026-12-24, film F217: still blank for one frame three times a second, in this window alone: every
+          // event, whatever it was about, built the hidden twin anew. Nothing new to show: nothing is touched)
+          const key = JSON.stringify([phone, help, window.innerWidth, window.innerHeight, window.devicePixelRatio]);
+          if (key === phoneKey) return;
+          phoneKey = key;
+          // (the twin laid out at the window's size but inside a holder of no size: nothing of it is ever drawn)
+          const twin = document.createElement("div"), holder = document.createElement("div");
+          Object.assign(holder.style, { position: "fixed", left: "0", top: "0", width: "0", height: "0", overflow: "hidden", visibility: "hidden", pointerEvents: "none" });
+          Object.assign(twin.style, { position: "absolute", left: "0", top: "0", width: `${window.innerWidth}px`, height: `${window.innerHeight}px` });
+          holder.appendChild(twin);
+          document.body.appendChild(holder);
           AS.renderPhone(twin, phone);
           // (GTA VI's help box too, in this window over the whole game: its translation right under it)
           if (help) {
@@ -87,9 +98,13 @@
             if (sig !== phoneSig || now - phonePut >= AS.PHONE_HOLD_MS || !wrap.firstChild) {
               morph(wrap, twin);
               [phoneSig, phonePut] = [sig, now];
+            } else {
+              // (only moved a little: put there when its time is over, not looked at again with every event)
+              clearTimeout(phoneLater);
+              phoneLater = setTimeout(anew, phonePut + AS.PHONE_HOLD_MS + 20 - now);
             }
           }
-          twin.remove();
+          holder.remove();
           return;
         }
         if (BUTTONS) {
@@ -108,7 +123,7 @@
         const k = geom.client_h / 1080 / dpr;
         const W = (geom.client_w || 0) / dpr, H = geom.client_h / dpr;
         // (the profile's look: over the game's lines on a black box, or the area's own placement)
-        const ev = { segments, text_box: textBox, game_box: gameBox, line_h: lineH };
+        const ev = { segments, lines, text_box: textBox, game_box: gameBox, line_h: lineH };
         const ox = (geom.win_x || 0) / dpr, oy = (geom.win_y || 0) / dpr;
         // (the window covers the whole picture for these: config "full" in overlay.rs)
         const fx = AS.fxOf(cfg.fx_view || cfg.area_fx, AREA);
@@ -121,11 +136,11 @@
       }
 
       invoke("get_config").then((c) => { cfg = c; AS.setLang(c.target_lang); document.documentElement.lang = c.target_lang || "ar"; draw(); });
-      listen("config", (e) => { cfg = e.payload; AS.setLang(cfg.target_lang); document.documentElement.lang = cfg.target_lang || "ar"; draw(); });
+      listen("config", (e) => { cfg = e.payload; AS.setLang(cfg.target_lang); document.documentElement.lang = cfg.target_lang || "ar"; anew(); });
       listen("geom", (e) => { geom = e.payload; draw(); });
       window.addEventListener("resize", draw);
       // fonts load asynchronously; redraw once they are ready so sizes are measured with the right font
-      document.fonts.ready.then(draw);
+      document.fonts.ready.then(anew);
       if (SCREEN) {
         invoke("get_screen").then((s) => { layout = s.layout; segments = s.reason || []; draw(); });
         // (a page gone for a moment and back — not read on one frame — stays up: see AS.STEADY)
@@ -160,7 +175,7 @@
         listen("phone", (e) => {
           phone = e.payload; draw();
           clearTimeout(phoneOff);
-          if (!phone || !phone.pieces || !phone.pieces.length) phoneOff = setTimeout(draw, AS.PHONE_HOLD_MS + 100);
+          if (!phone || !phone.pieces || !phone.pieces.length) phoneOff = setTimeout(anew, AS.PHONE_HOLD_MS + 100);
         });
         const onHelp = AS.holdHelp((v) => { help = v; }, draw);
         listen("help", (e) => onHelp(e.payload));
@@ -192,6 +207,7 @@
           return;
         }
         segments = e.payload.segments;
+        lines = e.payload.lines || [];
         if (e.payload.line_h) lineH = e.payload.line_h;
         if (e.payload.text_box) textBox = e.payload.text_box;
         gameBox = e.payload.game_box || null;

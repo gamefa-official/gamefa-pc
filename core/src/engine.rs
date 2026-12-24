@@ -72,6 +72,10 @@ pub struct TranslationEvent {
     /// Which run of slots these are: a new one starts at slot 0 again (the lines before all gone).
     #[serde(skip_serializing_if = "is_zero")]
     pub slot_run: u64,
+    /// Gamefa, F231: a translation at a fixed place: the number of each of its lines (`Column`), top to bottom. A line keeps its
+    /// number, and the page keeps its place, for as long as it's up; a new one goes where there's room, above it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<u64>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -204,6 +208,186 @@ fn slots_for(keeper: &mut LineSlots, ev: &TranslationEvent, now: Instant) -> (Ve
     } else {
         keeper.assign(std::slice::from_ref(&ev.en), now)
     }
+}
+
+// ------------------------------------------------------------------------------------- the column
+//
+// Gamefa, F231 (owner 2026-12-24, films F214-F217: "a subtitle isn't over, a new one comes and the one before jumps up; better the
+// new one sits above it"; "the talk in Spanish changes colour and jumps"): the translation at its own fixed place (GTA VI's, and
+// any game's whose place the player chose). It was one block: a line joining it pushed the one up a line higher, and the block
+// was written anew with every other reading of the same words. Now each line has a number for as long as it's up; the pages keep
+// each number where it first was (`drawColumn` in common.js). What a line says, its name and its grey stay as they went up.
+
+/// A line gone from the block stays up this long when nothing new came: a reading that missed it.
+const LINGER: Duration = Duration::from_millis(500);
+
+struct ColumnLine {
+    id: u64,
+    en: String,
+    fa: Segments,
+    /// its translation came from what's known (its words read right), not of a reading with a letter wrong
+    sure: bool,
+    gone: Option<Instant>,
+}
+
+/// The lines up at a fixed place, top to bottom as the game has them (see above).
+#[derive(Default)]
+pub struct Column {
+    up: Vec<ColumnLine>,
+    last: u64,
+}
+
+/// What's said, in lower-case words: no name, no "In Spanish:".
+fn said(t: &str) -> Vec<String> {
+    let t = speaker::without_name(t).unwrap_or(t);
+    t.split_whitespace().map(|w| w.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect()
+}
+
+/// The speaker's name a line begins with, in lower-case letters ("" when it has none).
+fn name_of(t: &str) -> String {
+    match speaker::without_name(t) {
+        Some(rest) if speaker::any_language_tag(t).is_none() => t[..t.len() - rest.len()].split(':').next().unwrap_or("").to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect(),
+        _ => String::new(),
+    }
+}
+
+/// The same words, a few letters read another way.
+fn alike(a: &[String], b: &[String]) -> bool {
+    !a.is_empty() && (a == b || ocr::similar(&a.join(" "), &b.join(" ")))
+}
+
+/// Is `part` a piece of `whole`: its words one after another there (a letter read wrong aside)?
+fn piece(part: &[String], whole: &[String]) -> bool {
+    let n = part.len();
+    n > 0 && n <= whole.len() && whole.windows(n).any(|w| if n < 3 { w == part } else { alike(w, part) })
+}
+
+/// The grey of a part (the game's for the speaker before): put on it, or taken off.
+fn greyed(segs: &mut Segments, grey: bool) {
+    for (t, c) in segs.iter_mut().filter(|(t, _)| t != "\n") {
+        match c.as_deref() {
+            Some("dim") if !grey => *c = None,
+            None if grey && !t.is_empty() => *c = Some("dim".into()),
+            _ => {}
+        }
+    }
+}
+
+fn is_grey(segs: &Segments) -> bool {
+    segs.iter().any(|(_, c)| c.as_deref() == Some("dim"))
+}
+
+impl Column {
+    /// The block as translated now (`en`, `fa`: its parts, top to bottom) -> the lines to show, each with its number.
+    fn put(&mut self, en: Vec<String>, fa: Vec<Segments>, sure: bool, now: Instant) {
+        // (the same words read as other rows or parts — two lines for one, or the name missed: what's up stays as it is)
+        let live: Vec<usize> = (0..self.up.len()).filter(|&k| self.up[k].gone.is_none()).collect();
+        let all = |v: &mut dyn Iterator<Item = &String>| v.flat_map(|t| said(t)).collect::<Vec<_>>();
+        let name_now = en.iter().any(|t| !name_of(t).is_empty()) && live.iter().all(|&k| name_of(&self.up[k].en).is_empty());
+        if live.len() != en.len() && !live.is_empty() && !name_now && alike(&all(&mut live.iter().map(|&k| &self.up[k].en)), &all(&mut en.iter())) {
+            return;
+        }
+        let mut taken = vec![false; self.up.len()];
+        let mut next: Vec<ColumnLine> = Vec::new();
+        let mut fresh = false;
+        for (en, mut fa) in en.into_iter().zip(fa) {
+            let (words, name) = (said(&en), name_of(&en));
+            let same = |l: &ColumnLine| {
+                let (w, n) = (said(&l.en), name_of(&l.en));
+                // (another speaker's same words are another line; a name not read this time, or a letter of it wrong, is not)
+                (name.is_empty() || n.is_empty() || name == n || edit_distance(&name, &n) * 3 <= name.chars().count().max(n.chars().count()))
+                    && (alike(&w, &words)
+                        // (a piece of a named line read without its name, or the whole of what was up as one)
+                        || piece(&words, &w) && name.is_empty() && !n.is_empty()
+                        || piece(&w, &words) && n.is_empty() && !name.is_empty()
+                        // (the line going on: read as it came in, or joined by the same speaker's next)
+                        || w.len() >= 2 && words.len() > w.len() && alike(&w, &words[..w.len()]))
+            };
+            let k = (0..self.up.len()).find(|&k| !taken[k] && self.up[k].gone.is_none() && same(&self.up[k])).or_else(|| (0..self.up.len()).find(|&k| !taken[k] && same(&self.up[k])));
+            match k {
+                Some(k) => {
+                    taken[k] = true;
+                    // (its rows up as lines of their own, read before its name was: all of them this one)
+                    if !name.is_empty() {
+                        for j in 0..self.up.len() {
+                            taken[j] = taken[j] || name_of(&self.up[j].en).is_empty() && piece(&said(&self.up[j].en), &words);
+                        }
+                    }
+                    let was = &self.up[k];
+                    let blank = !was.fa.iter().any(|(t, _)| !t.trim().is_empty());
+                    // (more of it read since, its name read now, or its translation come: as it is now, in the grey it had)
+                    let more = words.len() > said(&was.en).len() + 1 || name_of(&was.en).is_empty() && !name.is_empty();
+                    // (or read right now, where the one up came of a letter read wrong: once)
+                    let (en, fa) = if blank || (more || sure && !was.sure) && fa.iter().any(|(t, _)| !t.trim().is_empty()) {
+                        if !blank {
+                            greyed(&mut fa, is_grey(&was.fa));
+                        }
+                        (en, fa)
+                    } else {
+                        (was.en.clone(), was.fa.clone())
+                    };
+                    next.push(ColumnLine { id: was.id, en, fa, sure: sure || was.sure, gone: None });
+                }
+                None => {
+                    fresh = true;
+                    self.last += 1;
+                    next.push(ColumnLine { id: self.last, en, fa, sure, gone: None });
+                }
+            }
+        }
+        // (the lines not in it any more: a moment longer, unless something new was said)
+        for (k, l) in std::mem::take(&mut self.up).into_iter().enumerate() {
+            if !taken[k] && !fresh {
+                let gone = l.gone.unwrap_or(now);
+                if now.saturating_duration_since(gone) < LINGER {
+                    next.insert(k.min(next.len()), ColumnLine { gone: Some(gone), ..l });
+                }
+            }
+        }
+        self.up = next;
+    }
+    /// The lines whose moment is over: taken out. True when there were any.
+    fn drop_gone(&mut self, now: Instant) -> bool {
+        let n = self.up.len();
+        self.up.retain(|l| l.gone.is_none_or(|g| now.saturating_duration_since(g) < LINGER));
+        self.up.len() != n
+    }
+    /// The block's own lines coloured since (its highlighted words found): theirs, in the grey each had.
+    fn recolour(&mut self, fa: Vec<Segments>) {
+        let live: Vec<&mut ColumnLine> = self.up.iter_mut().filter(|l| l.gone.is_none()).collect();
+        if live.len() == fa.len() {
+            for (l, mut fa) in live.into_iter().zip(fa) {
+                greyed(&mut fa, is_grey(&l.fa));
+                l.fa = fa;
+            }
+        }
+    }
+    /// The lines as an event has them.
+    fn show(&self, ev: &mut TranslationEvent) {
+        let join = |v: Vec<Segments>| v.join(&("\n".to_string(), None));
+        ev.lines = self.up.iter().map(|l| l.id).collect();
+        ev.segments = join(self.up.iter().map(|l| l.fa.clone()).collect());
+        if self.up.len() > 1 || ev.en_segments.iter().any(|(t, c)| t == "\n" && c.is_none()) {
+            ev.en_segments = join(self.up.iter().map(|l| vec![(l.en.clone(), None)]).collect());
+        }
+        ev.en = self.up.iter().map(|l| l.en.as_str()).collect::<Vec<_>>().join(" ");
+    }
+}
+
+/// A block's parts, split where a "\n" stands alone between them.
+fn parts_of(segs: &Segments) -> Vec<Segments> {
+    segs.split(|(t, c)| t == "\n" && c.is_none()).map(<[_]>::to_vec).collect()
+}
+
+/// The block put into the column (one line when its English and its translation don't pair up).
+fn put_in_column(col: &mut Column, ev: &mut TranslationEvent, now: Instant) {
+    let (en, fa) = (split_parts(&ev.en_segments), parts_of(&ev.segments));
+    if en.len() > 1 && en.len() == fa.len() {
+        col.put(en, fa, ev.cached, now);
+    } else {
+        col.put(vec![ev.en.clone()], vec![ev.segments.clone()], ev.cached, now);
+    }
+    col.show(ev);
 }
 
 /// ------------------------------------------------------------------------------------- size lock
@@ -610,6 +794,20 @@ fn words_dropped(reading: &str, line: &str) -> bool {
     rw.iter().all(|w| it.any(|l| l == w))
 }
 
+/// Gamefa, F232 (owner 2026-12-24, film F215: "Guard: In Spanish: I don't think I'm gonna put my money on him / tonight.", grey over a
+/// sunlit floor: its first row went unread and «امشب؟» took its place for three seconds; its name went unread and came back, the
+/// translation written anew each time): the reading `rows` is what's up (`up`) with its name or some of its rows not read. With
+/// names on, every line the game puts up begins with one: rows without any, all of them words of the line up, are that line.
+fn still_that_line(rows: &[String], up: &[String]) -> bool {
+    if rows.is_empty() || !up.first().is_some_and(|l| !name_of(l).is_empty()) || rows.iter().any(|r| !name_of(r).is_empty()) {
+        return false;
+    }
+    let words = |v: &[String]| v.iter().flat_map(|r| said(r)).collect::<Vec<_>>();
+    let (part, whole) = (words(rows), words(up));
+    // (a word or two: a row of it, not "No." in the middle of one)
+    if part.len() < 3 { up.iter().any(|l| said(l) == part) } else { piece(&part, &whole) }
+}
+
 /// How long the game's box is remembered where it was found last.
 const GAME_BOX_KEEP: Duration = Duration::from_secs(15);
 
@@ -632,12 +830,33 @@ fn unix_ms(t: Instant) -> u64 {
 /// The most an Arabic line may stay up after its English left the screen.
 const MAX_LAG: Duration = Duration::from_secs(3);
 
+/// How a translation's lines keep their places.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Keep {
+    No,
+    /// above the game's stacked lines, going up and down with them (LineSlots)
+    Ride,
+    /// at the area's own fixed place (Column)
+    Fixed,
+}
+
+/// `Keep` of an area now.
+fn keep_of(c: &Config, area: &str) -> Keep {
+    if !c.fx(area).stacks(area) || c.cover_look() {
+        Keep::No
+    } else if c.rides(area) {
+        Keep::Ride
+    } else {
+        Keep::Fixed
+    }
+}
+
 enum PMsg {
     /// A translation is ready to show.
     /// `now`: it replaces the area's translation at once (stacked lines: see Presenter::ready_now).
-    /// `keep`: its lines keep their places (LineSlots: the translation follows the game's lines).
+    /// `keep`: its lines keep their places (LineSlots: the translation follows the game's lines; Column: at a fixed place).
     /// `late`: its English was replaced on screen meanwhile (F213): shown only if no newer line is ready, and not for long after.
-    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: bool, late: bool },
+    Ready { seq: u64, en_start: Instant, ev: TranslationEvent, now: bool, keep: Keep, late: bool },
     /// The line with this seq again, its highlighted words now coloured (see `Job::recolor`): it
     /// takes the place of the one waiting or up, nothing else changing (its time, its lines' places).
     Recolored { seq: u64, ev: TranslationEvent },
@@ -909,8 +1128,9 @@ fn hand_over(live: &Live, area: &str, seq: u64, ev: serde_json::Value) -> bool {
 
 fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) {
     let mut p = Presenter { follow: true, ..Presenter::default() };
-    let mut events: HashMap<(String, u64), (TranslationEvent, bool)> = HashMap::new();
+    let mut events: HashMap<(String, u64), (TranslationEvent, Keep)> = HashMap::new();
     let mut keepers: HashMap<String, LineSlots> = HashMap::new();
+    let mut columns: HashMap<String, Column> = HashMap::new();
     // each area's line up now (its seq and what was sent for it): a recoloured line takes its place
     let mut up: HashMap<String, (u64, TranslationEvent)> = HashMap::new();
     loop {
@@ -941,6 +1161,10 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                     } else if let Some((_, shown)) = up.get_mut(&area).filter(|(s, _)| *s == seq) {
                         // (up: drawn again coloured, its lines where they are)
                         (ev.slots, ev.slot_run) = (shown.slots.clone(), shown.slot_run);
+                        if let Some(col) = columns.get_mut(&area).filter(|_| !shown.lines.is_empty()) {
+                            col.recolour(parts_of(&ev.segments));
+                            col.show(&mut ev);
+                        }
                         let v = serde_json::to_value(&ev).unwrap_or_default();
                         live.shown.lock().unwrap_or_else(|e| e.into_inner()).insert(area.clone(), v.clone());
                         crate::live::push(&live, &area, &ev.en, &ev.en_segments, &ev.segments, ev.at);
@@ -967,7 +1191,7 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                 Act::Show { area, seq } => {
                     if let Some((mut ev, keep)) = events.remove(&(area.clone(), seq)) {
                         // (its lines in the places they came in: see LineSlots)
-                        if keep {
+                        if keep == Keep::Ride {
                             (ev.slots, ev.slot_run) = slots_for(keepers.entry(area.clone()).or_default(), &ev, Instant::now());
                         } else {
                             keepers.remove(&area);
@@ -977,6 +1201,12 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                         // (Gamefa, F161: a line the translator gave back in English: the same English over the game's: not shown)
                         if ev.error.is_none() && (still_english(&ev.segments) || matches!(area.as_str(), "instructions" | "subtitles") && short_english(&ev.segments)) {
                             ev.segments.clear();
+                        }
+                        // (each line where it is, and as it is: see Column)
+                        if keep == Keep::Fixed {
+                            put_in_column(columns.entry(area.clone()).or_default(), &mut ev, Instant::now());
+                        } else if let Some(c) = columns.get_mut(&area) {
+                            c.up.clear(); // (its numbers go on: a page still knows the last ones' places)
                         }
                         let ar: String = ev
                             .segments
@@ -999,11 +1229,25 @@ fn present_loop(sink: Arc<dyn Sink>, rx: mpsc::Receiver<PMsg>, live: Arc<Live>) 
                     if let Some(k) = keepers.get_mut(&area) {
                         k.clear();
                     }
+                    if let Some(c) = columns.get_mut(&area) {
+                        c.up.clear();
+                    }
                     live.on_screen.lock().unwrap_or_else(|e| e.into_inner()).remove(&area);
                     live.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(&area);
                     up.remove(&area);
-                    let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0 };
+                    let ev = TranslationEvent { area, en: String::new(), en_segments: Vec::new(), segments: Vec::new(), stats: String::new(), error: None, line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0, lines: Vec::new() };
                     sink.emit("translation", serde_json::to_value(&ev).unwrap_or_default());
+                }
+            }
+        }
+        // (a line gone from the block a moment ago: off now, the others staying where they are)
+        for (area, col) in columns.iter_mut() {
+            if col.drop_gone(Instant::now()) {
+                if let Some((_, shown)) = up.get_mut(area) {
+                    col.show(shown);
+                    let v = serde_json::to_value(&*shown).unwrap_or_default();
+                    live.shown.lock().unwrap_or_else(|e| e.into_inner()).insert(area.clone(), v.clone());
+                    sink.emit("translation", v);
                 }
             }
         }
@@ -1036,6 +1280,7 @@ mod cover_tests {
             at: 0,
             slots: Vec::new(),
             slot_run: 0,
+            lines: Vec::new(),
         }
     }
 
@@ -1101,7 +1346,7 @@ mod cover_tests {
         let t0 = Instant::now();
         for seq in 1..=30u64 {
             live.covers.lock().unwrap_or_else(|e| e.into_inner()).insert("subtitles".into(), serde_json::json!({ "seq": seq }));
-            tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: false, late: false }).unwrap();
+            tx.send(PMsg::Ready { seq, en_start: t0, ev: line("subtitles", &format!("line {seq}")), now: true, keep: Keep::No, late: false }).unwrap();
             let until = Instant::now() + Duration::from_secs(2);
             while live.covers.lock().unwrap_or_else(|e| e.into_inner()).contains_key("subtitles") && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(1));
@@ -1141,7 +1386,7 @@ mod cover_tests {
                 std::thread::sleep(Duration::from_millis(2));
             }
         };
-        tx.send(PMsg::Ready { seq: 5, en_start: Instant::now(), ev: line("instructions", "اذهب إلى المركب السكني"), now: true, keep: false, late: false }).unwrap();
+        tx.send(PMsg::Ready { seq: 5, en_start: Instant::now(), ev: line("instructions", "اذهب إلى المركب السكني"), now: true, keep: Keep::No, late: false }).unwrap();
         wait(1);
         tx.send(coloured(4)).unwrap(); // (another line's: nothing)
         tx.send(coloured(5)).unwrap();
@@ -2594,6 +2839,7 @@ impl Reader {
             let phone_up = !c.phone && c.phone_text() && PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| {
                 Instant::now().saturating_duration_since(s.seen) < Duration::from_millis(1500)
             });
+            let phone_maybe = !c.phone && c.phone_text() && !phone_up && maybe_phone(PHONE_MAYBE.lock().unwrap_or_else(|e| e.into_inner()).as_ref(), Instant::now());
             let phone_in_hand = phone_in_hand
                 && (c.phone || !c.phone_text() || PHONE_READ.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.list && s.from.elapsed() > CHAT_LATE));
             // (Gamefa, F162-F164: a message's notice, bottom right, lies in the car card's area too: the same words twice. The
@@ -2652,11 +2898,12 @@ impl Reader {
                     // accurate reader's, read once a line: see steady.rs)
                     (Some(frame), Some(ocr)) if stacks && c.game() == "gta6" && !c.phone && !c.reader_paddle(&format!("area:{}", area.id)) && ocr.pages_ready() => {
                         let crop = Crop::from_frame(&frame.rgba, fw, fh, area.x, area.y, area.w, area.h);
+                        let mid = (area.x < 0.5).then(|| ((0.5 - area.x.max(0.0)) * fw as f64) as u32);
                         match crop.as_ref().map(|cr| st.steady.check(cr, now)) {
                             Some(crate::steady::Now::Same(words)) => (crop, words, true),
                             _ => {
                                 let (crop, words, sure) = read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area);
-                                match crop.as_ref().and_then(|cr| st.steady.read(ocr.pages(), cr, fh, &words, now)) {
+                                match crop.as_ref().and_then(|cr| st.steady.read(ocr.pages(), cr, fh, mid, &words, now)) {
                                     Some(fine) => (crop, fine, true),
                                     None => (crop, words, sure),
                                 }
@@ -2918,6 +3165,10 @@ impl Reader {
                 if !c.phone && matches!(area.id.as_str(), "mission_card" | "car_card" | "notices") && (phone_up || chat_up) {
                     text.clear();
                 }
+                // (F233: nor over what may be a phone just raised: nothing new goes up there until its buttons tell)
+                if !c.phone && phone_maybe && !area.centered_only && area.id != "subtitles" && (st.current_seq == 0 || st.current_ended) {
+                    text.clear();
+                }
                 if !area.centered_only && ps5_menu_words(&text) {
                     text.clear();
                 }
@@ -3118,6 +3369,11 @@ impl Reader {
                     {
                         text = st.candidate.clone();
                         lines_now = st.candidate_lines.clone();
+                    }
+                    if stacks && st.current_seq != 0 && !st.current_ended && !same_text(&text, &lines_now, &st.current, &st.current_lines) && still_that_line(&lines_now, &st.current_lines) {
+                        text = st.current.clone();
+                        lines_now = st.current_lines.clone();
+                        st.current_seen = Some(now);
                     }
                     let mut is_new = false;
                     if !same_text(&text, &lines_now, &st.candidate, &st.candidate_lines) {
@@ -3798,6 +4054,25 @@ const PHONE_HELD: Duration = Duration::from_millis(1200);
 const CHAT_LATE: Duration = Duration::from_secs(8);
 const PHONE_BUTTONS_HELD: Duration = Duration::from_secs(6);
 static PHONE_READ: Mutex<Option<PhoneRead>> = Mutex::new(None);
+/// Gamefa, F233 (owner 2026-12-24, film F217: over a phone just raised a dark box, «نیکول به گروه چت اضافه شد.», then the chat
+/// beside it five seconds late): what looks like a phone, its buttons not read yet.
+struct PhoneMaybe {
+    from: Instant,
+    seen: Instant,
+    /// (is it still: told from its first frame on, not from when its buttons were read)
+    watch: crate::phone_read::Watch,
+}
+static PHONE_MAYBE: Mutex<Option<PhoneMaybe>> = Mutex::new(None);
+/// Its buttons are looked for more often this long, and the cards' places leave their first words: they may be the phone's.
+const MAYBE_FOR: Duration = Duration::from_millis(2500);
+/// Put away for longer than this, it's another one.
+const MAYBE_ANEW: Duration = Duration::from_secs(4);
+
+/// Something like a phone was found just now, and nothing has told it apart from a light wall yet.
+fn maybe_phone(m: Option<&PhoneMaybe>, now: Instant) -> bool {
+    m.is_some_and(|m| now.saturating_duration_since(m.from) < MAYBE_FOR && now.saturating_duration_since(m.seen) < Duration::from_millis(700))
+}
+
 /// When the accurate reader last looked for the phone's buttons, and whether it found them.
 static PHONE_BUTTONS_AT: Mutex<(Option<Instant>, bool)> = Mutex::new((None, false));
 
@@ -4058,6 +4333,19 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let Some((scr, (sig, detail))) = found else {
         return phone_missed(ctx, &mut guard, now);
     };
+    let new_one = {
+        let mut m = PHONE_MAYBE.lock().unwrap_or_else(|e| e.into_inner());
+        if m.as_ref().is_none_or(|m| since(m.seen) > MAYBE_ANEW) {
+            *m = Some(PhoneMaybe { from: now, seen: now, watch: Default::default() });
+        }
+        if let Some(m) = m.as_mut() {
+            m.seen = now;
+            if guard.is_none() {
+                m.watch.due(sig.clone(), now);
+            }
+        }
+        maybe_phone(m.as_ref(), now)
+    };
     // (0.2.31: a "phone" a good way from where the one in the hand is: only with a phone's buttons read now, or something
     // pale in the street took its chat along)
     let middle = scr.0 as f64 / f.w as f64 + scr.2 as f64 / f.w as f64 / 2.0;
@@ -4070,7 +4358,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     let mut list_now = None;
     let is_phone = if read_now {
         // (a phone's buttons, or "BACK" alone: a short chat has no "SCROLL")
-        let told = |r: &[((u32, u32, u32, u32), String)]| crate::phone::phone_buttons(r) || r.iter().any(|(_, t)| t == "BACK");
+        // (F233: or a group's "EXIT")
+        let told = |r: &[((u32, u32, u32, u32), String)]| crate::phone::phone_buttons(r) || crate::phone::way_out(r, || crate::phone::find_screen(&f.rgba, f.w, f.h).is_some());
         let mut read = crate::phone::read_buttons(ocr, &f.rgba, f.w, f.h);
         // (Gamefa, owner 2026-12-16: "the phone's messages are not translated in the Windows app": Windows' reader misses
         // these small words in a 720p stream, and with none of them nothing of the phone was read: the accurate reader then,
@@ -4079,7 +4368,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
         // (F170: found, they're looked for again only every four seconds — each time a good part of a second of a small
         // processor — and not while the chat itself is being read)
         // (F171: the list of chats up: soon again — one opened there waited four seconds to be read)
-        let again = Duration::from_millis(if tried.1 && !guard.as_ref().is_some_and(|s| s.list) { 4000 } else { 1000 });
+        // (F233: a phone on its way up has none yet: soon again, for its first moments)
+        let again = Duration::from_millis(if tried.1 && !guard.as_ref().is_some_and(|s| s.list) { 4000 } else if new_one { 400 } else { 1000 });
         if !told(&read) && ocr.pages_ready() && !ocr::Apart::busy() && tried.0.is_none_or(|t| since(t) >= again) {
             read = crate::phone::read_buttons(ocr.pages(), &f.rgba, f.w, f.h);
             *tried = (Some(now), told(&read));
@@ -4109,7 +4399,8 @@ fn phone_whole(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr) -> bool {
     if !guard.as_ref().is_some_and(|s| (since(s.seen) < Duration::from_secs(3) || s.missed.is_none_or(|(t, n)| since(t) < PHONE_HELD || n < 3)) && since(s.buttons_at) < PHONE_BUTTONS_HELD) {
         *guard = is_phone.then(|| {
             let (at, bg) = place();
-            PhoneRead { watch: Default::default(), at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false, down: false }
+            let watch = PHONE_MAYBE.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(|m| std::mem::take(&mut m.watch)).unwrap_or_default();
+            PhoneRead { watch, at, bg, buttons_at: now, seen: now, from: now, missed: None, buttons: (now, true), shown: None, rx: None, shown_at: None, pending: None, list: false, down: false }
         });
     }
     let Some(s) = guard.as_mut() else { return false };
@@ -4462,6 +4753,7 @@ fn line_event(job: &Job, en_segments: Segments, result: anyhow::Result<Segments>
         at: unix_ms(job.en_start),
         slots: Vec::new(),
         slot_run: 0,
+        lines: Vec::new(),
     }
 }
 
@@ -4498,7 +4790,7 @@ fn send_line(ctx: &Context, c: &Config, present: &mpsc::Sender<PMsg>, jobs: &mps
     let any = parts.iter().any(|p| p.as_ref().is_some_and(|r| r.is_ok()));
     // (stacked lines: the new block replaces the one up at once; riding above them, each line keeps its place)
     let now = c.fx(&job.area).stacks(&job.area);
-    let keep = now && c.rides(&job.area);
+    let keep = keep_of(c, &job.area);
     if hit {
         let ready_ms = job.en_start.elapsed().as_secs_f64() * 1000.0;
         perf_note(PerfKind::Ready, ready_ms);
@@ -4647,7 +4939,7 @@ fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &
         // (stacked lines: the new block replaces the one up at once — also the block shown in part)
         let now = c.fx(&ev.area).stacks(&ev.area) || job.parts.len() > 1;
         // (riding above the stacked lines, following them: each line keeps its place)
-        let keep = c.fx(&ev.area).stacks(&ev.area) && c.rides(&ev.area);
+        let keep = keep_of(c, &ev.area);
         let _ = present.send(PMsg::Ready { seq, en_start, ev, now, keep, late });
     }
 }
@@ -5643,7 +5935,7 @@ mod line_slot_tests {
         let mut k = LineSlots::default();
         let ev = |en: Segments, ar: Segments| TranslationEvent {
             area: "subtitles".into(), en: String::new(), en_segments: en, segments: ar, stats: String::new(), error: None,
-            line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0,
+            line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0, lines: Vec::new(),
         };
         let s = |t: &str| (t.to_string(), None);
         let one = ev(vec![s(A)], vec![s("اركبي السيارة")]);
@@ -6370,5 +6662,157 @@ mod still_tests {
         assert!(!same_bubble(&serde_json::Value::Null, &b("سلام", 0.78, "a")));
         let chat = serde_json::json!({ "items": [{ "k": "photo", "en": "" }, { "k": "msg", "en": "Want me to come?" }, { "k": "me", "en": "1." }] });
         assert_eq!(chat_words(&chat), vec!["want me to come?"]);
+    }
+}
+
+/// Gamefa, F231 / F232 (owner 2026-12-24, films F214-F217): the subtitles jumped and changed their looks.
+#[cfg(test)]
+mod f231_a_line_stays_where_and_as_it_is {
+    use super::*;
+
+    fn fa(t: &str) -> Segments {
+        vec![(t.to_string(), None)]
+    }
+    fn grey(t: &str) -> Segments {
+        vec![(t.to_string(), Some("dim".into()))]
+    }
+    fn v(l: &[&str]) -> Vec<String> {
+        l.iter().map(|s| s.to_string()).collect()
+    }
+    fn up(c: &Column) -> Vec<(u64, String, bool)> {
+        c.up.iter().map(|l| (l.id, l.fa.iter().map(|s| s.0.as_str()).collect(), is_grey(&l.fa))).collect()
+    }
+    const RAUL: &str = "Raul: That is unfortunate... she have somewhere more important to be, huh?";
+    const STAFF: &str = "Staff Member: No. No, no, no, no. Not at all.";
+    const GUARD: &str = "Guard: In Spanish: 'Cause he only fought last week. Last week we thought he was dead.";
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_new_line_leaves_the_one_up_alone() {
+        let (mut c, t) = (Column::default(), Instant::now());
+        c.put(v(&[RAUL]), vec![fa("یک")], true, t);
+        c.put(v(&[RAUL, STAFF]), vec![grey("یک"), fa("دو")], true, t + ms(100));
+        // (its number, its words and its looks as they were: the game's grey doesn't come over it)
+        assert_eq!(up(&c), [(1, "یک".into(), false), (2, "دو".into(), false)]);
+        // the first is over: a moment longer (a reading may have missed it), then gone; the other stays the same
+        c.put(v(&[STAFF]), vec![fa("دو")], true, t + ms(400));
+        assert_eq!(up(&c).len(), 2);
+        assert!(!c.drop_gone(t + ms(600)) && c.drop_gone(t + ms(950)));
+        assert_eq!(up(&c), [(2, "دو".into(), false)]);
+        // it was only missed: back in its place
+        c.put(v(&[RAUL, STAFF]), vec![grey("یک"), fa("دو")], true, t + ms(2000));
+        c.put(v(&[STAFF]), vec![fa("دو")], true, t + ms(2100));
+        c.put(v(&[RAUL, STAFF]), vec![grey("یک"), fa("دو")], true, t + ms(2300));
+        assert_eq!(up(&c).iter().map(|l| l.0).collect::<Vec<_>>(), [3, 2]);
+        // something new said: the ones over go at once
+        c.put(v(&[STAFF]), vec![fa("دو")], true, t + ms(2400));
+        c.put(v(&["Raul: Yeah. Yeah, yeah."]), vec![fa("سه")], true, t + ms(2500));
+        assert_eq!(up(&c), [(4, "سه".into(), false)]);
+    }
+
+    #[test]
+    fn other_readings_of_a_line_change_nothing() {
+        let (mut c, t) = (Column::default(), Instant::now());
+        c.put(v(&[GUARD]), vec![fa("نگهبان: یک")], true, t);
+        // its name missed, in two parts; whole again with another translation; grey beside the next speaker's
+        c.put(v(&["In Spanish: 'Cause he only fought last week.", "Last week we thought he was dead."]), vec![fa("دو"), fa("سه")], true, t + ms(300));
+        c.put(v(&[GUARD]), vec![fa("نگهبان: چهار")], true, t + ms(600));
+        assert_eq!(up(&c), [(1, "نگهبان: یک".into(), false)]);
+        c.put(v(&[GUARD, "Jason: Go get her, just be firm and direct."]), vec![grey("نگهبان: چهار"), fa("پنج")], true, t + ms(900));
+        assert_eq!(up(&c), [(1, "نگهبان: یک".into(), false), (2, "پنج".into(), false)]);
+        // (a letter of the name wrong: "Guaro:")
+        c.put(v(&[&GUARD.replace("Guard", "Guaro"), "Jason: Go get her, just be firm and direct."]), vec![fa("گوارو: شش"), fa("پنج")], true, t + ms(1200));
+        assert_eq!(up(&c)[0], (1, "نگهبان: یک".into(), false));
+    }
+
+    #[test]
+    fn a_line_read_right_later_is_put_right_once() {
+        let (mut c, t) = (Column::default(), Instant::now());
+        c.put(v(&["Jason: Go get hen, just be firm and direct."]), vec![grey("مرغ رو بگیر")], false, t);
+        c.put(v(&["Jason: Go get her, just be firm and direct."]), vec![fa("برو سراغش")], true, t + ms(300));
+        assert_eq!(up(&c), [(1, "برو سراغش".into(), true)]);
+        c.put(v(&["Jason: Go get hen, just be firm and direct."]), vec![fa("مرغ رو بگیر")], false, t + ms(600));
+        c.put(v(&["Jason: Go get her, just be firm and direct."]), vec![fa("برو دنبالش")], true, t + ms(900));
+        assert_eq!(up(&c), [(1, "برو سراغش".into(), true)]);
+    }
+
+    #[test]
+    fn what_a_reading_adds_does_go_up() {
+        let (mut c, t) = (Column::default(), Instant::now());
+        // read without its name first (no voice for it): its name once it's read, the same line
+        c.put(v(&["In Spanish: 'Cause he only fought last week.", "Last week we thought he was dead."]), vec![fa("دو"), fa("سه")], true, t);
+        c.put(v(&[GUARD]), vec![fa("نگهبان: یک")], true, t + ms(300));
+        assert_eq!(up(&c).iter().map(|l| l.1.as_str()).collect::<Vec<_>>(), ["نگهبان: یک"]);
+        // a line still coming in, and its translation come later
+        let (mut c, t) = (Column::default(), Instant::now());
+        c.put(v(&["Jason: Go get her,"]), vec![fa("یک")], true, t);
+        c.put(v(&["Jason: Go get her, just be firm and direct."]), vec![fa("یک دو")], true, t + ms(200));
+        assert_eq!(up(&c), [(1, "یک دو".into(), false)]);
+        c.put(v(&["Jason: Go get her, just be firm and direct.", STAFF]), vec![fa("یک دو"), Vec::new()], true, t + ms(400));
+        c.put(v(&["Jason: Go get her, just be firm and direct.", STAFF]), vec![fa("یک دو"), fa("سه")], true, t + ms(600));
+        assert_eq!(up(&c), [(1, "یک دو".into(), false), (2, "سه".into(), false)]);
+        // two speakers, the same word: two lines
+        let mut c = Column::default();
+        c.put(v(&["Jason: Yeah."]), vec![fa("آره")], true, t);
+        c.put(v(&["Jason: Yeah.", "Lucia: Yeah."]), vec![fa("آره"), fa("آره دیگه")], true, t + ms(300));
+        assert_eq!(up(&c).len(), 2);
+        c.put(v(&["Lucia: Yeah."]), vec![fa("آره دیگه")], true, t + ms(500));
+        c.drop_gone(t + ms(1100));
+        assert_eq!(up(&c), [(2, "آره دیگه".into(), false)]);
+    }
+
+    #[test]
+    fn a_row_read_alone_is_not_a_new_line() {
+        let up = v(&["Guard: In Spanish: I don't think I'm gonna put my money on him", "tonight."]);
+        assert!(still_that_line(&v(&["tonight."]), &up));
+        assert!(still_that_line(&v(&["In Spanish: I don't think I'm gonna put my money on him", "tonight."]), &up));
+        assert!(still_that_line(&v(&["think I'm gonna put my money on him", "tonight."]), &up));
+        // another line, one with a name, a word of the middle of it, names switched off in the game
+        assert!(!still_that_line(&v(&["Go get her, just be firm and direct."]), &up));
+        assert!(!still_that_line(&v(&["Jason: tonight."]), &up));
+        assert!(!still_that_line(&v(&["money"]), &up) && !still_that_line(&[], &up));
+        assert!(!still_that_line(&v(&["tonight."]), &v(&["I don't think I'm gonna put my money on him", "tonight."])));
+    }
+
+    #[test]
+    fn the_event_has_a_number_for_each_line() {
+        let mut c = Column::default();
+        let mut ev = TranslationEvent {
+            area: "subtitles".into(), en: format!("{RAUL} {STAFF}"), en_segments: vec![(RAUL.into(), None), ("\n".into(), None), (STAFF.into(), None)],
+            segments: vec![("یک".into(), Some("dim".into())), ("\n".into(), None), ("دو".into(), None)], stats: String::new(), error: None,
+            line_h: 0.0, text_box: None, game_box: None, cached: false, at: 0, slots: Vec::new(), slot_run: 0, lines: Vec::new(),
+        };
+        put_in_column(&mut c, &mut ev, Instant::now());
+        assert_eq!((ev.lines.clone(), split_parts(&ev.segments), split_parts(&ev.en_segments)), (vec![1, 2], v(&["یک", "دو"]), v(&[RAUL, STAFF])));
+        // the subtitles at their own place keep to it: GTA VI's; following the game's lines, as they did
+        let mut cfg = Config::default();
+        cfg.normalize();
+        assert_eq!((keep_of(&cfg, "subtitles"), keep_of(&cfg, "instructions")), (Keep::Fixed, Keep::No));
+    }
+}
+
+#[cfg(test)]
+mod f233_a_phone_just_raised {
+    use super::*;
+
+    #[test]
+    fn nothing_new_over_it_for_a_moment() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let m = |seen: u64| PhoneMaybe { from: t, seen: at(seen), watch: Default::default() };
+        assert!(maybe_phone(Some(&m(400)), at(500)));
+        // a light wall there all along, one gone from the picture, none: the cards are read as ever
+        assert!(!maybe_phone(Some(&m(2600)), at(2600)) && !maybe_phone(Some(&m(400)), at(1200)) && !maybe_phone(None, t));
+    }
+
+    #[test]
+    fn a_groups_chat_has_exit() {
+        let b = |l: &[&str]| l.iter().map(|t| ((0, 0, 0, 0), t.to_string())).collect::<Vec<_>>();
+        use crate::phone::{phone_buttons, way_out};
+        assert!(phone_buttons(&b(&["SCROLL", "EXIT"])) && phone_buttons(&b(&["SCROL"])) && phone_buttons(&b(&["SELECT", "EXIT"])));
+        assert!(!phone_buttons(&b(&["EXIT"])) && !phone_buttons(&b(&["SELECT"])) && !phone_buttons(&b(&["SKIP"])));
+        assert!(way_out(&b(&["BACK"]), || false) && way_out(&b(&["EXIT"]), || true) && !way_out(&b(&["EXIT"]), || false) && !way_out(&b(&["SKIP"]), || true));
     }
 }
