@@ -129,6 +129,19 @@ pub enum XboxPoll {
     Failed { reason: String },
 }
 
+/// Gamefa: the app ("android/0.6.56") and the signed-in member's key, for the second way to Microsoft
+/// when this network doesn't reach it (`vi_translator_xbox::way`); an empty key: directly only.
+#[uniffi::export]
+pub fn xbox_second_way(app: String, key: String) {
+    xb::way::set(&app, &key);
+}
+
+/// Gamefa: which way is taken, and where the direct one failed, for the support report (no code or token).
+#[uniffi::export]
+pub fn xbox_way_log() -> String {
+    xb::way::log()
+}
+
 /// A new code for the player to type.
 #[uniffi::export]
 pub fn xbox_request_code() -> Result<XboxDeviceCode> {

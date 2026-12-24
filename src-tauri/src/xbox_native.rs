@@ -152,6 +152,13 @@ pub fn status() -> serde_json::Value {
     })
 }
 
+/// Gamefa 0.2.68: the second way to Microsoft for a member whose network doesn't reach it (the core asks directly first; the
+/// connection stays sealed between this computer and Microsoft).
+fn second_way() {
+    let key = crate::Config::load(&crate::config_path()).libre_key;
+    xb::way::set(&format!("pc/{}", crate::GAMEFA_VERSION.trim()), &key);
+}
+
 /// The signed-in account (made from the saved refresh token once; new refresh tokens are kept).
 fn account() -> Option<Arc<xb::auth::Account>> {
     let g = g();
@@ -189,6 +196,7 @@ pub async fn sign_in() -> Result<serde_json::Value, String> {
     let g = g();
     let run = g.sign_in_run.fetch_add(1, Ordering::Relaxed) + 1;
     *g.error.lock().unwrap() = String::new();
+    second_way();
     let dc = xb::auth::request_code().await.map_err(|e| e.to_string())?;
     *g.code.lock().unwrap() = Some(Code { user_code: dc.user_code.clone(), uri: dc.verification_uri.clone(), expires_at: dc.expires_at });
     emit();
@@ -275,6 +283,7 @@ pub struct Listed {
 /// The account's consoles.
 pub async fn consoles() -> Result<Vec<Listed>, String> {
     let a = account().ok_or("Sign in first.")?;
+    second_way();
     let r = async {
         let login = a.streaming().await?;
         xb::home::Home::new(login, 1080)?.consoles().await
@@ -433,6 +442,7 @@ pub fn start(shared: Arc<Shared>) -> XboxCapture {
             set("Xbox: choose your console in Source first.".into());
             return wait(30);
         };
+        second_way();
         // the Streaming settings: the picture's size, its decoder, where it's converted, recovery
         // (the Xbox sends H.264 at a size of Microsoft's choosing for the resolution; no frame rate or bitrate)
         let opts = shared.stream_opts.lock().unwrap().clone();

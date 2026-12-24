@@ -23,6 +23,7 @@ pub mod focus;
 pub mod home;
 pub mod input;
 pub mod session;
+pub mod way;
 #[cfg(feature = "transport")]
 pub mod transport;
 #[cfg(feature = "desktop")]
@@ -98,8 +99,20 @@ impl std::error::Error for Error {}
 
 impl From<reqwest::Error> for Error {
     fn from(e: reqwest::Error) -> Self {
-        // (without the address: reqwest's text names the URL, never a token, but keep it short)
-        Error::Other(format!("network: {}", e.without_url()))
+        // (without the address: reqwest's text names the URL, never a token, but keep it short; Gamefa: with
+        // what is under it ("dns error", "connection reset"), or a report only says "error sending request")
+        let e = e.without_url();
+        let mut s = format!("network: {e}");
+        let mut under = std::error::Error::source(&e);
+        while let Some(u) = under {
+            let u_ = u.to_string();
+            if !s.contains(&u_) {
+                s.push_str(": ");
+                s.push_str(&u_);
+            }
+            under = u.source();
+        }
+        Error::Other(s.chars().take(220).collect())
     }
 }
 
@@ -112,6 +125,14 @@ impl From<serde_json::Error> for Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
+    /// For the support report: the kind of failure, never a body (it could hold an account's name).
+    pub(crate) fn short(&self) -> String {
+        match self {
+            Error::Http { code, .. } => format!("HTTP {code}"),
+            e => e.to_string().chars().take(140).collect(),
+        }
+    }
+
     /// What it means for the player (English; the app translates it).
     pub fn describe(&self) -> String {
         match self {
@@ -125,15 +146,61 @@ impl Error {
 /// One HTTP client for Microsoft's services. On Android HTTPS is checked against Mozilla's root
 /// certificates, as the core's own downloads are (the system's check needs a JNI setup).
 pub(crate) fn client() -> Result<reqwest::Client> {
-    let b = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).connect_timeout(std::time::Duration::from_secs(15));
-    #[cfg(target_os = "android")]
-    let b = b.tls_certs_only(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|c| reqwest::Certificate::from_der(c.as_ref()).ok()));
-    Ok(b.build()?)
+    // (Gamefa: with the second way there, less time is lost on a network that never answers)
+    let (whole, connect) = if way::ready() { (15, 8) } else { (20, 15) };
+    Ok(builder(whole, connect).build()?)
 }
 
-/// Sends `r`; the body as text if 2xx, else [`Error::Http`].
+fn builder(whole: u64, connect: u64) -> reqwest::ClientBuilder {
+    let s = std::time::Duration::from_secs;
+    let b = reqwest::Client::builder().timeout(s(whole)).connect_timeout(s(connect));
+    #[cfg(target_os = "android")]
+    let b = b.tls_certs_only(webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().filter_map(|c| reqwest::Certificate::from_der(c.as_ref()).ok()));
+    b
+}
+
+/// Sends `r`; the body as text if 2xx, else [`Error::Http`]. Gamefa: when Microsoft isn't reached (or
+/// turns this network away), once more through Gamefa's second server ([`way`]).
 pub(crate) async fn send(r: reqwest::RequestBuilder) -> Result<String> {
-    let r = r.header("Accept", "application/json").send().await?;
+    let (http, r) = r.header("Accept", "application/json").build_split();
+    let r = r?;
+    let host = r.url().host_str().unwrap_or_default().to_string();
+    let (Some(second), Some(again)) = (way::second(), r.try_clone()) else {
+        return one(&http, r).await;
+    };
+    if way::prefers_second() {
+        return match one(&second, r).await {
+            // (the second way itself is gone: Microsoft directly, as before)
+            Err(e @ Error::Other(_)) => {
+                way::note(&host, &format!("second: {e}"));
+                way::prefer(false);
+                one(&http, again).await
+            }
+            x => x,
+        };
+    }
+    let first = match one(&http, r).await {
+        Err(e) if way::worth_another(&e) => e,
+        x => return x,
+    };
+    let x = one(&second, again).await;
+    way::note(&host, &format!("{}; second: {}", first.short(), x.as_ref().err().map_or("ok".into(), Error::short)));
+    match x {
+        Ok(b) => {
+            way::prefer(true);
+            Ok(b)
+        }
+        // (Microsoft answered there, and it is an answer: "not typed yet", the account's own problem …)
+        Err(e @ Error::Http { .. }) if matches!(first, Error::Other(_)) => {
+            way::prefer(true);
+            Err(e)
+        }
+        Err(_) => Err(first),
+    }
+}
+
+async fn one(http: &reqwest::Client, r: reqwest::Request) -> Result<String> {
+    let r = http.execute(r).await?;
     let code = r.status().as_u16();
     let host = r.url().host_str().unwrap_or_default().to_string();
     let body = r.text().await?;

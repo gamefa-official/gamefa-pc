@@ -973,6 +973,8 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
                 "capture_how": state.shared.capture_how.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_hide": state.shared.overlay_hide.lock().map(|s| s.clone()).unwrap_or_default(),
                 "pages": c.profile_opts.more.iter().filter(|(_, on)| **on).map(|(k, _)| k.clone()).collect::<Vec<_>>() },
             "os": sysinfo_line(),
+            // (0.2.68: which way Microsoft is asked for the Xbox, and where the direct one failed)
+            "xbox_way": vi_translator_xbox::way::log(),
         })
     };
     // 0.2.16 (owner 2026-12-07: "every log, so support can find the problem"): what the app said and the streams' logs
