@@ -106,7 +106,7 @@
  "The Xbox ended the stream.": "Xbox پخش را پایان داد.",
  "The Xbox isn't connected to Xbox services. Restart the Xbox (hold its power button for 10 s), then try again.": "Xbox به سرویس‌های Xbox متصل نیست. Xbox را دوباره راه‌اندازی کنید (دکمهٔ پاور آن را 10 ثانیه نگه دارید)، سپس دوباره تلاش کنید.",
  "The Xbox refused the stream.": "Xbox پخش را نپذیرفت.",
- "The Xbox sent no picture. Check that Remote Play works on this network, then try again.": "Xbox هیچ تصویری نفرستاد. بررسی کنید بازی از راه دور روی این شبکه کار کند، سپس دوباره تلاش کنید.",
+ "The Xbox sent no picture. Check that Remote Play works on this network, then try again.": "Xbox هیچ تصویری نفرستاد. VPN این دستگاه را خاموش کنید و آن را به همان مودم Xbox وصل کنید؛ اگر باز نشد، Xbox را کامل خاموش و روشن کنید و دوباره تلاش کنید.",
  "The Xbox's streaming stopped working. Restart the Xbox (hold its power button for 10 s), then try again.": "پخش Xbox از کار افتاد. Xbox را دوباره راه‌اندازی کنید (دکمهٔ پاور آن را 10 ثانیه نگه دارید)، سپس دوباره تلاش کنید.",
  "The capture card needs the camera permission: Android lists capture cards as cameras.": "کارت کپچر به مجوز دوربین نیاز دارد: Android کارت‌های کپچر را به‌عنوان دوربین فهرست می‌کند.",
  "The code expired or the sign-in was declined. Get a new code.": "کد منقضی شد یا ورود رد شد. یک کد جدید بگیرید.",

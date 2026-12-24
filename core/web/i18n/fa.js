@@ -567,7 +567,7 @@ I18N.add("fa", {
   "Remote features are off on the Xbox: Settings › Devices & connections › Remote features.": "ویژگی‌های راه دور روی Xbox خاموش است: تنظیمات › دستگاه‌ها و اتصال‌ها › ویژگی‌های راه دور.",
   "The Xbox isn't connected to Xbox services. Restart the Xbox (hold its power button for 10 s), then try again.": "Xbox به سرویس‌های Xbox متصل نیست. Xbox را دوباره راه‌اندازی کنید (دکمهٔ پاور آن را 10 ثانیه نگه دارید)، سپس دوباره تلاش کنید.",
   "The Xbox's streaming stopped working. Restart the Xbox (hold its power button for 10 s), then try again.": "پخش Xbox از کار افتاد. Xbox را دوباره راه‌اندازی کنید (دکمهٔ پاور آن را 10 ثانیه نگه دارید)، سپس دوباره تلاش کنید.",
-  "The Xbox sent no picture. Check that Remote Play works on this network, then try again.": "Xbox هیچ تصویری نفرستاد. بررسی کنید بازی از راه دور روی این شبکه کار کند، سپس دوباره تلاش کنید.",
+  "The Xbox sent no picture. Check that Remote Play works on this network, then try again.": "Xbox هیچ تصویری نفرستاد. VPN این دستگاه را خاموش کنید و آن را به همان مودم Xbox وصل کنید؛ اگر باز نشد، Xbox را کامل خاموش و روشن کنید و دوباره تلاش کنید.",
   "Couldn't reach the Xbox over the network (Remote Play needs the router to allow it: UPnP, or the Xbox's ports open).": "دسترسی به Xbox از طریق شبکه ممکن نشد (بازی از راه دور نیاز دارد که روتر اجازه دهد: UPnP، یا باز بودن پورت‌های Xbox).",
   "The Xbox ended the stream.": "Xbox پخش را پایان داد.",
   "This Xbox isn't on your Microsoft account's list any more. Choose it again in Source.": "این Xbox دیگر در فهرست حساب Microsoft شما نیست. آن را دوباره در منبع انتخاب کنید.",
