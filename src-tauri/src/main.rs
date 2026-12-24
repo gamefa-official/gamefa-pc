@@ -1207,7 +1207,20 @@ async fn gamefa_chiaki_start(app: AppHandle, webview: tauri::Webview, state: tau
             std::thread::sleep(Duration::from_secs(2));
         }
         // (0.2.32: what to know, said under the start's message: a newer remote still coming)
-        gamefa_ps5::start_from_app(&d, res, fps, full).map(|_| gamefa_ps5::getting_note())
+        // (F221: opened again by itself when the network drops it, while its window is still the source)
+        let (a1, a2) = (app.clone(), app);
+        let still = move || a1.state::<AppState>().cfg.lock().unwrap().window_title == gamefa_ps5::CHIAKI_WINDOW;
+        let say = move |x: gamefa_ps5::Again| {
+            use gamefa_ps5::Again::*;
+            capture::say(&format!("[ps5 window] {x:?}"));
+            let _ = a2.emit_to("main", "gamefa-ps5-again", match x {
+                Trying(n, of) => serde_json::json!({ "try": n, "of": of }),
+                Back => serde_json::json!({ "back": true }),
+                Failed(why) => serde_json::json!({ "failed": why }),
+                Stopped => serde_json::json!({}),
+            });
+        };
+        gamefa_ps5::start_from_app(&d, res, fps, full, still, say).map(|_| gamefa_ps5::getting_note())
     })
     .await
     .map_err(|e| e.to_string())?

@@ -621,6 +621,12 @@
     }
     START_BTNS.forEach((id) => ($g(id).disabled = false));
   };
+  // F221: the network dropped the separate window: opened again by itself (up to six times), told here
+  listen("gamefa-ps5-again", (e) => {
+    const p = e.payload || {}, fa = (n) => Number(n).toLocaleString("fa-IR"), m = $g("gamefa-ps5-start-msg");
+    m.style.whiteSpace = "pre-line";
+    m.textContent = p.try ? `ارتباط با PS5 قطع شد؛ برنامه خودش دوباره وصل می‌شود (${fa(p.try)} از ${fa(p.of)})…` : p.back ? "دوباره به PS5 وصل شد؛ بازی و زیرنویس ادامه دارد." : p.failed ? "ارتباط با PS5 قطع شد و دوباره وصل نشد.\n" + p.failed : "";
+  });
   // (the separate window's program, fetched the first time: its percent)
   listen("gamefa-chiaki", (e) => {
     $g("gamefa-ps5-start-msg").textContent = "دریافت برنامهٔ پنجرهٔ جدا (فقط بار اول، حدود ۱۰۰ مگابایت): " + Number(e.payload).toLocaleString("fa-IR") + "٪";

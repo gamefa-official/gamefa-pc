@@ -671,12 +671,170 @@ pub fn pair(data: &Path, host: &str, online_id: &str, account: &str, pin: &str) 
     Ok(p)
 }
 
-/// «شروع»: the paired PS5 woken if it rests (and found again if its address changed), then the game in
-/// gamefa-chiaki's window.
-pub fn start(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<String, String> {
+/// Each «شروع» counts one: the watch over the last start's window ends with it.
+static GAME_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// «شروع»: the game in gamefa-chiaki's window; F221 (2026-12-24, support #1548 on the phone): when the network drops it
+/// (the Wi-Fi gone for some seconds: the PS5 ends the session, the window closes), it is opened again by itself, as on
+/// Android, the iPhone and in the app's own player. Not when the player closed it, the PS5 was put to rest or the source
+/// is another by now (`still`). `say`: (try, of how many), then (0, 0) when the picture is back or it was given up.
+pub fn start(data: &Path, resolution: u32, fps: u32, full: bool, still: impl Fn() -> bool + Send + 'static, say: impl Fn(Again) + Send + 'static) -> Result<String, String> {
+    use std::sync::atomic::Ordering;
+    let mine = GAME_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let opened = open_game(data, resolution, fps, full, true).map_err(|e| e.text)?;
+    let host = opened.host.clone();
+    let data = data.to_path_buf();
+    std::thread::spawn(move || {
+        let current = || GAME_GEN.load(Ordering::SeqCst) == mine && still();
+        let mut rule = AgainRule::default();
+        let mut game = Some(opened);
+        while let Some(g) = game.take() {
+            let began = Instant::now();
+            if !watch_game(g, &current) {
+                return; // (closed by the player, ended by the PS5, or another start)
+            }
+            rule.streamed(began.elapsed());
+            while let Some((n, wait)) = rule.next() {
+                say(Again::Trying(n, AGAIN_WAITS.len() as u32));
+                let until = Instant::now() + wait;
+                while Instant::now() < until {
+                    if !current() {
+                        return say(Again::Stopped);
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                match open_game(&data, resolution, fps, full, false) {
+                    Ok(o) => {
+                        say(Again::Back);
+                        game = Some(o);
+                        break;
+                    }
+                    Err(e) if e.last => return say(Again::Failed(e.text)),
+                    Err(_) if !current() => return say(Again::Stopped),
+                    Err(e) if rule.used as usize >= AGAIN_WAITS.len() => return say(Again::Failed(e.text)),
+                    Err(_) => {}
+                }
+            }
+            if game.is_none() {
+                say(Again::Failed(start_failed("", true)));
+            }
+        }
+    });
+    Ok(host)
+}
+
+/// What the watch tells the page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Again {
+    /// connecting again: this try, of how many
+    Trying(u32, u32),
+    /// the picture is back
+    Back,
+    /// given up: why, and what to check
+    Failed(String),
+    /// the player went on with something else
+    Stopped,
+}
+
+/// The waits before each try, as Android's Reconnect.kt: about a minute in all.
+const AGAIN_WAITS: [Duration; 6] = [Duration::from_secs(3), Duration::from_secs(5), Duration::from_secs(8), Duration::from_secs(12), Duration::from_secs(15), Duration::from_secs(20)];
+
+/// How often in a row the window is opened again: six times, counted anew after a minute of picture.
+#[derive(Default)]
+struct AgainRule {
+    used: u32,
+}
+
+impl AgainRule {
+    fn streamed(&mut self, long: Duration) {
+        if long >= Duration::from_secs(60) {
+            self.used = 0;
+        }
+    }
+    fn next(&mut self) -> Option<(u32, Duration)> {
+        let w = *AGAIN_WAITS.get(self.used as usize)?;
+        self.used += 1;
+        Some((self.used, w))
+    }
+}
+
+/// The game's window while it lives: true when the network ended it. A dead socket with the window still there (the
+/// picture frozen on it) counts too: that stream never comes back.
+fn watch_game(mut g: Opened, current: &impl Fn() -> bool) -> bool {
+    let mut read = 0u64;
+    let mut tail = String::new();
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        if !current() {
+            return false;
+        }
+        let gone = matches!(g.child.try_wait(), Ok(Some(_)));
+        if gone {
+            std::thread::sleep(Duration::from_millis(300)); // (its last lines)
+        }
+        if let Some(f) = &g.log {
+            more_of(f, &mut read, &mut tail);
+        }
+        if gone || socket_dead(&tail) {
+            return network_ended(&tail);
+        }
+    }
+}
+
+/// What was written to the log since `read`, added to `tail` (its last 16 KB kept).
+fn more_of(f: &Path, read: &mut u64, tail: &mut String) {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut h) = std::fs::File::open(f) else { return };
+    let mut b = Vec::new();
+    if h.seek(SeekFrom::Start(*read)).is_ok() && h.read_to_end(&mut b).is_ok() {
+        *read += b.len() as u64;
+        tail.push_str(&String::from_utf8_lossy(&b));
+        if tail.len() > 32_768 {
+            let cut = (tail.len() - 16_384..).find(|i| tail.is_char_boundary(*i)).unwrap_or(0);
+            tail.drain(..cut);
+        }
+    }
+}
+
+/// The stream's socket failed (takion.c): nothing is received any more.
+fn socket_dead(log: &str) -> bool {
+    log.contains("Takion recv failed") || log.contains("Takion select failed")
+}
+
+/// How the stream ended, from the end of its log: true when the network lost it (the PS5 no longer hears this computer:
+/// «heartbeat», or the socket failed), false when the player closed it, the PS5 rests or anything else.
+fn network_ended(log: &str) -> bool {
+    if log.contains("StreamConnection was requested to stop") {
+        return false;
+    }
+    socket_dead(log) || log.lines().any(|l| l.contains("Remote disconnected from StreamConnection with reason") && l.to_ascii_lowercase().contains("heartbeat"))
+}
+
+/// gamefa-chiaki showing the game.
+struct Opened {
+    host: String,
+    child: std::process::Child,
+    log: Option<PathBuf>,
+}
+
+/// Why it did not open; `last`: no use trying again (the player closed it, the PS5 rests).
+struct NotOpened {
+    text: String,
+    last: bool,
+}
+
+impl From<String> for NotOpened {
+    fn from(text: String) -> Self {
+        NotOpened { text, last: false }
+    }
+}
+
+/// The window opened and waited for until it shows the game. `wake`: a resting PS5 is woken (not when connecting again:
+/// it was put to rest meanwhile).
+fn open_game(data: &Path, resolution: u32, fps: u32, full: bool, wake: bool) -> Result<Opened, NotOpened> {
     let mut p = load(data);
     if p.regist_key_hex.is_empty() {
-        return Err("اول PS5 را وصل کنید.".into());
+        return Err(NotOpened { text: "اول PS5 را وصل کنید.".into(), last: true });
     }
     quiet_disconnect();
     // (the old window first; the PS5 a moment to let its session go)
@@ -692,6 +850,9 @@ pub fn start(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<Strin
         }
     }
     let rests = seen.iter().any(|c| c.host == p.host && c.status == "standby");
+    if rests && !wake {
+        return Err(NotOpened { text: "PS5 در حالت استراحت است. برای ادامه «شروع بازی» را بزنید.".into(), last: true });
+    }
     if rests {
         let _ = chiaki(data)?.args(wakeup_args(&p.host, &p.regist_key_hex)).status();
         let until = Instant::now() + Duration::from_secs(40);
@@ -723,26 +884,28 @@ pub fn start(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<Strin
     let until = Instant::now() + START_WAIT;
     loop {
         std::thread::sleep(Duration::from_millis(700));
-        let log = newest_session_log(since).and_then(|f| std::fs::read_to_string(f).ok());
+        let file = newest_session_log(since);
+        let log = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
         match log.as_deref().map(outcome) {
-            Some(Outcome::Streaming) => return Ok(p.host),
+            Some(Outcome::Streaming) => return Ok(Opened { host: p.host, child, log: file }),
             Some(Outcome::Failed(why)) => {
                 close_running();
-                return Err(start_failed(&why, found));
+                return Err(start_failed(&why, found).into());
             }
             _ => {}
         }
         if let Ok(Some(_)) = child.try_wait() {
             let why = log.as_deref().map(failure_reason).unwrap_or_default();
-            return Err(start_failed(&why, found));
+            // (gone before its session ended: closed by the player)
+            return Err(NotOpened { text: start_failed(&why, found), last: log.is_some_and(|l| !l.contains("Session has quit")) });
         }
         if Instant::now() > until {
             if log.is_none() {
                 // (no log to read on this computer: as before 0.1.48, the window left to the player)
-                return Ok(p.host);
+                return Ok(Opened { host: p.host, child, log: None });
             }
             close_running();
-            return Err(start_failed("PS5 در زمان مشخص (حدود ۴۰ ثانیه) جواب نداد.", found));
+            return Err(start_failed("PS5 در زمان مشخص (حدود ۴۰ ثانیه) جواب نداد.", found).into());
         }
     }
 }
@@ -887,6 +1050,99 @@ mod tests {
         assert!(parse("HTTP/1.1 200 Ok\nhost-type:PS4\n", Ipv4Addr::LOCALHOST).is_none());
     }
 
+    /// F221: opened again only when the network ended the stream
+    #[test]
+    fn f221_opened_again_only_after_a_lost_network() {
+        let on = "[I] StreamConnection successfully received streaminfo\n";
+        let quit = "[I] StreamConnection is disconnecting\n[I] StreamConnection closing after Remote disconnected\n[E] Remote disconnected from StreamConnection\n[I] Session has quit\n";
+        let by = |r: &str| format!("{on}[I] Remote disconnected from StreamConnection with reason \"{r}\"\n{quit}");
+        assert!(network_ended(&by("heartbeat failure")));
+        assert!(network_ended(&format!("{on}[E] Takion recv failed: 10054\n")) && socket_dead("[E] Takion select failed: 10038\n"));
+        // the PS5 put to rest or turned off, another device, the player's own closing (after a lost packet too), a crash
+        assert!(!network_ended(&by("Server shutting down")) && !network_ended(&by("")));
+        assert!(!network_ended(&format!("{on}[I] StreamConnection is disconnecting\n[I] StreamConnection was requested to stop\n[I] Session has quit\n")));
+        assert!(!network_ended(&format!("{on}[E] StreamConnection failed to send heartbeat\n[I] StreamConnection was requested to stop\n")));
+        assert!(!network_ended(on) && !network_ended(""));
+    }
+
+    /// F221: six tries, longer each time, about a minute; counted anew only after a minute of picture
+    #[test]
+    fn f221_six_tries_then_told() {
+        let mut r = AgainRule::default();
+        let w: Vec<_> = std::iter::from_fn(|| r.next()).collect();
+        assert_eq!(w.iter().map(|x| (x.0, x.1.as_secs())).collect::<Vec<_>>(), [(1, 3), (2, 5), (3, 8), (4, 12), (5, 15), (6, 20)]);
+        r.streamed(Duration::from_secs(20));
+        assert!(r.next().is_none());
+        r.streamed(Duration::from_secs(61));
+        assert_eq!(r.next(), Some((1, Duration::from_secs(3))));
+    }
+
+    /// F221: the log followed from where it was read, its end kept, Persian letters never cut in the middle
+    #[test]
+    fn f221_follows_the_log() {
+        let f = std::env::temp_dir().join(format!("gf-f221-{}.log", std::process::id()));
+        let (mut read, mut tail) = (0, String::new());
+        std::fs::write(&f, "one\n").unwrap();
+        more_of(&f, &mut read, &mut tail);
+        std::fs::write(&f, format!("one\n{}\nTakion recv failed: 10054\n", "بازی ".repeat(9000))).unwrap();
+        more_of(&f, &mut read, &mut tail);
+        assert!(tail.len() <= 32_768 && socket_dead(&tail) && read == std::fs::metadata(&f).unwrap().len());
+        more_of(&f, &mut read, &mut tail);
+        assert_eq!(tail.matches("Takion").count(), 1);
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// F221, the whole way with a stand-in for gamefa-chiaki: its 1st window is lost by the network, the 2nd cannot connect,
+    /// the 3rd shows the game until the player closes it: then nothing is opened any more. A new «شروع» ends the old watch.
+    #[cfg(unix)]
+    #[test]
+    fn f221_the_window_comes_back_and_a_closed_one_stays_closed() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::{Arc, Mutex};
+        let d = std::env::temp_dir().join(format!("gf-f221-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("chiaki")).unwrap();
+        std::fs::create_dir_all(d.join("Chiaki/Chiaki/log")).unwrap();
+        unsafe { std::env::set_var("APPDATA", &d) };
+        let exe = d.join("chiaki/chiaki");
+        std::fs::write(&exe, format!(r#"#!/bin/bash
+cd "{}"; n=$(( $(cat n 2>/dev/null || echo 0) + 1 )); echo $n > n; L=Chiaki/Chiaki/log/chiaki_session_$n.log
+on() {{ echo "[I] StreamConnection successfully received streaminfo" >> $L; sleep 1.5; }}
+case $n in
+1) on; echo '[I] Remote disconnected from StreamConnection with reason "heartbeat failure"' >> $L; echo "[I] Session has quit" >> $L;;
+2) echo "[E] Session request connect failed eventually." >> $L; echo "[I] Session has quit" >> $L;;
+*) on; echo "[I] StreamConnection was requested to stop" >> $L; echo "[I] Session has quit" >> $L;;
+esac
+"#, d.display())).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        save(&d, &Paired { host: "127.0.0.1".into(), nickname: "PS5".into(), regist_key_hex: "ab".into(), morning: "m".into(), ..Default::default() });
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let t2 = told.clone();
+        assert_eq!(start(&d, 720, 30, false, || true, move |x| t2.lock().unwrap().push(x)).unwrap(), "127.0.0.1");
+        let runs = || std::fs::read_to_string(d.join("n")).unwrap_or_default().trim().to_string();
+        let until = Instant::now() + Duration::from_secs(40);
+        while runs() != "3" && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        std::thread::sleep(Duration::from_secs(6)); // (closed by the player: a fourth would have come)
+        assert_eq!(runs(), "3");
+        assert_eq!(*told.lock().unwrap(), [Again::Trying(1, 6), Again::Trying(2, 6), Again::Back]);
+        // the source changed while it waits: told so, nothing opened
+        let _ = std::fs::remove_file(d.join("n"));
+        let (on, told) = (Arc::new(std::sync::atomic::AtomicBool::new(true)), Arc::new(Mutex::new(Vec::new())));
+        let (o2, t2) = (on.clone(), told.clone());
+        start(&d, 720, 30, false, move || o2.load(std::sync::atomic::Ordering::SeqCst), move |x| t2.lock().unwrap().push(x)).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while told.lock().unwrap().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        on.store(false, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(Duration::from_secs(4));
+        assert_eq!((runs().as_str(), told.lock().unwrap().clone()), ("1", vec![Again::Trying(1, 6), Again::Stopped]));
+        unsafe { std::env::remove_var("APPDATA") };
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// gamefa-chiaki reads options only before its command: the command is after every option
     #[test]
     fn options_before_the_command() {
@@ -927,8 +1183,8 @@ pub fn paired_from_app() -> Option<Paired> {
 }
 
 /// The separate window («شروع» of 0.1.x) with the app's own linked PS5: its keys written where [start] reads them.
-pub fn start_from_app(data: &Path, resolution: u32, fps: u32, full: bool) -> Result<String, String> {
+pub fn start_from_app(data: &Path, resolution: u32, fps: u32, full: bool, still: impl Fn() -> bool + Send + 'static, say: impl Fn(Again) + Send + 'static) -> Result<String, String> {
     let p = paired_from_app().ok_or_else(|| "اول PS5 را با Pair Device وصل کنید.".to_string())?;
     save(data, &p);
-    start(data, resolution, fps, full)
+    start(data, resolution, fps, full, still, say)
 }
