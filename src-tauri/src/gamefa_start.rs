@@ -3,14 +3,14 @@
 //! says why, in Persian, and keeps what happened in a file beside its data for «پیام به پشتیبانی».
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
 /// Set once the window's page is up (its first question to the app, `get_config`).
 static SHOWN: AtomicBool = AtomicBool::new(false);
-/// This start's "safe" ways (see `begin`), kept for the next ones when they were what worked.
-static SAFE: AtomicBool = AtomicBool::new(false);
+/// This start's way (see `next_way`).
+static WAY: AtomicU8 = AtomicU8::new(0);
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// 0.2.16 (owner 2026-12-11: "some install it on Windows, click it, no message, it does not run; we must see the error"):
@@ -54,7 +54,7 @@ fn now() -> u64 {
 fn write_error(what: &str) {
     let Some(dir) = DIR.get() else { return };
     let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(dir.join(ERROR), format!("{what}\n{} v{} shown={} safe={}\n", now(), crate::GAMEFA_VERSION.trim(), SHOWN.load(Ordering::SeqCst), SAFE.load(Ordering::SeqCst)));
+    let _ = std::fs::write(dir.join(ERROR), format!("{what}\n{} v{} shown={} safe={}\n", now(), crate::GAMEFA_VERSION.trim(), SHOWN.load(Ordering::SeqCst), is_safe(WAY.load(Ordering::SeqCst))));
 }
 
 fn write_state(text: &str) {
@@ -64,20 +64,20 @@ fn write_state(text: &str) {
     }
 }
 
-/// start-state.txt: (what: starting / shown / closed / failed, when, fails in a row, safe, version, process)
-fn read_state() -> (String, u64, u32, bool, String, u32) {
+/// start-state.txt: (what: starting / shown / closed / failed, when, fails in a row, way, version, process)
+fn read_state() -> (String, u64, u32, u8, String, u32) {
     let t = DIR.get().and_then(|d| std::fs::read_to_string(d.join(STATE)).ok()).unwrap_or_default();
     let mut w = t.split_whitespace();
     let what = w.next().unwrap_or("").to_string();
     let at = w.next().and_then(|x| x.parse().ok()).unwrap_or(0);
     let fails = w.next().and_then(|x| x.parse().ok()).unwrap_or(0);
-    let safe = w.next() == Some("1");
+    let way = w.next().and_then(|x| x.parse().ok()).unwrap_or(0);
     let version = w.next().unwrap_or("").to_string();
-    (what, at, fails, safe, version, w.next().and_then(|x| x.parse().ok()).unwrap_or(0))
+    (what, at, fails, way, version, w.next().and_then(|x| x.parse().ok()).unwrap_or(0))
 }
 
-fn line(what: &str, fails: u32, safe: bool) -> String {
-    format!("{what} {} {fails} {} {} {}", now(), u8::from(safe), crate::GAMEFA_VERSION.trim(), std::process::id())
+fn line(what: &str, fails: u32, way: u8) -> String {
+    format!("{what} {} {fails} {} {} {}", now(), way, crate::GAMEFA_VERSION.trim(), std::process::id())
 }
 
 /// What the start before this one was, when it never came to its window.
@@ -97,18 +97,38 @@ enum Before {
 fn before(what: &str, age: u64, alive: Option<bool>) -> Before {
     match (what, alive) {
         ("starting", Some(false)) => Before::Ended,
-        ("starting", Some(true)) if age > 40 => Before::Hangs,
+        ("starting", Some(true)) if age > 60 => Before::Hangs,
         ("starting", None) if age > 30 => Before::Ended,
         ("starting", _) => Before::OnItsWay,
         _ => Before::Fine,
     }
 }
 
+/// The ways to start: 0 the normal one, 1 the safe one after a failure, 3 the normal one tried again after that, 2 the safe
+/// one for good (the normal one failed twice). One slow or broken start (the computer switched off in the middle, a
+/// virus scan) so costs one safe start, not the graphics card for the whole version. A new version tries the normal one again.
+fn next_way(way: u8, same_version: bool, failed: bool, on_its_way: bool) -> u8 {
+    match way {
+        _ if on_its_way => way,
+        0 if failed => 1,
+        _ if failed => 2,
+        1 => 3,
+        2 if same_version => 2,
+        2 => 3,
+        _ => 0,
+    }
+}
+
+fn is_safe(way: u8) -> bool {
+    way == 1 || way == 2
+}
+
 /// A start after one that did not come up goes the safe way: WebView2 without the graphics card and with a fresh folder
-/// of its own (a broken driver or a damaged folder leaves an empty window, or none). What worked stays for this version.
+/// of its own (a broken driver or a damaged folder leaves an empty window, or none). What stays: `next_way`.
 fn begin() {
-    let (what, at, mut fails, was_safe, version, pid) = read_state();
-    match before(&what, now().saturating_sub(at), (pid != 0).then(|| alive(pid))) {
+    let (what, at, mut fails, was, version, pid) = read_state();
+    let last = before(&what, now().saturating_sub(at), (pid != 0).then(|| alive(pid)));
+    match last {
         Before::Ended => fails += 1,
         Before::Hangs => {
             end(pid);
@@ -116,9 +136,10 @@ fn begin() {
         }
         _ => {}
     }
-    let safe = fails >= 1 || (was_safe && what != "starting" && version == crate::GAMEFA_VERSION.trim());
-    if safe {
-        SAFE.store(true, Ordering::SeqCst);
+    let failed = what == "failed" || matches!(last, Before::Ended | Before::Hangs);
+    let way = next_way(was, version == crate::GAMEFA_VERSION.trim(), failed, last == Before::OnItsWay);
+    WAY.store(way, Ordering::SeqCst);
+    if is_safe(way) {
         // (before any other thread: the environment is this process's own)
         unsafe {
             std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--disable-gpu");
@@ -127,26 +148,26 @@ fn begin() {
             }
         }
     }
-    write_state(&line("starting", fails, safe));
+    write_state(&line("starting", fails, way));
 }
 
 /// The page is up: this start went well.
 pub fn shown() {
     if !SHOWN.swap(true, Ordering::SeqCst) {
-        write_state(&line("shown", 0, SAFE.load(Ordering::SeqCst)));
+        write_state(&line("shown", 0, WAY.load(Ordering::SeqCst)));
     }
 }
 
 /// Closed by the player (also before the page was up: no failure).
 pub fn closed() {
-    let (_, _, _, safe, _, _) = read_state();
-    write_state(&line("closed", 0, safe));
+    let (_, _, _, way, _, _) = read_state();
+    write_state(&line("closed", 0, way));
 }
 
 /// One more start that failed, for `begin`.
 fn failed() {
     let (_, _, fails, _, _, _) = read_state();
-    write_state(&line("failed", fails + 1, SAFE.load(Ordering::SeqCst)));
+    write_state(&line("failed", fails + 1, WAY.load(Ordering::SeqCst)));
 }
 
 #[cfg(windows)]
@@ -184,7 +205,7 @@ fn look_on(pid: u32) {
             // (its own last words, a panic's or a native failure's, are written first)
             std::thread::sleep(Duration::from_millis(1500));
         }
-        let (what, _, fails, safe, _, of) = read_state();
+        let (what, _, fails, way, _, of) = read_state();
         // (up, closed, told already, or another start's turn)
         if what != "starting" || of != pid {
             return;
@@ -193,15 +214,15 @@ fn look_on(pid: u32) {
             // (3: no WebView2, told; 0: a normal end)
             Some(0 | 3) => return,
             Some(code) => format!("StartError: the program ended before its window (code {code:x})"),
-            None if since.elapsed() > Duration::from_secs(90) => {
+            None if since.elapsed() > Duration::from_secs(120) => {
                 end(pid);
-                "StartError: the window did not come up in 90 s (it hung)".to_string()
+                "StartError: the window did not come up in 120 s (it hung)".to_string()
             }
             None => continue,
         };
-        SAFE.store(safe, Ordering::SeqCst);
+        WAY.store(way, Ordering::SeqCst);
         write_error(&why);
-        write_state(&line("failed", fails + 1, safe));
+        write_state(&line("failed", fails + 1, way));
         after_failure();
         return;
     }
@@ -519,7 +540,9 @@ mod tests {
     fn a_start_that_ended_or_hangs_is_seen() {
         // closed at once by a library, and clicked again after three seconds: counted (it was not, before 0.2.61)
         assert_eq!(before("starting", 3, Some(false)), Before::Ended);
-        assert_eq!(before("starting", 60, Some(true)), Before::Hangs);
+        assert_eq!(before("starting", 70, Some(true)), Before::Hangs);
+        // (a slow computer still opening it)
+        assert_eq!(before("starting", 50, Some(true)), Before::OnItsWay);
         // clicked twice
         assert_eq!(before("starting", 5, Some(true)), Before::OnItsWay);
         // a file of a version before this
@@ -528,5 +551,25 @@ mod tests {
         for w in ["shown", "closed", "failed", ""] {
             assert_eq!(before(w, 1000, Some(false)), Before::Fine);
         }
+    }
+
+    #[test]
+    fn one_bad_start_costs_one_safe_start() {
+        // a failure, the safe way, the normal one again: it works, and stays
+        assert_eq!(next_way(0, true, true, false), 1);
+        assert_eq!(next_way(1, true, false, false), 3);
+        assert_eq!(next_way(3, true, false, false), 0);
+        assert_eq!(next_way(0, true, false, false), 0);
+        // it fails again: the safe way for good, until a new version, which goes back to it at the first failure
+        assert_eq!(next_way(3, true, true, false), 2);
+        assert_eq!(next_way(2, true, false, false), 2);
+        assert_eq!(next_way(2, false, false, false), 3);
+        // the safe one failed too
+        assert_eq!(next_way(1, true, true, false), 2);
+        // clicked twice: the same way (and the same folder) as the one still coming
+        for w in 0..4 {
+            assert_eq!(next_way(w, true, false, true), w);
+        }
+        assert!(is_safe(1) && is_safe(2) && !is_safe(0) && !is_safe(3));
     }
 }

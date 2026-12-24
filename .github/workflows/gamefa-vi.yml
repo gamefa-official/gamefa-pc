@@ -162,11 +162,19 @@ jobs:
           "ended at once: $(Get-Content "$d/start-error.txt" -Raw -ErrorAction SilentlyContinue) then: $s"
           if (-not $ok -or $s -notmatch '^shown \d+ 0 1 ') { throw 'not opened again the safe way' }
           Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
+          # (one bad start costs one safe start: the next is the normal way again)
+          Start-Sleep 2
+          Start-Process $exe.FullName
+          $ok = $false
+          foreach ($i in 1..60) { Start-Sleep 2; $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue; if ($s -match '^shown \d+ 0 3 ') { $ok = $true; break } }
+          "the start after it: $s"
+          if (-not $ok) { throw 'the safe way stayed after one bad start' }
+          Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
           # (a start that hangs, and the player's next click after it)
           Start-Sleep 2
           Remove-Item "$d/start-error.txt", "$d/start-state.txt" -ErrorAction SilentlyContinue
           $h = Start-Process $exe.FullName -ArgumentList '--test-start-hang' -PassThru
-          Start-Sleep 45
+          Start-Sleep 65
           Start-Process $exe.FullName
           $ok = $false
           foreach ($i in 1..60) { Start-Sleep 2; $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue; if ($s -like 'shown*') { $ok = $true; break } }
