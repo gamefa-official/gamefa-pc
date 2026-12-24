@@ -215,9 +215,20 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
     match (code, j["error"].as_str()) {
         (200, _) if j["ok"] == true => Ok(j),
         (404, _) if j.is_object() => Ok(serde_json::json!({ "closed": true })),
+        // (0.2.67, F219: this login has ended: why, and the page's button to log in again)
+        (403, _) if gone_text(code, &j).is_some() => Ok(serde_json::json!({ "gone": gone_text(code, &j) })),
         (_, Some(e)) if !e.is_ascii() => Err(e.to_string()),
         _ => Err(format!("جواب نیامد (کد {code})؛ دوباره امتحان کنید.")),
     }
+}
+
+/// Gamefa PC 0.2.67 (F219: "a member who is logged in, why does it say log in?"): the server's word that this login has ended
+/// (another computer took its place; gtr 0.74.0 says why); None: it said nothing of the kind (the CDN's own 403 page too).
+pub fn gone_text(code: u16, j: &serde_json::Value) -> Option<String> {
+    if code != 403 || !j.is_object() {
+        return None;
+    }
+    Some(j["gone"]["text"].as_str().filter(|t| !t.is_empty()).unwrap_or("ورود شما روی این دستگاه تمام شده است. دوباره با همان حساب گیمفا وارد شوید.").to_string())
 }
 
 /// /sub: the member's subscription, or a payment sent; the status and the answer.
@@ -275,8 +286,8 @@ pub fn how_changed() -> bool {
 
 /// Gamefa PC 0.1.18 (owner 2026-11-23: "in the plugin's report the total users of Windows, Android and TV"): the app
 /// says it was opened (gtr /me with p=pc: the member, the version, "Windows"), so its users are counted as Windows'.
-/// (0.1.40: its answer's code, 0 when gtr did not answer; 403 = the site no longer knows this key)
-pub fn seen(token: &str, version: &str) -> u16 {
+/// (0.1.40: whether the site no longer knows this key; 0.2.67: with why)
+pub fn seen(token: &str, version: &str) -> Option<String> {
     // (0.2.32: with the remote in use and how the last game's picture was taken: "own" = the remote's own frames, no
     // blinking; "window" = a picture of its window, the old remote's way that blinked)
     let raw = crate::capture::LAST_CAPTURE_HOW.lock().map(|s| s.clone()).unwrap_or_default();
@@ -297,8 +308,8 @@ pub fn seen(token: &str, version: &str) -> u16 {
         .get(format!("{}/me?key={}&v={}&d={}&p=pc", vi_translator_core::gamefa_net::base(), token.trim(), version.trim(), enc))
         .timeout(Duration::from_secs(30))
         .send()
-        .map(|r| r.status().as_u16())
-        .unwrap_or(0)
+        .ok()
+        .and_then(|r| gone_text(r.status().as_u16(), &r.json::<serde_json::Value>().unwrap_or_default()))
 }
 
 /// Gamefa PC 0.2.58 (owner 2026-12-23: "a statistic of how many hours each game was played"): a minute in which the game was read, told
@@ -318,7 +329,7 @@ pub fn minute(token: &str, version: &str, game: &str) {
 /// Gamefa PC 0.1.40 (owner 2026-11-24: "when it happens, the app logs out by itself and the login page comes"): the key
 /// the site no longer knows (a login on a sixth device drops the oldest; «خروج» elsewhere) is forgotten here, as
 /// «خروج» does (the site has already forgotten it), and the page shows the login screen with why.
-pub fn key_rejected(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path) {
+pub fn key_rejected(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &PathBuf, data: &Path, why: &str) {
     {
         let mut c = cfg.lock().unwrap();
         if c.libre_key.is_empty() {
@@ -329,7 +340,7 @@ pub fn key_rejected(app: &AppHandle, cfg: &Arc<Mutex<Config>>, config_path: &Pat
         let _ = app.emit("config", &c.redacted());
     }
     let _ = std::fs::remove_file(account_path(data));
-    let _ = app.emit("gamefa-logged-out", "ورود شما دیگر معتبر نیست (هر حساب روی یک کامپیوتر و یک موبایل می‌ماند؛ شاید با کامپیوتر دیگری وارد شده‌اید)؛ دوباره «ورود با حساب گیمفا» را بزنید.");
+    let _ = app.emit("gamefa-logged-out", why);
 }
 
 pub fn reply_seen(token: &str, id: i64) {
@@ -784,6 +795,16 @@ pub fn sub_check(data: &Path, token: &str) -> Sub {
 mod sub_tests {
     use super::*;
     use serde_json::json;
+
+    /// F219: "log in first" beside the plan: the login had ended, another computer had taken its place
+    #[test]
+    fn a_login_that_ended_says_why() {
+        assert_eq!(gone_text(403, &json!({ "error": "e", "gone": { "kind": "pc", "moved": true, "text": "روی یک کامپیوتر دیگر" } })).as_deref(), Some("روی یک کامپیوتر دیگر"));
+        // (a server from before gtr 0.74.0)
+        assert!(gone_text(403, &json!({ "ok": false })).unwrap().contains("دوباره"));
+        // (the CDN's or the network's own page, and every other answer: no word on the login)
+        assert!(gone_text(403, &json!(null)).is_none() && gone_text(402, &json!({ "error": "e" })).is_none() && gone_text(200, &json!({ "ok": true })).is_none() && gone_text(0, &json!(null)).is_none());
+    }
 
     #[test]
     fn the_servers_word_on_the_subscription() {

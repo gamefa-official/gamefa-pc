@@ -3075,13 +3075,13 @@ fn main() {
                             GAMEFA_KEY_REJECTED.store(false, Relaxed);
                         } else if GAMEFA_KEY_REJECTED.load(Relaxed) || std::time::Instant::now() >= next || gamefa::how_changed() {
                             let was = GAMEFA_KEY_REJECTED.swap(false, Relaxed);
-                            let mut code = gamefa::seen(&token, GAMEFA_VERSION);
-                            if code == 403 && !was {
+                            let mut gone = gamefa::seen(&token, GAMEFA_VERSION);
+                            if gone.is_some() && !was {
                                 std::thread::sleep(Duration::from_secs(60));
-                                code = gamefa::seen(&token, GAMEFA_VERSION);
+                                gone = gamefa::seen(&token, GAMEFA_VERSION);
                             }
-                            if code == 403 && c.lock().unwrap().libre_key == token {
-                                gamefa::key_rejected(&h, &c, &config_path(), &data_dir());
+                            if let Some(why) = gone.filter(|_| c.lock().unwrap().libre_key == token) {
+                                gamefa::key_rejected(&h, &c, &config_path(), &data_dir(), &why);
                             }
                             next = std::time::Instant::now() + Duration::from_secs(3 * 3600);
                         }

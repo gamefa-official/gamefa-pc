@@ -20,14 +20,15 @@
     out.className = "gamefa-btn gamefa-btn-mid";
     out.style.marginInlineStart = "12px";
     out.textContent = "خروج از حساب گیمفا";
-    out.onclick = async () => {
-      await invoke("gamefa_logout");
-      msg.textContent = "";
-      btn.disabled = false;
-      show({ in: false });
-    };
+    out.onclick = logOut;
     acct.append(t, out);
     gold(subNow);
+  }
+  async function logOut() {
+    await invoke("gamefa_logout");
+    msg.textContent = "";
+    btn.disabled = false;
+    show({ in: false });
   }
   // 0.2.46 (owner 2026-12-22: "a golden tick for a member with a subscription, until it ends"); 0.2.48: drawn again with
   // every word of the server's, not only at the start
@@ -1217,6 +1218,13 @@
     shop.innerHTML = "";
     shop.hidden = !!j.closed;
     if (j.closed) return;
+    // 0.2.67 (F219): the login ended (another computer took its place): why, and the way back in
+    if (j.gone) {
+      const again = elt("button", "ورود دوباره", "gamefa-btn");
+      again.onclick = logOut;
+      shop.append(elt("p", j.gone), again);
+      return;
+    }
     // 0.2.49 (owner 2026-12-23: "once it is active: no card numbers and no receipt until it ends; only the dates")
     const mine = j.active && !j.trial;
     shop.append(elt("p", mine ? "اشتراک من" : "خرید اشتراک", "gf-shop-t"));
@@ -1233,7 +1241,7 @@
         l.append(elt("span", what, "muted"), elt("b", v));
         t.append(l);
       }
-      shop.append(t, ...tgHelp(j), elt("p", "با همین حساب روی یک موبایل و یک کامپیوتر کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
+      shop.append(t, ...tgHelp(j), elt("p", "با همین حساب روی یک موبایل، یک کامپیوتر و یک تلویزیون (برنامهٔ گیمفا بدون گوشی) کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
       return;
     }
     const msg = elt("p", said || "", "small");
