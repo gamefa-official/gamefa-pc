@@ -476,7 +476,7 @@ fn fa_letters(s: &str) -> String {
 }
 
 /// The names of the other games (config::MORE_GAMES) as Iranian players write them; the server's prompt has the same.
-const MORE_GAMES_NAMES_FA: [(&str, &str); 219] = [
+const MORE_GAMES_NAMES_FA: [(&str, &str); 327] = [
     ("grace", "گریس"), ("ashcroft", "اشکرافت"), ("leon", "لئون"), ("kennedy", "کندی"), ("victor", "ویکتور"), ("gideon", "گیدئون"),
     ("alyssa", "آلیسا"), ("nathan", "نیتن"), ("dempsey", "دمپسی"), ("kratos", "کریتوس"), ("atreus", "آترئوس"), ("loki", "لوکی"),
     ("freya", "فریا"), ("freyr", "فریر"), ("mimir", "میمیر"), ("brok", "براک"), ("sindri", "سیندری"), ("odin", "اودین"),
@@ -512,18 +512,40 @@ const MORE_GAMES_NAMES_FA: [(&str, &str); 219] = [
     ("fayek", "فایق"), ("al-khatib", "الخطیب"), ("blake", "بلیک"), ("pax", "پکس"), ("armata", "آرماتا"), ("spokesperson", "سخنگو"), ("fernandez", "فرناندز"), ("alpha-one", "آلفا یک"), ("tempest", "تمپست"),
     ("vortex", "ورتکس"), ("dagger", "دگر"), ("news", "خبر"), ("reporter", "خبرنگار"), ("marine", "تفنگدار"), ("soldier", "سرباز"), ("pilot", "خلبان"), ("operator", "اپراتور"), ("radio", "بی‌سیم"),
     ("commander", "فرمانده"),
+    // (Kingdom Come: Deliverance II)
+    ("henry", "هنری"), ("hans", "هانس"), ("capon", "کاپون"), ("zizka", "ژیژکا"), ("žižka", "ژیژکا"), ("katherine", "کاترین"), ("godwin", "گادوین"), ("istvan", "ایشتوان"),
+    ("toth", "توت"), ("erik", "اریک"), ("markvart", "مارکوارت"), ("aulitz", "آولیتس"), ("sigismund", "زیگیسموند"), ("hanush", "هانوش"), ("radzig", "رادزیگ"),
+    ("bergow", "برگوف"), ("otto", "اوتو"), ("samuel", "ساموئل"), ("musa", "موسی"), ("janosh", "یانوش"), ("kubyenka", "کوبینکا"), ("adder", "ادر"), ("rosa", "روزا"),
+    ("ruthard", "روتارد"), ("klara", "کلارا"), ("theresa", "ترزا"), ("radovan", "رادووان"), ("kreyzl", "کریزل"), ("ulrich", "اولریش"), ("ulrika", "اولریکا"), ("betty", "بتی"),
+    ("johanka", "یوهانکا"), ("mikesh", "میکش"), ("semine", "سمین"), ("menhard", "منهارد"), ("jobst", "یوبست"), ("gnarly", "نارلی"), ("mutt", "مات"),
+    ("innkeeper", "مهمان‌خانه‌دار"), ("blacksmith", "آهنگر"), ("chamberlain", "پیشکار"), ("widow", "بیوه"), ("miller", "آسیابان"), ("bailiff", "مباشر"), ("father", "پدر"),
+    ("master", "استاد"), ("merchant", "بازرگان"), ("lord", "لرد"), ("lady", "بانو"), ("sir", "سر"), ("king", "شاه"), ("bandit", "راهزن"), ("beggar", "گدا"), ("villager", "روستایی"),
+    ("herbalist", "عطار"), ("guard", "نگهبان"), ("sexton", "خادم کلیسا"), ("scribe", "کاتب"), ("townsman", "شهری"), ("peasant", "دهقان"),
+    // (Crimson Desert)
+    ("kliff", "کلیف"), ("oongka", "اونگکا"), ("yann", "یان"), ("naira", "نایرا"), ("damiane", "دامیان"), ("myurdin", "میوردین"), ("duane", "دوئین"), ("alustin", "آلوستین"),
+    ("caliburn", "کالیبرن"), ("gabriel", "گابریل"), ("barden", "باردن"), ("middler", "میدلر"), ("williem", "ویلیام"), ("lanford", "لنفورد"),
+    ("stefan", "استفان"), ("serkis", "سرکیس"), ("alan", "آلن"), ("marius", "ماریوس"), ("octavius", "اکتاویوس"), ("shakatu", "شاکاتو"), ("torstein", "تورستاین"),
+    ("goyen", "گوین"), ("jian", "جیان"), ("woosa", "ووسا"), ("tristan", "تریستان"), ("beloth", "بلوث"), ("ludvig", "لودویگ"), ("marek", "مارک"), ("ross", "راس"),
+    ("greymane", "گری‌مین"), ("greymanes", "گری‌مین‌ها"), ("freesword", "شمشیرزن"), ("ambassador", "سفیر"), ("marquis", "مارکی"), ("grimnir", "گریمنیر"),
+    ("matthias", "ماتیاس"), ("andrew", "اندرو"),
+    // (whole names, whose words go the other way round in Persian)
+    ("white crow", "کلاغ سفید"), ("wandering freesword", "شمشیرزن سرگردان"), ("corrupted caliburn", "کالیبرن تباه‌شده"), ("noble punter", "قمارباز اشراف‌زاده"),
+    ("reed devil", "شیطان نیزار"), ("moon reaper", "دروگر ماه"), ("delegation ambassador", "سفیر هیئت"), ("hernandian guard", "نگهبان هرناندی"), ("dry devil", "شیطان خشک"),
+    ("forgotten general", "ژنرال فراموش‌شده"), ("hired hand", "کارگر روزمزد"),
 ];
 
 /// F212 (2026-12-23, seen on screenshots): Red Dead Redemption 2 writes the speaker's name in grey with no colon ("Hosea When I
 /// die, I just want to be buried with friends.", "Deputy You can't have it."), and the reader loses the colon after Cyberpunk's
 /// dark red names ("Dexter Would you rather…"): every line went to the translator with the name as its first word and was
 /// dubbed in the one voice of the lines without a name. The names each game's lines start with.
-const BARE_NAMES: [(&str, &str); 5] = [
+const BARE_NAMES: [(&str, &str); 6] = [
     ("rdr2", "arthur|arthur morgan|dutch|john|hosea|micah|charles|javier|bill|lenny|sean|kieran|sadie|mrs. adler|abigail|mary|miss grimshaw|grimshaw|susan|karen|tilly|mary-beth|molly|jack|strauss|herr strauss|pearson|swanson|reverend swanson|trelawny|bronte|angelo bronte|milton|agent milton|colm|cornwall|eagle flies|rains fall"),
     ("cyberpunk", "v|johnny|jackie|judy|panam|takemura|goro|evelyn|dexter|dex|t-bug|viktor|vik|misty|rogue|kerry|river|claire|saul|mitch|hanako|yorinobu|saburo|smasher|adam smasher|alt|delamain|placide|brigitte|meredith|royce|oda|padre|wakako|regina|songbird|reed|myers|alex|hansen|skippy|dum dum|el gallo|mama welles"),
     ("gowr", "kratos|atreus|mimir|freya|freyr|brok|sindri|odin|thor|thrud|sif|heimdall|tyr|angrboda|ratatoskr|the squirrel|durlin|hildisvini|lunda|surtr|faye"),
     ("re9", "leon|grace|victor|gideon|zeno|emily|alyssa|sherry|nathan|dempsey|chris"),
     ("ds2", "sam|tarman|dollman|higgs|deadman|heartman|die-hardman|neil|lucy|charlie"),
+    // (U6: only where the name's colour does not tell, see ocr::tinted_names: a stream whose colours are washed out)
+    ("crimson", "kliff|oongka|yann|naira|damiane|myurdin|duane|alustin|gabriel caliburn|corrupted caliburn|caliburn|barden middler|williem middler|stefan lanford|alan serkis|marius|octavius|shakatu|torstein|goyen|jian|woosa|tristan|ludvig|marek|ross|carl|white crow|greymane|reed devil|delegation ambassador|wandering freesword|hernandian guard"),
 ];
 /// People without a name of their own: only before a word a sentence starts with ("Sheriff Gray" is a man's name).
 const BARE_ROLES: &str = "uncle|deputy|sheriff|shopkeeper|stranger|man|woman|boy|girl|lawman|guard|gunsmith|doctor|bartender|butcher|barber|clerk|driver|conductor|farmer|soldier|preacher|prisoner|officer";
@@ -627,6 +649,9 @@ fn name_in_core(lang: &str, name: &str, reviewed: Option<String>) -> String {
         return r;
     }
     if lang == "fa" {
+        if let Some((_, fa)) = MORE_GAMES_NAMES_FA.iter().find(|(en, _)| en.contains(' ') && *en == low) {
+            return fa.to_string();
+        }
         return low.split(' ').filter(|w| !w.is_empty() && *w != "the").map(word_fa).collect::<Vec<_>>().join(" ");
     }
     // each word on its own ("Officer Smith"); a word that is one of the known names is written as they are,
@@ -1615,6 +1640,8 @@ mod bare_name_tests {
             ("cyberpunk", "Dexter Would you rather live in peace", "Dexter: Would you rather live in peace"),
             ("cyberpunk", "El Gallo How am I supposed to fix it", "El Gallo: How am I supposed to fix it"),
             ("cyberpunk", "V What's going on?", "V: What's going on?"),
+            ("crimson", "Octavius He who breaks the chains of convention seeks the truth.", "Octavius: He who breaks the chains of convention seeks the truth."),
+            ("crimson", "White Crow All will become clear in time.", "White Crow: All will become clear in time."),
         ] {
             let mut w = words(&[line, "And the second line."]);
             assert!(colon_after_name(game, &mut w), "{line}");
@@ -1660,6 +1687,9 @@ mod bare_name_tests {
             assert_eq!(name_in("fa", en, None), fa, "{en}");
         }
         for (en, fa) in [("Lt. West", "ستوان وست"), ("Price", "پرایس"), ("Laswell", "لاسول"), ("Al-Khatib", "الخطیب"), ("Pax Spokesperson", "پکس سخنگو"), ("Gecko", "گکو"), ("Soap", "سوپ")] {
+            assert_eq!(name_in("fa", en, None), fa, "{en}");
+        }
+        for (en, fa) in [("Henry", "هنری"), ("Innkeeper Betty", "مهمان‌خانه‌دار بتی"), ("Hans Capon", "هانس کاپون"), ("Kliff", "کلیف"), ("White Crow", "کلاغ سفید"), ("Barden Middler", "باردن میدلر")] {
             assert_eq!(name_in("fa", en, None), fa, "{en}");
         }
         assert_eq!(plain_name("V: What's going on?"), Some(("V".to_string(), "What's going on?")));

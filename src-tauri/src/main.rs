@@ -771,7 +771,12 @@ fn gamefa_set_offline(app: AppHandle, webview: tauri::Webview, state: tauri::Sta
 #[tauri::command]
 fn gamefa_offline_status(webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
-    let on = state.cfg.lock().unwrap().gamefa_offline;
+    // (0.2.62, owner 2026-12-24: "a game that has an offline pack shows its own, one that has none doesn't show it"): the game
+    // chosen now; gtr answers an empty pack for a game that has none, so a file with lines in it says that it has one
+    let (on, game) = {
+        let c = state.cfg.lock().unwrap();
+        (c.gamefa_offline, c.game())
+    };
     let d = data_dir();
     let size = |f: &str| std::fs::metadata(d.join(f)).map(|m| m.len()).unwrap_or(0);
     // Gamefa PC 0.1.23: the whole pack's version (vi-all-v<n>; 2 is the first complete one), as the core last opened it
@@ -780,7 +785,8 @@ fn gamefa_offline_status(webview: tauri::Webview, state: tauri::State<'_, AppSta
     // download now, how far (bytes of the gzip) and how many lines the server said it has
     use std::sync::atomic::Ordering::Relaxed;
     use vi_translator_core::sync::{PACK_BUSY, PACK_CHECKED, PACK_ERR, PACK_GOT, PACK_LINES, PACK_TOTAL};
-    Ok(serde_json::json!({ "on": on, "bytes": size("gamefa-pack-vi-gta6.bin") + size("gamefa-pack-gta6.bin"), "version": version,
+    Ok(serde_json::json!({ "on": on, "bytes": size(&format!("gamefa-pack-vi-{game}.bin")) + size(&format!("gamefa-pack-{game}.bin")), "version": version,
+        "game": game, "pack": game == "gta6" || size(&format!("gamefa-pack-vi-{game}.bin")) > 4096,
         "busy": PACK_BUSY.load(Relaxed), "got": PACK_GOT.load(Relaxed), "total": PACK_TOTAL.load(Relaxed), "lines": PACK_LINES.load(Relaxed),
         "err": PACK_ERR.lock().unwrap().clone(), "checked": PACK_CHECKED.load(Relaxed),
         "notice": vi_translator_core::translate::GTR_NOTICE.lock().unwrap().clone(),

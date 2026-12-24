@@ -1008,6 +1008,162 @@ pub fn without_prompts(words: &[Word]) -> Vec<Word> {
     out
 }
 
+/// U6 (owner 2026-12-24: "every game with a map gets subtitles and dub too"): who speaks, in a game that shows it by its colour alone.
+/// Crimson Desert writes the name before its line ("Barden Middler The Marquis insisted…", Kliff's orange, the others' cream, the words white),
+/// one row for each thing said; Kingdom Come: Deliverance II (its "Speaker name" on) alone on the row over the line, with a colon in one version
+/// of the game and none in another. The name gets its colon and is made one the rest of the app knows as a name: "Tristan, the Flame Knight" is
+/// Tristan, "Widow Johanka of Zhernov" Widow Johanka; "???", someone not met yet, is left out. True: something was changed.
+pub fn tinted_names(game: &str, crop: Option<&Crop>, words: &mut Vec<Word>) -> bool {
+    let (over, rows) = (game == "kcd2", rows_of(words).1);
+    let last = rows.len().saturating_sub(1);
+    let mut out: Vec<Word> = Vec::new();
+    let mut changed = false;
+    for (r, row) in rows.into_iter().enumerate() {
+        let inks: Vec<Option<Ink>> = row.iter().map(|w| crop.and_then(|c| ink_of(c, w.rect))).collect();
+        let n = if over {
+            // (the first row alone, with a line under it)
+            if r == 0 && last > 0 && whole_name_row(&row, &inks) { row.len() } else { 0 }
+        } else {
+            tinted_start(&row, &inks)
+        };
+        let unknown = row.iter().take_while(|w| !w.text.is_empty() && w.text.chars().all(|c| matches!(c, '?' | '？' | ':'))).count();
+        if n == 0 && unknown == 1 && row[0].text.chars().count() >= 2 && (row.len() > 1 || (over && last > 0 && r == 0)) {
+            out.extend(row.into_iter().skip(1));
+            changed = true;
+            continue;
+        }
+        if n == 0 || (n == row.len() && !over) {
+            out.extend(row);
+            continue;
+        }
+        let texts: Vec<&str> = row[..n].iter().map(|w| w.text.as_str()).collect();
+        let keep = short_name(&texts);
+        if keep.is_empty() {
+            out.extend(row);
+            continue;
+        }
+        let had = keep.len() == n && row[n - 1].text.ends_with(':');
+        for (i, mut w) in row.into_iter().enumerate() {
+            if i < n {
+                let Some(at) = keep.iter().position(|&k| k == i) else { continue };
+                // (a comma read glued to what follows: "Myurdin,the")
+                w.text = w.text.split(',').next().unwrap_or("").trim_end_matches(|c: char| !c.is_alphanumeric()).to_string();
+                if at + 1 == keep.len() {
+                    w.text.push(':');
+                }
+            }
+            out.push(w);
+        }
+        changed |= !had;
+    }
+    if changed {
+        *words = out;
+    }
+    changed
+}
+
+/// A word's letters: their colour, its strongest channel 1 (white: 1, 1, 1), and how bright they are (0 to 255).
+struct Ink {
+    c: [f64; 3],
+    light: f64,
+}
+
+/// The middle one of a word's lit pixels, so that a neighbour's letter in the box changes nothing. None: hardly anything lit there.
+fn ink_of(crop: &Crop, (x0, y0, w, h): (u32, u32, u32, u32)) -> Option<Ink> {
+    let mut px: Vec<(i32, i32, i32)> = Vec::new();
+    for y in y0..(y0 + h).min(crop.h) {
+        for x in x0..(x0 + w).min(crop.w) {
+            px.push(crop.px(x, y));
+        }
+    }
+    let top = |p: &(i32, i32, i32)| p.0.max(p.1).max(p.2);
+    px.sort_by_key(|p| -top(p));
+    let most = top(px.get(px.len() / 50)?);
+    let lit: Vec<(i32, i32, i32)> = px.into_iter().take_while(|p| top(p) * 4 >= most * 3).collect();
+    if most < 70 || lit.len() < 6 {
+        return None;
+    }
+    let mid = |f: fn(&(i32, i32, i32)) -> i32| {
+        let mut v: Vec<i32> = lit.iter().map(f).collect();
+        v.sort_unstable();
+        v[v.len() / 2] as f64
+    };
+    let (r, g, b) = (mid(|p| p.0), mid(|p| p.1), mid(|p| p.2));
+    let m = r.max(g).max(b).max(1.0);
+    Some(Ink { c: [r / m, g / m, b / m], light: most as f64 })
+}
+
+/// How far from white it is (0: white or grey).
+fn tint(i: &Ink) -> f64 {
+    1.0 - i.c[0].min(i.c[1]).min(i.c[2])
+}
+
+/// How many words at a row's start are in a colour of their own, all in the same one, white words after them (0: none).
+fn tinted_start(row: &[Word], inks: &[Option<Ink>]) -> usize {
+    let Some(Some(first)) = inks.first() else { return 0 };
+    let near = |i: &Ink| (0..3).all(|k| (i.c[k] - first.c[k]).abs() < 0.12) && (i.light - first.light).abs() < 40.0;
+    let low = |f: fn(&Ink) -> f64, at: fn(usize) -> usize| {
+        let mut v: Vec<f64> = inks.iter().skip(1).flatten().map(f).collect();
+        v.sort_by(f64::total_cmp);
+        v.get(at(v.len())).copied()
+    };
+    let (white, light) = (low(tint, |n| n / 3).unwrap_or(1.0), low(|i| i.light, |n| n * 2 / 3).unwrap_or(0.0));
+    let small = |i: usize| i > 0 && matches!(row[i].text.as_str(), "the" | "of");
+    let run = |own: &dyn Fn(&Ink) -> bool| inks.iter().take_while(|i| i.as_ref().is_some_and(|i| own(i) && near(i))).count();
+    // (the letters of "the" are too few to tell their colour)
+    let run_over = |own: &dyn Fn(&Ink) -> bool| {
+        let n = inks.iter().enumerate().take_while(|(k, i)| small(*k) || i.as_ref().is_some_and(|i| own(i) && near(i))).count();
+        (0..n).rev().find(|&k| !small(k)).map_or(0, |k| k + 1)
+    };
+    // (a pale one, in a bright scene or as it fades, or one that is only greyer than its line: nothing but capitals, "the" or "of" between
+    // them, and the line after it opening with one)
+    let capital = |i: usize| row.get(i).and_then(|w| w.text.chars().find(|c| c.is_alphanumeric())).is_some_and(|c| c.is_uppercase());
+    let sure = |n: usize| n > 0 && capital(0) && capital(n - 1) && capital(n) && (0..n).all(|i| capital(i) || small(i));
+    let pale = |n: usize| if sure(n) { n } else { 0 };
+    let n = run(&|i| tint(i) >= 0.075 && tint(i) - white >= 0.05)
+        .max(pale(run_over(&|i| tint(i) >= 0.045 && tint(i) - white >= 0.035)))
+        .max(pale(run_over(&|i| i.light <= light * 0.78)));
+    // (a word of one letter is the line's own, its box over the name's end: "Kliff I was given a second chance")
+    let n = (0..n).rev().find(|&i| row[i].text.chars().filter(|c| c.is_alphabetic()).count() >= 2).map_or(0, |i| i + 1);
+    if capital(0) && n <= 6 { n } else { 0 }
+}
+
+/// A row that is who speaks and nothing more: its colon there, or its words with their capitals and no mark at the end.
+fn whole_name_row(row: &[Word], inks: &[Option<Ink>]) -> bool {
+    let small = |t: &str| matches!(t, "of" | "the" | "and" | "in" | "from" | "von" | "hand");
+    let bare = |t: &str| t.trim_end_matches([':', ',']).to_string();
+    let word = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_alphabetic() || is_dash(c) || is_apostrophe(c) || c == '.');
+    let colon = row.last().is_some_and(|w| w.text.ends_with(':'));
+    let tinted = inks.iter().flatten().count() * 2 > row.len() && inks.iter().flatten().all(|i| tint(i) >= 0.045);
+    row.len() <= 6
+        && row[0].text.chars().next().is_some_and(char::is_uppercase)
+        && row.iter().all(|w| word(&bare(&w.text)))
+        && row.iter().map(|w| w.text.chars().count()).sum::<usize>() >= 3
+        && (colon || row.iter().all(|w| small(&w.text) || w.text.chars().next().is_some_and(char::is_uppercase)))
+        && (colon || tinted)
+}
+
+/// Which words of a name stay (at most two, as `name_len` knows them): what comes before a comma, "of" or "the", the last two of it.
+fn short_name(words: &[&str]) -> Vec<usize> {
+    let mut upto = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        if i > 0 && matches!(w.to_lowercase().as_str(), "of" | "the" | "from" | "and") {
+            break;
+        }
+        if w.chars().next().is_some_and(char::is_uppercase) {
+            upto.push(i);
+        }
+        if w.contains(',') {
+            break;
+        }
+    }
+    let from = upto.len().saturating_sub(2);
+    let mut keep = upto[from..].to_vec();
+    // (one letter before a mark is a misreading: no name)
+    keep.retain(|&i| words[i].chars().filter(|c| c.is_alphabetic()).count() >= 2);
+    keep
+}
+
 /// Join words and drop OCR noise (almost no letters).
 pub fn clean(words: &[Word]) -> String {
     let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
@@ -3278,6 +3434,90 @@ mod named_rows_tests {
         assert_eq!(mw4(&[(0.359, 0.640, 0.782, "News Reporter: the son of the recently deceased leader, Ri Seung-Ho.")]).0, "News Reporter: the son of the recently deceased leader, Ri Seung-Ho.");
         // no line at all: the counter, a button's words at the side
         assert_eq!(mw4(&[(0.70, 0.76, 0.85, "TOGGLE ZOOM"), (0.25, 0.33, 0.88, "Take Cover")]).0, "");
+    }
+
+    /// Words drawn as strokes, each in its colour, on a scene of one colour: what U6's games show.
+    fn drawn(scene: [u8; 3], rows: &[&[(&str, [u8; 3])]]) -> (Crop, Vec<Word>) {
+        let (w, h) = (900u32, 40 * rows.len() as u32 + 10);
+        let mut rgba: Vec<u8> = (0..w * h).flat_map(|_| [scene[0], scene[1], scene[2], 255]).collect();
+        let mut words = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            let (mut x, y) = (40u32, 10 + 40 * r as u32);
+            for &(text, c) in row.iter() {
+                let wd = 10 * text.chars().count() as u32;
+                for (dx, dy) in (0..wd).flat_map(|dx| (0..20u32).map(move |dy| (dx, dy))).filter(|(dx, _)| dx % 10 < 3) {
+                    let at = (((y + dy) * w + x + dx) * 4) as usize;
+                    rgba[at..at + 3].copy_from_slice(&c);
+                }
+                words.push(Word { text: text.into(), rect: (x, y, wd, 20), line: r as u32 });
+                x += wd + 10;
+            }
+        }
+        (Crop { w, h, rgba }, words)
+    }
+    const WHITE: [u8; 3] = [240, 241, 238];
+    const CREAM: [u8; 3] = [230, 215, 195];
+    const ORANGE: [u8; 3] = [200, 110, 62];
+    const BLUE: [u8; 3] = [92, 146, 205];
+
+    #[test]
+    fn u6_crimson_deserts_names_by_their_colour() {
+        let read = |scene, rows: &[&[(&str, [u8; 3])]]| {
+            let (c, mut w) = drawn(scene, rows);
+            let got = tinted_names("crimson", Some(&c), &mut w);
+            (got, clean(&w), named_parts(&w).into_iter().map(|p| p.0).collect::<Vec<_>>())
+        };
+        let dark = [20, 18, 22];
+        let one = |row: &[(&str, [u8; 3])]| read(dark, &[row]).1;
+        assert_eq!(one(&[("Barden", CREAM), ("Middler", CREAM), ("The", WHITE), ("Marquis", WHITE), ("insisted.", WHITE)]), "Barden Middler: The Marquis insisted.");
+        assert_eq!(one(&[("Kliff", ORANGE), ("but", WHITE), ("our", WHITE), ("fight", WHITE), ("is", WHITE), ("not", WHITE), ("over.", WHITE)]), "Kliff: but our fight is not over.");
+        // a name longer than the app knows, and one not told yet
+        assert_eq!(one(&[("Tristan,", CREAM), ("the", CREAM), ("Flame", CREAM), ("Knight", CREAM), ("You've", WHITE), ("got", WHITE), ("guts!", WHITE)]), "Tristan: You've got guts!");
+        assert_eq!(one(&[("???", CREAM), ("What're", WHITE), ("you", WHITE), ("gawking", WHITE), ("at?", WHITE)]), "What're you gawking at?");
+        // two people, a row each
+        let (got, _, parts) = read(dark, &[&[("Williem", CREAM), ("Middler", CREAM), ("People...", WHITE), ("soldiers...", WHITE)], &[("Kliff", ORANGE), ("I'll", WHITE), ("handle", WHITE), ("it.", WHITE)]]);
+        assert_eq!((got, parts), (true, vec!["Williem Middler: People... soldiers...".to_string(), "Kliff: I'll handle it.".into()]));
+        // hardly lit yet, and pale: the same name; one only greyer than its line
+        let dim = |c: [u8; 3]| c.map(|v| (v as f64 * 0.45) as u8);
+        assert_eq!(one(&[("Yann", dim(CREAM)), ("There", dim(WHITE)), ("you", dim(WHITE)), ("are!", dim(WHITE))]), "Yann: There you are!");
+        assert_eq!(one(&[("Jian", [236, 232, 222]), ("You'll", WHITE), ("struggle.", WHITE)]), "Jian: You'll struggle.");
+        assert_eq!(one(&[("Noble", [168, 168, 166]), ("Punter", [168, 168, 166]), ("Who", WHITE), ("will", WHITE), ("be?", WHITE)]), "Noble Punter: Who will be?");
+        // no name: a row going on, a line all in one colour, a coloured word inside
+        for row in [
+            &[("Marius", WHITE), ("is", WHITE), ("gone.", WHITE)][..],
+            &[("Everything", CREAM), ("is", CREAM), ("gold.", CREAM)][..],
+            &[("The", WHITE), ("Demenissian", CREAM), ("nobles.", WHITE)][..],
+        ] {
+            let (got, text, _) = read(dark, &[row]);
+            assert_eq!((got, text), (false, row.iter().map(|w| w.0).collect::<Vec<_>>().join(" ")));
+        }
+        // no picture: nothing is guessed
+        let (_, mut w) = drawn(dark, &[&[("Kliff", ORANGE), ("Hmm.", WHITE)]]);
+        assert!(!tinted_names("crimson", None, &mut w));
+    }
+
+    #[test]
+    fn u6_kingdom_comes_name_over_the_line() {
+        let read = |rows: &[&[(&str, [u8; 3])]]| {
+            let (c, mut w) = drawn([0, 0, 0], rows);
+            tinted_names("kcd2", Some(&c), &mut w);
+            (clean(&w), named_parts(&w).len())
+        };
+        let line: &[(&str, [u8; 3])] = &[("It's", WHITE), ("pure", WHITE), ("skill!", WHITE)];
+        for (row, name) in [
+            (&[("Henry:", BLUE)][..], "Henry:"),
+            (&[("Henry", BLUE)][..], "Henry:"),
+            (&[("Innkeeper", CREAM), ("Betty:", CREAM)][..], "Innkeeper Betty:"),
+            (&[("Widow", CREAM), ("Johanka", CREAM), ("of", CREAM), ("Zhernov", CREAM)][..], "Widow Johanka:"),
+            (&[("Master", CREAM), ("Nicholas", CREAM), ("of", CREAM), ("Prague:", CREAM)][..], "Master Nicholas:"),
+            (&[("Merchant", CREAM), ("Jorg", CREAM), ("Thimel:", CREAM)][..], "Jorg Thimel:"),
+        ] {
+            assert_eq!(read(&[row, line]), (format!("{name} It's pure skill!"), 0));
+        }
+        // a line of two rows, a short one of one: nobody's name
+        let two: &[(&str, [u8; 3])] = &[("Look", WHITE), ("Here", WHITE)];
+        assert_eq!(read(&[two, line]).0, "Look Here It's pure skill!");
+        assert_eq!(read(&[&[("Henry!", WHITE)]]).0, "Henry!");
     }
 
     #[test]

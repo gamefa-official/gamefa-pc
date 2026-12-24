@@ -96,7 +96,13 @@ pub fn answer(data: &Path, token: &str, path: &str) -> (u16, &'static str, Vec<u
     let http = http();
     // (as the phone: a game's data fresh each time the map opens, the kept copy without the internet; tiles and
     // pictures from the disk once they are there)
-    let mut body = if p.starts_with("f/") { fetch(&http, data, token, p, &cache, &none, true).1 } else { None };
+    // (0.2.62, F222: tiles repaired on the server - black round some maps - stayed as they were where they had been seen: one
+    // kept from before its map's repair comes again when it is looked at, the kept one without internet)
+    let game = p.split('/').nth(1).unwrap_or("").to_string();
+    let tv = dir.join(format!("{game}.tv"));
+    let old = p.starts_with("t/") && stale(std::fs::metadata(&cache).and_then(|m| m.modified()).ok(), std::fs::read_to_string(&tv).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0));
+    let mut body = if p.starts_with("f/") || old { fetch(&http, data, token, p, &cache, &none, true).1 } else { None };
+    let fresh = body.is_some();
     if body.is_none() {
         body = std::fs::read(&cache).ok();
     }
@@ -108,6 +114,9 @@ pub fn answer(data: &Path, token: &str, path: &str) -> (u16, &'static str, Vec<u
         },
     };
     if let Some(plain) = open(&http, data, token, p, &body) {
+        if fresh && p.starts_with("f/") && p.ends_with("/data.json") {
+            let _ = std::fs::write(&tv, repaired_at(&plain).to_string());
+        }
         return (200, ct, plain);
     }
     // (kept from before and no longer opens - a new key: fetched again at once)
@@ -119,6 +128,32 @@ pub fn answer(data: &Path, token: &str, path: &str) -> (u16, &'static str, Vec<u
             None => (409, "text/plain", Vec::new()),
         },
         (code, None) => (code, "text/plain", Vec::new()),
+    }
+}
+
+/// when this map's tiles were last repaired on the server (view.tv of its data.json, seconds); 0 = never
+fn repaired_at(plain: &[u8]) -> u64 {
+    let head = String::from_utf8_lossy(&plain[..plain.len().min(4000)]).to_string();
+    head.split("\"tv\":").nth(1).map(|t| t.trim_start().chars().take_while(|c| c.is_ascii_digit()).collect::<String>()).and_then(|t| t.parse().ok()).unwrap_or(0)
+}
+
+/// a tile kept from before its map's repair
+fn stale(kept: Option<SystemTime>, repaired: u64) -> bool {
+    repaired > 0 && kept.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).is_some_and(|d| d.as_secs() < repaired)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F222: a tile kept from before its map was repaired is asked again; the others never
+    #[test]
+    fn repaired_tiles_come_again() {
+        assert_eq!(repaired_at("{\"game\":\"w3mists\",\"view\":{\"lat\":83.9,\"bg\":\"#868a82\",\"tv\":1798106400}}".as_bytes()), 1798106400);
+        assert_eq!(repaired_at(b"{\"game\":\"gta6\",\"view\":{\"lat\":1}}"), 0);
+        let at = |s| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s));
+        assert!(stale(at(1798106399), 1798106400));
+        assert!(!stale(at(1798106401), 1798106400) && !stale(at(5), 0) && !stale(None, 1798106400));
     }
 }
 

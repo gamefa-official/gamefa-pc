@@ -228,7 +228,7 @@ fn gamefa_all(paths: &Paths, game: &str) -> Vec<memory::Entry> {
         };
         if i == 0 {
             let head = String::from_utf8_lossy(&body[..body.len().min(80)]).to_string();
-            let v = head.split("vi-all-v").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>()).and_then(|t| t.parse().ok()).unwrap_or(0);
+            let v = head.split("-all-v").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>()).and_then(|t| t.parse().ok()).unwrap_or(0);
             PACK_VERSION.store(v, std::sync::atomic::Ordering::Relaxed);
         }
         for e in gamefa_entries(&body).unwrap_or_default() {

@@ -849,7 +849,7 @@ pub const BUILTINS: [&str; 1] = ["gta6"];
 /// Gamefa's other games (owner 2026-12-21 in the test apps; 2026-12-22: "four games allowed, for the dub and the subtitles":
 /// in every app): built-in profiles of their own beside GTA VI's. gtr keeps each game's lines and voices apart.
 /// 2026-12-23 (owner: "add Cyberpunk, The Witcher 3, Death Stranding 2 and Elden Ring: eight games"): four more.
-pub const MORE_GAMES: [&str; 10] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"];
+pub const MORE_GAMES: [&str; 12] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"];
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
@@ -1079,6 +1079,11 @@ fn place_of(id: &str) -> Place {
         "mw4" => p("Call of Duty: Modern Warfare 4", [0.24, 0.765, 0.52, 0.175], (0.585, 0.175, "bottom")),
         // (0.861-0.92 on foot and in films, 0.306-0.694 across; in a tank or a boat 0.732-0.788, over its buttons at 0.858-0.927)
         "bf6" => p("Battlefield 6", [0.26, 0.715, 0.48, 0.22], (0.535, 0.175, "bottom")),
+        // (U6, owner 2026-12-24: "every game that has a map"; from players' videos. In a talk's black band: who speaks at 0.897-0.933, the line at
+        // 0.925-0.968, a third row to 0.979; walking about, at 0.863-0.887 over the health bar. The answers to choose from are on the left, 0.35-0.55)
+        "kcd2" => p("Kingdom Come: Deliverance II", [0.17, 0.845, 0.66, 0.14], (0.655, 0.18, "bottom")),
+        // (one row at 0.817-0.84, the one before it at 0.778-0.80; larger ones 0.767-0.833, at a shop's 0.86-0.878; the game's own hints from 0.905)
+        "crimson" => p("Crimson Desert", [0.15, 0.755, 0.70, 0.14], (0.57, 0.175, "bottom")),
         // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
         _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
     }
@@ -2170,7 +2175,7 @@ mod profile_tests {
     #[test]
     fn eleven_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6"]);
+        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"]);
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),
@@ -2183,6 +2188,8 @@ mod profile_tests {
             ("pbz", "Phantom Blade Zero"),
             ("mw4", "Call of Duty: Modern Warfare 4"),
             ("bf6", "Battlefield 6"),
+            ("kcd2", "Kingdom Come: Deliverance II"),
+            ("crimson", "Crimson Desert"),
         ] {
             let p = builtin_profile(id).unwrap();
             assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
@@ -2222,6 +2229,10 @@ mod profile_tests {
             ("mw4", 0.364, 0.844, 0.632, 0.868),
             ("bf6", 0.302, 0.858, 0.694, 0.921),
             ("bf6", 0.307, 0.732, 0.689, 0.788),
+            ("kcd2", 0.201, 0.892, 0.799, 0.974),
+            ("kcd2", 0.438, 0.863, 0.560, 0.887),
+            ("crimson", 0.215, 0.767, 0.787, 0.840),
+            ("crimson", 0.373, 0.858, 0.787, 0.880),
         ] {
             let a = at(id);
             assert!(a.x <= x0 && a.y + 0.01 <= y0 && a.x + a.w >= x1 && a.y + a.h >= y1 + 0.01, "{id}: {y0}-{y1} in {}-{}", a.y, a.y + a.h);

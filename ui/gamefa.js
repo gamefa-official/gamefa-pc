@@ -722,6 +722,7 @@
   let packWas = false;
   let packHide = 0;
   let lastErr = "";
+  let lastPack = "";
   let packAskUntil = 0;   // (0.1.67) the «re-download?» question stays in the pack's line until then
   function packState(st) {
     if (Date.now() < packAskUntil) return;
@@ -819,8 +820,9 @@
       packState(st);
       capNotice(st);
       wrongGame(st.wrong);
-      if (st.err !== lastErr) {
+      if (st.err !== lastErr || st.game + st.pack !== lastPack) {
         lastErr = st.err;
+        lastPack = st.game + st.pack;
         sourceDraw();
       }
     }
@@ -846,9 +848,18 @@
   async function sourceDraw() {
     const st = await invoke("gamefa_offline_status").catch(() => null);
     if (!st) return;
-    document.querySelectorAll("#gamefa-source button").forEach((b) => b.classList.toggle("on", (b.dataset.off === "1") === !!st.on));
+    // (0.2.62: a game without an offline pack has the online translation only)
+    st.on = st.on && st.pack !== false;
+    document.querySelectorAll("#gamefa-source button").forEach((b) => {
+      b.classList.toggle("on", (b.dataset.off === "1") === !!st.on);
+      if (b.dataset.off === "1") b.hidden = st.pack === false;
+    });
     $g("gamefa-pack-part").hidden = !st.on;
     const mb = (st.bytes / 1048576).toFixed(0);
+    // (a game without a pack: nothing said of one)
+    const has = st.pack !== false;
+    document.querySelector('#gamefa-source button[data-off="0"] span').textContent = has ? "بسته روی کامپیوتر، و جملهٔ تازه از سرور گیمفا (پیشنهادی)" : "جمله‌ها از سرور گیمفا می‌آید و روی کامپیوتر می‌ماند";
+    if (!has) return void ($g("gamefa-source-msg").textContent = "آنلاین: جمله‌هایی که روی همین کامپیوتر مانده فوری می‌آیند و جملهٔ تازه از سرور گیمفا.");
     $g("gamefa-source-msg").textContent = (st.on
       ? "آفلاین: جمله‌های بستهٔ روی همین کامپیوتر فوری و بدون اینترنت می‌آیند؛ جمله‌ای که در بسته نیست اگر اینترنت وصل باشد از سرور گیمفا ترجمه می‌شود و فقط بدون اینترنت انگلیسی می‌ماند. دوبله از سرور است (اینترنت لازم دارد)."
       : "آنلاین: جمله‌های بسته فوری از همین کامپیوتر می‌آیند و فقط جملهٔ تازه از سرور گیمفا پرسیده می‌شود.")
@@ -1291,7 +1302,7 @@
           const num = elt("bdi", n.show);
           num.dir = "ltr";
           // (owner 2026-12-23: "the sheba small, without spaces, on one line")
-          num.style.cssText = "text-align:center;" + (n.show.length > 22 ? "white-space:nowrap;font-size:clamp(12px,1.2vw,16px)" : "overflow-wrap:anywhere;font-size:clamp(15px,1.5vw,20px)");
+          num.style.cssText = "text-align:center;" + (n.show.length > 22 ? "white-space:nowrap;font-size:clamp(12px,1.2vw,16px)" : "white-space:nowrap;font-size:clamp(13px,1.15vw,18px)");
           const copy = elt("button", "", "gf-copy");
           copy.title = "کپی " + n.label;
           copy.setAttribute("aria-label", copy.title);
@@ -1370,7 +1381,8 @@
       file.type = "file";
       file.accept = "image/*";
       file.hidden = true;
-      const pick = elt("button", "📎 انتخاب عکس رسید", "gamefa-btn gamefa-btn-mid");
+      // 0.2.62 (owner 2026-12-24: "bigger, about as the sending one; and sending with no picture opens the choice")
+      const pick = elt("button", pay.file ? "عوض کردن عکس" : "🖼 انتخاب عکس رسید", "gamefa-btn gamefa-btn-pick");
       const pic = elt("div");
       const showPic = () => {
         pic.querySelectorAll("img").forEach((i) => URL.revokeObjectURL(i.src));
@@ -1392,7 +1404,8 @@
         if (f.size > ATT_MAX) return void (msg.textContent = "این عکس بیشتر از ۱۰ مگابایت است؛ از آن اسکرین‌شات بگیرید.");
         pay.file = f;
         pay.id = "";
-        msg.textContent = "";
+        msg.textContent = "عکس رسید انتخاب شد ✓ حالا «پرداخت کردم، ارسال رسید» را بزنید.";
+        pick.textContent = "عوض کردن عکس";
         showPic();
       };
       const send = elt("button", "پرداخت کردم، ارسال رسید", "gamefa-btn");
@@ -1402,7 +1415,11 @@
         if (j.back_days && d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
         const sent = where.ways.length === 1 ? where.ways[0].id : where.ways.some((w) => w.id === pay.way) ? pay.way : "";
         if (where.ways.length && !sent) return void (msg.textContent = "نوع واریز را انتخاب کنید: " + where.ways.map((w) => w.name).join("، ") + ".");
-        if (!pay.file) return void (msg.textContent = "عکس رسید را انتخاب کنید.");
+        if (!pay.file) {
+          msg.textContent = "عکس رسید را انتخاب کنید.";
+          file.click();
+          return;
+        }
         pay.busy = send.disabled = true;
         try {
           if (!pay.id) {
@@ -1428,7 +1445,7 @@
         elt("p", faNum(step) + ". عکس رسید:"), pick, file, pic, elt("p"), send);
     }
     shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود." + (j.back_days ? " تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند." : ""), "muted small"));
-    if (j.pays.length) {
+    if (j.pays?.length) {
       const l = elt("details");
       l.append(elt("summary", "پرداخت‌های من"));
       for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + faMoney(p.price) + " تومان · " + p.text + (p.why ? ": " + p.why : ""), "small"));

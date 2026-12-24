@@ -2811,6 +2811,10 @@ impl Reader {
                         words = kept;
                         text = ocr::clean(&words);
                     }
+                    // (U6: the name known by its colour, before anything looks at the line)
+                    if matches!(game.as_str(), "crimson" | "kcd2") && ocr::tinted_names(&game, crop.as_ref(), &mut words) {
+                        text = ocr::clean(&words);
+                    }
                     // (Gamefa, F212: the other games' speaker written with no colon, or its colon lost)
                     if c.game() != "gta6" && speaker::colon_after_name(&c.game(), &mut words) {
                         text = ocr::clean(&words);
@@ -3328,12 +3332,12 @@ impl Reader {
                             let has = |l: &str| if reviewed_only { m.get(l, &[], &[]).is_some_and(|(_, src)| src == "reviewed") } else { m.knows(l) };
                             has(&st.current) || speaker::without_name(&st.current).is_some_and(|r| has(r))
                         };
-                        let named_game = matches!(c.game().as_str(), "mw4" | "bf6");
+                        let named_game = matches!(c.game().as_str(), "mw4" | "bf6" | "crimson" | "kcd2");
                         let (en, icons) = if icons_found.is_empty() || stacks || plain_known || named_game { (st.current.clone(), Vec::new()) } else { (en_icons, icons_found) };
                         // stacked subtitle lines (not with button icons: those are instructions)
                         let parts = match &crop {
                             // (subtitles only: an instructions box's sentences read as one text)
-                            Some(_) if area.centered_only && matches!(c.game().as_str(), "mw4" | "bf6") => ocr::named_parts(&words),
+                            Some(_) if area.centered_only && matches!(c.game().as_str(), "mw4" | "bf6" | "crimson" | "kcd2") => ocr::named_parts(&words),
                             Some(cr) if icons.is_empty() && area.centered_only => stack_parts(cr, &words),
                             // (F040: a bubble of nonsense is left out, not shown as English)
                             Some(_) if area.bubbles => ocr::bubbles(&words).into_iter().filter(|(t, _)| !ocr::garbled(t)).collect(),
