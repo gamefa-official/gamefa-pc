@@ -1920,6 +1920,11 @@ impl Config {
                 gamefa_above_subtitles(a);
             }
         }
+        // (F230, #1588, a player's photo of the TV: riding over its English, The Witcher 3's Persian covered the lowest of the answers
+        // to choose from; its place is under the English)
+        if active.game == "witcher3" {
+            self.profile_opts.more.insert(FOLLOW.into(), false);
+        }
         // (F211: the other games' too, 2026-12-23: the size, colour and place chosen did nothing there; "the game's own place" is
         // the one their profile has)
         if let Some(mut look) = self.gamefa_look.clone().filter(|_| active.game == "gta6" || MORE_GAMES.contains(&active.game.as_str())) {
@@ -1930,6 +1935,11 @@ impl Config {
             // covered them. "Top" and "middle" are there for whoever wants it higher)
             if active.game == "witcher3" && look.place.is_empty() {
                 look.shift = look.shift.min(0);
+            }
+            // (F230, #1588: "top", "middle", up and down did nothing on the TV and in Windows' own window: there these games' Persian
+            // rode right over the English wherever it was)
+            if active.game != "gta6" && (!look.place.is_empty() || look.shift != 0) {
+                self.profile_opts.more.insert(FOLLOW.into(), false);
             }
             let style = self.style.clone();
             for a in self.areas.iter_mut().filter(|a| a.id == "subtitles") {
@@ -3086,6 +3096,26 @@ mod gamefa_look_tests {
         assert!(y("witcher3", "", 0) > 0.88);
         assert!(y("witcher3", "top", 0) < 0.1 && y("witcher3", "middle", 0) < 0.4);
         assert!(y("cyberpunk", "", 10) < y("cyberpunk", "", 0) - 0.09);
+    }
+
+    /// F230 (#1588): the place is really used: nothing rides over the English in The Witcher 3, or once the player chose a place;
+    /// the other games' go with their English as before.
+    #[test]
+    fn f230_the_place_chosen_is_where_it_goes() {
+        let rides = |game: &str, place: &str, shift: i32| {
+            let mut c = Config { profile: game.into(), ..Config::default() };
+            c.gamefa_look = Some(GamefaLook { place: place.into(), shift, ..Default::default() });
+            c.normalize();
+            c.rides("subtitles")
+        };
+        for game in MORE_GAMES {
+            assert_eq!(rides(game, "", 0), game != "witcher3", "{game}");
+            assert_eq!(rides(game, "game", 0), game != "witcher3", "{game}");
+            for (place, shift) in [("top", 0), ("middle", 0), ("", -6), ("game", 3)] {
+                assert!(!rides(game, place, shift), "{game} {place} {shift}");
+            }
+        }
+        assert!(!rides("gta6", "game", 0));
     }
 
     #[test]
