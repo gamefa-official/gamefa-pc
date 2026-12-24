@@ -1,0 +1,34 @@
+name: ONNX Runtime without AVX2
+on:
+  push:
+    branches: [ort-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: pykeio/ort-artifacts
+          ref: c6d58d10c1470691e154ae401e52307dc61f88a9
+      - name: No processor flag for the whole library
+        shell: bash
+        run: |
+          grep -c "compilerFlags.push('/arch:AVX2');" src/build.ts
+          sed -i "s#compilerFlags.push('/arch:AVX2');#// (Gamefa: older processors too)#" src/build.ts
+          ! grep -n "arch:AVX2" src/build.ts
+      - name: Delete bad patch
+        run: del C:/Strawberry/c/bin/patch.exe
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Build
+        run: deno run -A src/build.ts -v 1.31.0 -s --directml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ort-x64-directml-baseline
+          path: artifact.tar.lzma2
+          if-no-files-found: error
