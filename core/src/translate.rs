@@ -435,6 +435,9 @@ fn said_of(texts: &[&str]) -> Option<String> {
 
 /// Gamefa PC 0.1.28: the last notice gtr sent with a translation (a cap full: "you can use the offline translation")
 pub static GTR_NOTICE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+/// Gamefa (owner 2026-12-24): the server tells the game from the player's own lines: `{game, name, asked, text}` as JSON while the
+/// game chosen in the app is another one, empty when it fits. The app says it and offers to change it.
+pub static GTR_WRONG_GAME: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 pub struct Translator {
     http: reqwest::blocking::Client,
@@ -825,6 +828,10 @@ impl Translator {
                 let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
                 if let Some(n) = v["notice"].as_str().filter(|n| !n.is_empty()) {
                     *GTR_NOTICE.lock().unwrap_or_else(|e| e.into_inner()) = n.to_string();
+                }
+                if gamefa && code.is_success() {
+                    let wrong = if v["wrong_game"].is_object() { v["wrong_game"].to_string() } else { String::new() };
+                    *GTR_WRONG_GAME.lock().unwrap_or_else(|e| e.into_inner()) = wrong;
                 }
                 if !code.is_success() {
                     let why = v["error"].as_str().map(str::to_string).unwrap_or_else(|| text.chars().take(200).collect());

@@ -184,6 +184,9 @@ function drawGames() {
     box.replaceChildren(...list.map((g) => new Option(g.name, g.game)));
     box.onchange = () => playGame(box.value);
   }
+  // (0.2.61, owner 2026-12-24: "some may not see that there are more games below": how many there are, beside the title)
+  const n = $("gf-games-n");
+  if (n) n.textContent = `(${list.length.toLocaleString("fa")} بازی، برای دیدن همه بزنید)`;
   const now = activeProfile()?.game || "gta6";
   if (box.value !== now) box.value = now;
 }
@@ -3311,8 +3314,9 @@ async function renderPages() {
 function applyTheme() {
   const dark = cfg.theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  // the icon shows where a click takes you (sun: to light, moon: to dark)
-  $("theme").title = `${t("Switch between light and dark")} — ${dark ? t("☀ Light") : t("🌙 Dark")}`;
+  // (kept for the page's first moment, before the settings are read: no black flash in the light theme)
+  try { localStorage.setItem("gf-theme", dark ? "dark" : "light"); } catch {}
+  document.querySelectorAll("#themes button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.themePick === (dark ? "dark" : "light"))));
 }
 
 // A built-in profile in use: the controls of its parts are switched off (not just dimmed), so they
@@ -3375,11 +3379,11 @@ const holds = (conds) => (conds || []).every((c) => c.in.some((v) => String(v) =
   try { renderLang(); } catch (e) { log({ error: t("Languages: {e}", { e }) }); }
   selected = cfg.areas[0]?.id ?? null;
   applyTheme();
-  $("theme").addEventListener("click", () => {
-    cfg.theme = cfg.theme === "dark" ? "light" : "dark";
+  document.querySelectorAll("#themes button").forEach((b) => b.addEventListener("click", () => {
+    cfg.theme = b.dataset.themePick;
     applyTheme();
     save(false);
-  });
+  }));
   $("overlays_enabled").checked = cfg.overlays_enabled;
   const showLive = () => { $("log-paused").hidden = cfg.live_translations !== false; };
   $("live_translations").checked = cfg.live_translations !== false;

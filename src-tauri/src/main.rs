@@ -783,7 +783,8 @@ fn gamefa_offline_status(webview: tauri::Webview, state: tauri::State<'_, AppSta
     Ok(serde_json::json!({ "on": on, "bytes": size("gamefa-pack-vi-gta6.bin") + size("gamefa-pack-gta6.bin"), "version": version,
         "busy": PACK_BUSY.load(Relaxed), "got": PACK_GOT.load(Relaxed), "total": PACK_TOTAL.load(Relaxed), "lines": PACK_LINES.load(Relaxed),
         "err": PACK_ERR.lock().unwrap().clone(), "checked": PACK_CHECKED.load(Relaxed),
-        "notice": vi_translator_core::translate::GTR_NOTICE.lock().unwrap().clone() }))
+        "notice": vi_translator_core::translate::GTR_NOTICE.lock().unwrap().clone(),
+        "wrong": serde_json::from_str::<serde_json::Value>(&vi_translator_core::translate::GTR_WRONG_GAME.lock().unwrap()).unwrap_or(serde_json::Value::Null) }))
 }
 
 /// Gamefa PC 0.1.27: «دانلود دوبارهٔ بسته» - the pack checked (and downloaded if it changed or is missing) within 5 s.

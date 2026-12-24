@@ -788,11 +788,37 @@
     $g("gamefa-cap-text").textContent = st.notice;
     capBar.hidden = false;
   }
+  // 0.2.61 (owner 2026-12-24): the server hears from the lines that another game is being played than the one chosen: said once
+  // for each pair, with the button that puts it right
+  const wrongBar = $g("gamefa-wrong-bar");
+  let wrongNow = null;
+  const wrongDone = new Set();
+  $g("gamefa-wrong-close").onclick = () => {
+    if (wrongNow) wrongDone.add(wrongNow.asked + ">" + wrongNow.game);
+    wrongBar.hidden = true;
+  };
+  $g("gamefa-wrong-go").onclick = () => {
+    if (wrongNow) playGame(wrongNow.game);
+    wrongBar.hidden = true;
+  };
+  function wrongGame(w) {
+    const now = activeProfile()?.game || "gta6";
+    // (chosen right since then, or closed: nothing more is said)
+    if (!w || w.asked !== now || !GF_GAMES.includes(w.game) || wrongDone.has(w.asked + ">" + w.game)) {
+      wrongBar.hidden = true;
+      return;
+    }
+    wrongNow = w;
+    $g("gamefa-wrong-text").textContent = w.text + " ترجمه و دوبله اشتباه می‌آید.";
+    $g("gamefa-wrong-go").textContent = "انتخاب " + w.name;
+    wrongBar.hidden = false;
+  }
   async function packWatch() {
     const st = await invoke("gamefa_offline_status").catch(() => null);
     if (st) {
       packState(st);
       capNotice(st);
+      wrongGame(st.wrong);
       if (st.err !== lastErr) {
         lastErr = st.err;
         sourceDraw();

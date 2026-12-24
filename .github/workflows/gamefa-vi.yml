@@ -153,6 +153,26 @@ jobs:
           if ($e -notmatch 'NativeError: access violation') { throw 'a native failure was not written down' }
           "box: " + (Get-Process Gamefa* | ForEach-Object { $_.MainWindowTitle }) -join ', '
           Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
+          # (0.2.61: a program ended at once by a library: written down from outside, and opened again by itself, the safe way)
+          Start-Sleep 2
+          Remove-Item "$d/start-error.txt", "$d/start-state.txt" -ErrorAction SilentlyContinue
+          Start-Process $exe.FullName -ArgumentList '--test-start-abort'
+          $ok = $false
+          foreach ($i in 1..60) { Start-Sleep 2; $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue; if ($s -like 'shown*') { $ok = $true; break } }
+          "ended at once: $(Get-Content "$d/start-error.txt" -Raw -ErrorAction SilentlyContinue) then: $s"
+          if (-not $ok -or $s -notmatch '^shown \d+ 0 1 ') { throw 'not opened again the safe way' }
+          Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
+          # (a start that hangs, and the player's next click after it)
+          Start-Sleep 2
+          Remove-Item "$d/start-error.txt", "$d/start-state.txt" -ErrorAction SilentlyContinue
+          $h = Start-Process $exe.FullName -ArgumentList '--test-start-hang' -PassThru
+          Start-Sleep 45
+          Start-Process $exe.FullName
+          $ok = $false
+          foreach ($i in 1..60) { Start-Sleep 2; $s = Get-Content "$d/start-state.txt" -ErrorAction SilentlyContinue; if ($s -like 'shown*') { $ok = $true; break } }
+          "after one that hangs: $s, it is gone: $($h.HasExited)"
+          if (-not $ok -or -not $h.HasExited) { throw 'a start that hangs stops the next one' }
+          Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Name the files
         env:

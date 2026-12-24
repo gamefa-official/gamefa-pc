@@ -16,6 +16,10 @@ static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// 0.2.16 (owner 2026-12-11: "some install it on Windows, click it, no message, it does not run; we must see the error"):
 /// besides a panic, a failure inside Windows' or a driver's own code (no panic, nothing shown) and a window that never
 /// comes up are written down, told in Persian and sent to support by themselves.
+/// 0.2.61 (#1490, #1495, #1521, #1531, Windows 10: "the blue circle turns, then nothing"): two ways to end without a word were
+/// left: a start that hangs while WebView2 makes the window (no window, and every next click waits for the same folder), and a
+/// library that ends the program at once (a "fast fail" passes every handler). A second copy of the program now looks on from
+/// outside (`look_on`): it writes down what happened, ends a start that hangs and opens the app again the safe way by itself.
 const STATE: &str = "start-state.txt";
 const ERROR: &str = "start-error.txt";
 
@@ -60,30 +64,59 @@ fn write_state(text: &str) {
     }
 }
 
-/// start-state.txt: (what: starting / shown / closed, when, fails in a row, safe, version)
-fn read_state() -> (String, u64, u32, bool, String) {
+/// start-state.txt: (what: starting / shown / closed / failed, when, fails in a row, safe, version, process)
+fn read_state() -> (String, u64, u32, bool, String, u32) {
     let t = DIR.get().and_then(|d| std::fs::read_to_string(d.join(STATE)).ok()).unwrap_or_default();
     let mut w = t.split_whitespace();
     let what = w.next().unwrap_or("").to_string();
     let at = w.next().and_then(|x| x.parse().ok()).unwrap_or(0);
     let fails = w.next().and_then(|x| x.parse().ok()).unwrap_or(0);
     let safe = w.next() == Some("1");
-    (what, at, fails, safe, w.next().unwrap_or("").to_string())
+    let version = w.next().unwrap_or("").to_string();
+    (what, at, fails, safe, version, w.next().and_then(|x| x.parse().ok()).unwrap_or(0))
 }
 
 fn line(what: &str, fails: u32, safe: bool) -> String {
-    format!("{what} {} {fails} {} {}", now(), u8::from(safe), crate::GAMEFA_VERSION.trim())
+    format!("{what} {} {fails} {} {} {}", now(), u8::from(safe), crate::GAMEFA_VERSION.trim(), std::process::id())
 }
 
-/// A start that did not come up twice in a row is tried the safe way: WebView2 without the graphics card and with a
-/// fresh folder of its own (a broken driver or a damaged folder leaves an empty window, or none). What worked stays for
-/// this version. A start still on its way (clicked twice) is no failure.
-fn begin() {
-    let (what, at, mut fails, was_safe, version) = read_state();
-    if what == "starting" && now().saturating_sub(at) > 30 {
-        fails += 1;
+/// What the start before this one was, when it never came to its window.
+#[derive(Debug, PartialEq)]
+enum Before {
+    /// it came up, or was closed, or there was none
+    Fine,
+    /// still on its way (clicked twice)
+    OnItsWay,
+    /// it ended without a word
+    Ended,
+    /// it is there and will not come up: it holds the page's folder, so it goes first
+    Hangs,
+}
+
+/// `alive`: its process is still there (None: a version that did not keep it, only the time says).
+fn before(what: &str, age: u64, alive: Option<bool>) -> Before {
+    match (what, alive) {
+        ("starting", Some(false)) => Before::Ended,
+        ("starting", Some(true)) if age > 40 => Before::Hangs,
+        ("starting", None) if age > 30 => Before::Ended,
+        ("starting", _) => Before::OnItsWay,
+        _ => Before::Fine,
     }
-    let safe = fails >= 2 || (was_safe && what != "starting" && version == crate::GAMEFA_VERSION.trim());
+}
+
+/// A start after one that did not come up goes the safe way: WebView2 without the graphics card and with a fresh folder
+/// of its own (a broken driver or a damaged folder leaves an empty window, or none). What worked stays for this version.
+fn begin() {
+    let (what, at, mut fails, was_safe, version, pid) = read_state();
+    match before(&what, now().saturating_sub(at), (pid != 0).then(|| alive(pid))) {
+        Before::Ended => fails += 1,
+        Before::Hangs => {
+            end(pid);
+            fails += 1;
+        }
+        _ => {}
+    }
+    let safe = fails >= 1 || (was_safe && what != "starting" && version == crate::GAMEFA_VERSION.trim());
     if safe {
         SAFE.store(true, Ordering::SeqCst);
         // (before any other thread: the environment is this process's own)
@@ -106,18 +139,99 @@ pub fn shown() {
 
 /// Closed by the player (also before the page was up: no failure).
 pub fn closed() {
-    let (_, _, _, safe, _) = read_state();
+    let (_, _, _, safe, _, _) = read_state();
     write_state(&line("closed", 0, safe));
 }
 
 /// One more start that failed, for `begin`.
 fn failed() {
-    let (_, _, fails, _, _) = read_state();
+    let (_, _, fails, _, _, _) = read_state();
     write_state(&line("failed", fails + 1, SAFE.load(Ordering::SeqCst)));
 }
 
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    native::is_gamefa(pid)
+}
+
+#[cfg(not(windows))]
+fn alive(_pid: u32) -> bool {
+    false
+}
+
+/// Ends a start that hangs, with the WebView2 processes it began.
+#[cfg(windows)]
+fn end(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    if native::is_gamefa(pid) {
+        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).creation_flags(0x0800_0000).status();
+    }
+}
+
+#[cfg(not(windows))]
+fn end(_pid: u32) {}
+
+/// From outside (a second copy of the program): until the page of `pid` is up. A start that ends before it, or hangs, is
+/// written down and handed to `after_failure`.
+#[cfg(windows)]
+fn look_on(pid: u32) {
+    let Some(process) = native::Watched::open(pid) else { return };
+    let since = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(700));
+        let ended = process.ended();
+        if ended.is_some() {
+            // (its own last words, a panic's or a native failure's, are written first)
+            std::thread::sleep(Duration::from_millis(1500));
+        }
+        let (what, _, fails, safe, _, of) = read_state();
+        // (up, closed, told already, or another start's turn)
+        if what != "starting" || of != pid {
+            return;
+        }
+        let why = match ended {
+            // (3: no WebView2, told; 0: a normal end)
+            Some(0 | 3) => return,
+            Some(code) => format!("StartError: the program ended before its window (code {code:x})"),
+            None if since.elapsed() > Duration::from_secs(90) => {
+                end(pid);
+                "StartError: the window did not come up in 90 s (it hung)".to_string()
+            }
+            None => continue,
+        };
+        SAFE.store(safe, Ordering::SeqCst);
+        write_error(&why);
+        write_state(&line("failed", fails + 1, safe));
+        after_failure();
+        return;
+    }
+}
+
+/// The report goes to support; the first time the app opens again by itself, the safe way; when that did not help either,
+/// the player is told what to do.
+fn after_failure() {
+    let what = DIR.get().and_then(|d| std::fs::read_to_string(d.join(ERROR)).ok()).unwrap_or_default();
+    let (_, _, fails, _, _, _) = read_state();
+    let send = {
+        let what = what.clone();
+        std::thread::spawn(move || send_report(&what))
+    };
+    if fails < 2 {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).spawn();
+        }
+    } else {
+        tell(&what);
+    }
+    let _ = send.join();
+}
+
 /// With the window made: a page that is still not up a minute and a half later is told, and the next start counts it.
+/// (Windows: `look_on` sees it from outside.)
 pub fn watch() {
+    if cfg!(windows) {
+        return;
+    }
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(90));
         if !SHOWN.load(Ordering::SeqCst) {
@@ -158,6 +272,57 @@ mod native {
         fn GetModuleHandleExW(flags: u32, at: *const c_void, module: *mut *mut c_void) -> i32;
         fn GetModuleFileNameW(module: *mut c_void, out: *mut u16, n: u32) -> u32;
         fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+        fn GetExitCodeProcess(h: *mut c_void, code: *mut u32) -> i32;
+        fn QueryFullProcessImageNameW(h: *mut c_void, flags: u32, out: *mut u16, n: *mut u32) -> i32;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+
+    /// Another process, kept in sight.
+    pub struct Watched(*mut c_void);
+
+    impl Watched {
+        pub fn open(pid: u32) -> Option<Self> {
+            // (SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION)
+            let h = unsafe { OpenProcess(0x0010_0000 | 0x1000, 0, pid) };
+            (!h.is_null()).then_some(Watched(h))
+        }
+
+        /// its exit code, once it has ended
+        pub fn ended(&self) -> Option<u32> {
+            unsafe {
+                if WaitForSingleObject(self.0, 0) != 0 {
+                    return None;
+                }
+                let mut code = 0;
+                GetExitCodeProcess(self.0, &mut code);
+                Some(code)
+            }
+        }
+
+        fn file(&self) -> String {
+            let mut buf = [0u16; 1024];
+            let mut n = buf.len() as u32;
+            if unsafe { QueryFullProcessImageNameW(self.0, 0, buf.as_mut_ptr(), &mut n) } == 0 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&buf[..n as usize])
+        }
+    }
+
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// This program's own process, still running (a number is given again to another program later).
+    pub fn is_gamefa(pid: u32) -> bool {
+        let own = std::env::current_exe().map(|e| e.display().to_string().to_lowercase()).unwrap_or_default();
+        pid != std::process::id() && Watched::open(pid).is_some_and(|p| p.ended().is_none() && p.file().to_lowercase() == own)
     }
 
     /// The file a place in memory belongs to, and how far in it.
@@ -266,7 +431,7 @@ fn tell(what: &str) {
     let file = DIR.get().map(|d| d.join(ERROR).display().to_string()).unwrap_or_default();
     say(
         &format!(
-            "گیمفا باز نشد. گزارش خطا برای پشتیبانی گیمفا فرستاده می‌شود.\n\n{}\n\nراه حل، به ترتیب:\n۱. گیمفا را یک بار دیگر باز کنید؛ اگر دو بار باز نشود، خودش با «حالت امن» (بدون کارت گرافیک) امتحان می‌کند.\n۲. نسخهٔ تازه را از gamefa.net/app بگیرید و روی همین نسخه نصب کنید.\n۳. ویندوز و درایور کارت گرافیک را به‌روز کنید و ویندوز را ری‌استارت کنید.\n۴. اگر آنتی‌ویروس دارید، گیمفا را در فهرست استثنای آن بگذارید.\n۵. «Microsoft Edge WebView2» را دوباره نصب کنید: app.diginoy.com/dl/WebView2-x64.exe\nاگر باز هم نشد، از این پیام عکس بگیرید و برای پشتیبانی بفرستید.\n\nپرونده: {file}\n\n----------\nGamefa could not start. The error is sent to Gamefa's support.\n1. Open Gamefa once more; after two failed starts it tries a safe mode (without the graphics card).\n2. Install the newest version from gamefa.net/app over this one.\n3. Update Windows and the graphics driver, then restart.\n4. If you have an antivirus, add Gamefa to its exceptions.\n5. Install Microsoft Edge WebView2 again: app.diginoy.com/dl/WebView2-x64.exe",
+            "گیمفا باز نشد. گزارش خطا برای پشتیبانی گیمفا فرستاده می‌شود.\n\n{}\n\nراه حل، به ترتیب:\n۱. ویندوز را ری‌استارت کنید و گیمفا را دوباره باز کنید (گیمفا خودش «حالت امن»، بدون کارت گرافیک، را هم امتحان کرده است).\n۲. نسخهٔ تازه را از gamefa.net/app بگیرید و روی همین نسخه نصب کنید.\n۳. ویندوز و درایور کارت گرافیک را به‌روز کنید.\n۴. اگر آنتی‌ویروس دارید، گیمفا را در فهرست استثنای آن بگذارید.\n۵. «Microsoft Edge WebView2» را دوباره نصب کنید: app.diginoy.com/dl/WebView2-x64.exe\nاگر باز هم نشد، از این پیام عکس بگیرید و برای پشتیبانی بفرستید.\n\nپرونده: {file}\n\n----------\nGamefa could not start. The error is sent to Gamefa's support.\n1. Restart Windows and open Gamefa again (it has already tried its safe mode, without the graphics card).\n2. Install the newest version from gamefa.net/app over this one.\n3. Update Windows and the graphics driver.\n4. If you have an antivirus, add Gamefa to its exceptions.\n5. Install Microsoft Edge WebView2 again: app.diginoy.com/dl/WebView2-x64.exe",
             why.chars().take(400).collect::<String>(),
         ),
         false,
@@ -278,16 +443,19 @@ pub fn guard(dir: PathBuf) {
     let _ = DIR.set(dir.clone());
     let arg = std::env::args().nth(1).unwrap_or_default();
     // (this copy only sends and says what stopped the one before)
-    if arg == "--start-failed" || arg == "--crashed" {
-        let what = std::fs::read_to_string(dir.join(ERROR)).unwrap_or_default();
-        let send = {
-            let what = what.clone();
-            std::thread::spawn(move || send_report(&what))
-        };
-        if arg == "--start-failed" {
-            tell(&what);
+    if arg == "--start-failed" {
+        after_failure();
+        std::process::exit(0);
+    }
+    if arg == "--crashed" {
+        send_report(&std::fs::read_to_string(dir.join(ERROR)).unwrap_or_default());
+        std::process::exit(0);
+    }
+    #[cfg(windows)]
+    if arg == "--start-watch" {
+        if let Some(pid) = std::env::args().nth(2).and_then(|p| p.parse().ok()) {
+            look_on(pid);
         }
-        let _ = send.join();
         std::process::exit(0);
     }
     std::panic::set_hook(Box::new(move |info| {
@@ -312,11 +480,22 @@ pub fn guard(dir: PathBuf) {
     #[cfg(windows)]
     native::install();
     // (the command-line tools are no start of the window)
-    if arg.starts_with("--") && arg != "--xbox" && arg != "--test-start-crash" {
+    if arg.starts_with("--") && arg != "--xbox" && !arg.starts_with("--test-start-") {
         return;
     }
     begin();
-    // (for the build's own check: what a failure in native code does)
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).args(["--start-watch", &std::process::id().to_string()]).spawn();
+    }
+    // (for the build's own check: a library that ends the program at once, a start that hangs)
+    if arg == "--test-start-abort" {
+        std::process::abort();
+    }
+    if arg == "--test-start-hang" {
+        std::thread::sleep(Duration::from_secs(600));
+    }
+    // (and what a failure in native code does)
     if arg == "--test-start-crash" {
         unsafe { std::ptr::null_mut::<u32>().write_volatile(1) };
     }
@@ -329,5 +508,25 @@ pub fn guard(dir: PathBuf) {
             open("https://play.gamefa.com/gtr/dl/WebView2-x64.exe");
         }
         std::process::exit(3);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_that_ended_or_hangs_is_seen() {
+        // closed at once by a library, and clicked again after three seconds: counted (it was not, before 0.2.61)
+        assert_eq!(before("starting", 3, Some(false)), Before::Ended);
+        assert_eq!(before("starting", 60, Some(true)), Before::Hangs);
+        // clicked twice
+        assert_eq!(before("starting", 5, Some(true)), Before::OnItsWay);
+        // a file of a version before this
+        assert_eq!(before("starting", 60, None), Before::Ended);
+        assert_eq!(before("starting", 5, None), Before::OnItsWay);
+        for w in ["shown", "closed", "failed", ""] {
+            assert_eq!(before(w, 1000, Some(false)), Before::Fine);
+        }
     }
 }
