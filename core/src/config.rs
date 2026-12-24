@@ -1066,7 +1066,9 @@ fn place_of(id: &str) -> Place {
         // (the first line always at 0.81-0.84, the second under it, larger ones to 0.885; the answers to choose from at 0.55-0.746, on the right:
         // the Persian under the English, the one place that covers neither)
         // (the Remastered of 2026 the same, measured on its players' videos: 0.811-0.838, 0.841-0.867; its first film's at 0.786)
-        "witcher3" => p("The Witcher 3: Wild Hunt", [0.07, 0.765, 0.86, 0.13], (0.895, 0.10, "top")),
+        // (support #1577: what is said while walking about, no talk on the screen ("Ghost: He's not the end of it…"), is higher,
+        // at 0.760-0.784; the area began at 0.765 and cut its letters. The answers it now touches are yellow: ocr::keep_yellow)
+        "witcher3" => p("The Witcher 3: Wild Hunt", [0.07, 0.735, 0.86, 0.16], (0.895, 0.10, "top")),
         // (the last line at 0.875-0.912, the one before it over it)
         "ds2" => p("Death Stranding 2: On the Beach", [0.10, 0.79, 0.80, 0.14], (0.61, 0.18, "bottom")),
         // (one line at 0.874-0.907; over it the game's own prompts, "Talk")
@@ -1649,7 +1651,9 @@ impl Config {
         // (support #1499, 2026-12-23: a profile of the player's own, a copy of God of War's, kept the place that cut its lines in half)
         for p in self.profiles.iter_mut().filter(|p| MORE_GAMES.contains(&p.game.as_str())) {
             let new = builtin_profile(&p.game).map(|d| d.areas).unwrap_or_default();
-            for a in p.areas.iter_mut().filter(|a| a.id == "subtitles" && [a.x - 0.12, a.y - 0.78, a.w - 0.76, a.h - 0.17].iter().all(|d| d.abs() < 0.001)) {
+            // (support #1577: The Witcher 3's too, that cut what is said while walking about)
+            let old = if p.game == "witcher3" { [0.07, 0.765, 0.86, 0.13] } else { [0.12, 0.78, 0.76, 0.17] };
+            for a in p.areas.iter_mut().filter(|a| a.id == "subtitles" && [a.x - old[0], a.y - old[1], a.w - old[2], a.h - old[3]].iter().all(|d| d.abs() < 0.001)) {
                 if let Some(n) = new.iter().find(|n| n.id == a.id) {
                     (a.x, a.y, a.w, a.h, a.out_y, a.out_h) = (n.x, n.y, n.w, n.h, n.out_y, n.out_h);
                 }
@@ -2225,6 +2229,7 @@ mod profile_tests {
             ("witcher3", 0.094, 0.851, 0.906, 0.885),
             ("witcher3", 0.086, 0.810, 0.913, 0.867),
             ("witcher3", 0.212, 0.786, 0.796, 0.813),
+            ("witcher3", 0.250, 0.759, 0.725, 0.785),
             ("ds2", 0.197, 0.836, 0.804, 0.912),
             ("eldenring", 0.256, 0.874, 0.742, 0.907),
             ("pbz", 0.473, 0.808, 0.528, 0.839),
@@ -2245,7 +2250,7 @@ mod profile_tests {
         let c = at("cyberpunk");
         assert!(c.y >= 0.80 && c.out_y + c.out_h <= 0.70);
         let w = at("witcher3");
-        assert!(w.y >= 0.75 && w.out_y >= 0.868);
+        assert!(w.y >= 0.73 && w.out_y >= 0.868);
     }
 
     /// F210: a settings file with God of War's old place gets the new one; what the player hid stays hidden.
@@ -2275,6 +2280,16 @@ mod profile_tests {
         c.normalize();
         assert_eq!((c.areas[0].y, c.areas[0].h), (0.70, 0.18));
         assert_eq!(c.profiles.iter().find(|p| p.id == "custom-2").unwrap().areas[0].y, 0.60);
+        // (#1577: The Witcher 3's)
+        for (old, new) in [(0.765, 0.735), (0.70, 0.70)] {
+            let mut c = Config::default();
+            let mut p = builtin_profile("witcher3").unwrap();
+            p.id = "custom-3".into();
+            (p.areas[0].y, p.areas[0].h) = (old, 0.13);
+            c.profiles.push(p);
+            c.normalize();
+            assert_eq!(c.profiles.iter().find(|p| p.id == "custom-3").unwrap().areas[0].y, new);
+        }
     }
 
     /// F211: «ظاهر زیرنویس» in every game: its size and colour, and up or down from the game's own place.

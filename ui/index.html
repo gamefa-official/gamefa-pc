@@ -50,6 +50,7 @@
     .gf-adv[open] > summary { margin-bottom: 4px; }
     .gf-src-tabs button.on { background: #ec204b; color: #fff; }
     .gf-games { direction: rtl; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); }
+    .gf-games-src { margin: 0 0 14px; }
     .gf-games .k { display: block; font-weight: bold; font-size: 13px; margin-bottom: 8px; }
     .gf-games select { height: 46px; font-size: 14px; font-weight: bold; border: 2px solid #ec204b; }
     .gf-games .gf-games-n { font-weight: 600; color: var(--muted); font-size: 12px; }
@@ -396,6 +397,13 @@
                needn't see the whole PS5 part") -->
           <div class="gf-src-tabs" id="gf-src-tabs" role="tablist">
             <button data-src="ps5">PS5</button><button data-src="xbox">Xbox</button><button data-src="pc">کامپیوتر</button><button data-src="card">کارت کپچر</button>
+          </div>
+          <!-- 0.2.66 (owner 2026-12-24: "they start the game from the source, so the game must be chosen there too, for PS5, Xbox,
+               PC and capture"): over all four, no data-gfsrc -->
+          <div class="gf-games gf-games-src">
+            <label class="k" for="gf-games3">بازی شما <span id="gf-games3-n" class="gf-games-n"></span></label>
+            <p class="gf-games-warn">پیش از شروع، همان بازی‌ای را انتخاب کنید که الان بازی می‌کنید؛ اگر بازی اشتباه انتخاب شود، ترجمه و دوبله اشتباه می‌آید.</p>
+            <select id="gf-games3" dir="ltr"></select>
           </div>
           <!-- Gamefa (owner 2026-11-22): PS5 Remote Play with the second account, without Sony's sign-in, as the Android app -->
           <div class="gamefa-box" id="gamefa-ps5" data-gfsrc="ps5">
@@ -1154,6 +1162,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0266"><b dir="ltr">0.2.66</b><ul><li>«منبع»: انتخاب «بازی شما» همان بالا هم هست، برای PS5، Xbox، کامپیوتر و کارت کپچر؛ پیش از شروع بازی، بازی‌تان را همان‌جا انتخاب کنید.</li><li>The Witcher 3: جمله‌هایی که بیرون از گفت‌وگو و وقت راه رفتن گفته می‌شوند هم فارسی می‌شوند (کمی بالاتر از زیرنویس گفت‌وگوها هستند و خوانده نمی‌شدند).</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0265"><b dir="ltr">0.2.65</b><ul><li>دو بازی تازه، با زیرنویس و دوبلهٔ فارسی: Kingdom Come: Deliverance II و Crimson Desert. حالا ۱۳ بازی. زیرنویس انگلیسی را در تنظیمات خود بازی روشن کنید؛ در Kingdom Come برای دوبله، «Speaker name» را هم (Settings › Game Settings، از اول خاموش است).</li><li>نقشه‌ها دوباره کامل بررسی شدند: بیش از هزار جای تازه در GTA VI، جاهای تازه در The Witcher 3، Cyberpunk 2077 و Kingdom Come، و قسمت‌های سیاه گوشهٔ بعضی نقشه‌ها درست شد.</li><li>«منبع ترجمه»: انتخاب بازی همان‌جا هم هست و بستهٔ آفلاین برای هر بازی جداست؛ بازی‌ای که بستهٔ آفلاین ندارد، فقط آنلاین نشان داده می‌شود.</li><li>«اشتراک»: دکمهٔ «انتخاب عکس رسید» بزرگ‌تر شد، و اگر عکس انتخاب نشده باشد، «ارسال رسید» خودش پنجرهٔ انتخاب عکس را باز می‌کند.</li><li>The Witcher 3: نوشته‌های بازی هم فارسی می‌شوند: دفترچه (شخصیت‌ها، هیولاها، کتاب‌ها)، داستان مأموریت‌ها، نامه‌ها و یادداشت‌ها، و جواب‌هایی که گرالت باید از بینشان انتخاب کند (فارسی هر جواب کنار خودش).</li><li>The Witcher 3: زیرنویس فارسی دیگر روی جواب‌ها نمی‌افتد و نوشتهٔ جواب‌ها با زیرنویس قاطی نمی‌شود.</li><li>دوبله در گفت‌وگوهای تند: جمله‌های پشت سر هم دیگر جا نمی‌افتند؛ کمی تندتر گفته می‌شوند تا همه‌شان گفته شود.</li><li>PS5، پنجرهٔ جدا: اگر شبکه چند ثانیه قطع شود و پنجرهٔ بازی بسته شود، برنامه خودش تا ۶ بار دوباره وصل می‌شود و زیرنویس ادامه پیدا می‌کند. اگر خودتان پنجره را ببندید، دوباره باز نمی‌شود.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0261"><b dir="ltr">0.2.61</b><ul><li>ظاهر تازهٔ برنامه با رنگ‌های گیمفا، در دو حالت «تیره» و «روشن» (بالای پنجره انتخاب کنید). اسم بخش‌ها حالا کنار آیکونشان نوشته شده است.</li><li>«بازی شما»: تعداد بازی‌ها نوشته شده و نوار پیمایش صفحه‌ها همیشه دیده می‌شود.</li><li>اگر بازی دیگری را اشتباهی انتخاب کرده باشید، برنامه خودش می‌فهمد، می‌گوید و با یک دکمه درستش می‌کند تا ترجمه و دوبله اشتباه نیاید.</li><li>ویندوز: اگر برنامه بی‌صدا باز نمی‌شد (دایرهٔ آبی می‌چرخید و پنجره نمی‌آمد)، حالا خودش با «حالت امن» دوباره باز می‌شود و اگر باز هم نشد، دلیلش را می‌گوید.</li><li>آیکون برنامه پس‌زمینهٔ سفید دارد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0260"><b dir="ltr">0.2.60</b><ul><li>دو بازی تازه، با زیرنویس و دوبلهٔ فارسی: Call of Duty: Modern Warfare 4 و Battlefield 6. حالا ۱۱ بازی. بازی را از «بازی شما» انتخاب کنید؛ زیرنویس و نام گوینده در تنظیمات خود بازی روشن باشد.</li><li>Red Dead Redemption 2 و بازی‌های دیگر: جمله‌های پشت سر هم و سریع دیگر جا نمی‌افتند؛ قبلاً در گفت‌وگوهای تند بعضی جمله‌ها ترجمه نمی‌شد.</li><li>Red Dead Redemption 2: هدف مأموریتی که درست خوانده نشده، دیگر فارسی بی‌معنی نشان داده نمی‌شود.</li><li>The Witcher 3 Remastered هم پشتیبانی می‌شود، همراه با زیرنویس فیلم آغاز بازی.</li><li>اتصال مطمئن‌تر: اگر یکی از آدرس‌های سرور گیمفا جواب ندهد، برنامه خودش از آدرس بعدی استفاده می‌کند.</li></ul></div>

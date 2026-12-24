@@ -175,8 +175,8 @@ function updateGlance() {
 const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"];
 function drawGames() {
   // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
-  // (0.2.62: the same menu in «منبع ترجمه» too)
-  for (const id of ["gf-games", "gf-games2"]) drawGameBox($(id));
+  // (0.2.62: the same menu in «منبع ترجمه» too; 0.2.66: and over the four sources, where the game is started)
+  for (const id of ["gf-games", "gf-games2", "gf-games3"]) drawGameBox($(id));
 }
 function drawGameBox(box) {
   if (!box) return;
@@ -188,7 +188,7 @@ function drawGameBox(box) {
     box.onchange = () => playGame(box.value);
   }
   // (0.2.61, owner 2026-12-24: "some may not see that there are more games below": how many there are, beside the title)
-  const n = box.id === "gf-games" && $("gf-games-n");
+  const n = $(box.id + "-n");
   if (n) n.textContent = `(${list.length.toLocaleString("fa")} بازی، برای دیدن همه بزنید)`;
   const now = activeProfile()?.game || "gta6";
   if (box.value !== now) box.value = now;
