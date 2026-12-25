@@ -59,11 +59,13 @@ pub struct Prefs {
     /// 0.1.17 (owner 2026-11-23: "Sony's own Remote Play as well as chiaki: the player chooses"): "gamefa" (gamefa-chiaki,
     /// no Sony sign-in) or "sony" (Sony's PS Remote Play app, its window read)
     pub ps5_app: String,
+    /// 0.2.68 (owner 2026-12-25): beta updates, the player's own switch
+    pub beta: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { auto_update: true, ps5_resolution: 1080, ps5_fps: 30, fps30_done: true, ps5_app: "gamefa".into() }
+        Prefs { auto_update: true, ps5_resolution: 1080, ps5_fps: 30, fps30_done: true, ps5_app: "gamefa".into(), beta: false }
     }
 }
 
@@ -92,6 +94,11 @@ pub fn save_prefs(data: &Path, p: &Prefs) {
 /// automatic updates on (downloaded as soon as they are published)
 pub fn auto_update(data: &Path) -> bool {
     load_prefs(data).auto_update
+}
+
+/// «نسخهٔ آزمایشی (بتا)» on: a beta is offered when newer than everyone's version
+pub fn beta(data: &Path) -> bool {
+    !crate::TEST && load_prefs(data).beta
 }
 
 /// Gamefa PC 0.1.17 (owner 2026-11-23: "sending a message to support and getting its answer, in the Windows app too;

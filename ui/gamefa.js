@@ -488,9 +488,21 @@
   listen("gamefa-update", (e) => showUpdate(e.payload));
   invoke("gamefa_update_status").then((u) => {
     auto.checked = u.auto !== false;
+    beta.checked = u.beta === true;
     showUpdate(u);
   }).catch(() => {});
   auto.onchange = () => invoke("gamefa_set_auto", { on: auto.checked }).catch(() => {});
+  // 0.2.68 (owner 2026-12-25): «نسخهٔ آزمایشی (بتا)», then checked at once: on, the beta comes; off, one downloaded and
+  // not installed yet goes (the bar with it)
+  const beta = document.getElementById("gamefa-beta");
+  beta.onchange = async () => {
+    beta.disabled = true;
+    await invoke("gamefa_set_beta", { on: beta.checked }).catch(() => {});
+    pending = null;
+    await checkNow();
+    beta.disabled = false;
+  };
+  invoke("gamefa_is_test").then((t) => { if (t) document.getElementById("gamefa-beta-row").style.display = "none"; }).catch(() => {});
 
   // ---- PS5 without Sony's sign-in (gamefa-chiaki), as the Android app: account, PS5, Pair Device PIN, «شروع»
   const $g = (id) => document.getElementById(id);

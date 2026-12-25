@@ -636,20 +636,31 @@ fn gamefa_update_progress(webview: tauri::Webview) -> Result<serde_json::Value, 
 fn gamefa_update_status(webview: tauri::Webview, state: tauri::State<AppState>) -> Result<serde_json::Value, String> {
     main_only(&webview)?;
     let auto = gamefa::auto_update(&data_dir());
+    let beta = gamefa::beta(&data_dir());
     if let Some((v, _)) = updater::ready(&data_dir()) {
-        return Ok(serde_json::json!({ "version": v, "ready": true, "auto": auto }));
+        return Ok(serde_json::json!({ "version": v, "ready": true, "auto": auto, "beta": beta }));
     }
     let v = state.update.lock().unwrap().as_ref().map(|u| u.version.clone()).unwrap_or_default();
-    Ok(serde_json::json!({ "version": v, "ready": false, "auto": auto }))
+    Ok(serde_json::json!({ "version": v, "ready": false, "auto": auto, "beta": beta }))
 }
 
 /// Gamefa: «نصب»: the waiting version (or, without one, download and check now), then the app restarts into it.
 #[tauri::command]
 async fn gamefa_update_install(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>) -> Result<(), String> {
     main_only(&webview)?;
-    let found = state.update.lock().unwrap().clone();
+    let shared = state.update.clone();
     let data = data_dir();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
+        // (a beta found bad is taken back at once: asked right before it is installed; no answer: installed)
+        if gamefa::beta(&data) {
+            if let Ok(u) = updater::check(&data) {
+                if u.is_none() {
+                    anyhow::bail!("این نسخهٔ آزمایشی پس گرفته شد؛ نسخهٔ بعدی خودش می‌آید");
+                }
+                *shared.lock().unwrap() = u;
+            }
+        }
+        let found = shared.lock().unwrap().clone();
         if let Some((_, f)) = updater::ready(&data) {
             return updater::install_ready(&f);
         }
@@ -671,8 +682,9 @@ async fn gamefa_update_check(app: AppHandle, webview: tauri::Webview, state: tau
     let found = state.update.clone();
     let data = data_dir();
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
-        let u = updater::check().inspect_err(|e| capture::say(&format!("update: {e:#}"))).map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
+        let u = updater::check(&data).inspect_err(|e| capture::say(&format!("update: {e:#}"))).map_err(|_| "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string())?;
         let Some(u) = u else {
+            *found.lock().unwrap() = None;
             // (a version downloaded before, newer than this one, still waits for «نصب»)
             if let Some((v, _)) = updater::ready(&data) {
                 let _ = app.emit("gamefa-update", serde_json::json!({ "version": v, "ready": true }));
@@ -699,6 +711,18 @@ fn gamefa_update_forget(webview: tauri::Webview) -> Result<(), String> {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    Ok(())
+}
+
+/// Gamefa 0.2.68 (owner 2026-12-25: "can the player switch beta updates on; a beta first, and if the players are happy
+/// with it, for everyone"): the switch; the window then checks at once (a beta downloaded before and switched off goes).
+#[tauri::command]
+fn gamefa_set_beta(webview: tauri::Webview, on: bool) -> Result<(), String> {
+    main_only(&webview)?;
+    let data = data_dir();
+    let mut p = gamefa::load_prefs(&data);
+    p.beta = on;
+    gamefa::save_prefs(&data, &p);
     Ok(())
 }
 
@@ -975,6 +999,7 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "os": sysinfo_line(),
             // (0.2.68: which way Microsoft is asked for the Xbox, and where the direct one failed)
             "xbox_way": vi_translator_xbox::way::log(),
+            "beta": gamefa::beta(&data_dir()),
         })
     };
     // 0.2.16 (owner 2026-12-07: "every log, so support can find the problem"): what the app said and the streams' logs
@@ -2948,7 +2973,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_server, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto])
+        .invoke_handler(tauri::generate_handler![app_version, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_is_test, gamefa_server, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_forget, gamefa_set_auto, gamefa_set_beta])
         .setup(move |app| {
             gamefa_start::watch();
             if let Some(w) = app.get_webview_window("main") {

@@ -21,7 +21,8 @@ use crate::config::Config;
 const RELEASES: &str = "https://api.github.com/repos/vi-translator/vi-translator-desktop/releases/latest";
 /// Gamefa (owner 2026-11-22: "the Windows app updates itself too"): the newest Gamefa PC is described on gamefa's
 /// game server (~/.gamefa-translator/send-pc.sh writes it): {"version","url","mirror","sig","sha256","notes"}
-const GAMEFA_PC_JSON: &str = "https://app.diginoy.com/dl/pc.json";
+/// (Gamefa for Mac, 0.2.32: its own mac.json, the same version as Windows' (one code, both built together))
+const GAMEFA_DL: [&str; 4] = ["https://app.diginoy.com/dl", "https://app2.gamefa.net/dl", "https://app.gamefa.com/dl", "https://play.gamefa.com/gtr/dl"];
 /// The Ed25519 key Gamefa PC's files are signed with (its private half only in ~/.gamefa-translator/pc-update-key.pem)
 const GAMEFA_KEY: &str = "zupP7gF0zYAKcTrbNXFzi3+6MZzGfgjX1KWhcjKplrc=";
 /// Ed25519 public key that release files are signed with, and the check (in the core: page
@@ -109,38 +110,60 @@ fn http() -> reqwest::blocking::Client {
         .expect("http client")
 }
 
-/// The latest release, if newer than this build. Gamefa: gamefa's pc.json, against Gamefa PC's own version.
-pub fn check() -> Result<Option<Update>> {
+/// The latest release, if newer than this build. Gamefa: gamefa's pc.json, against Gamefa PC's own version; with
+/// «نسخهٔ آزمایشی (بتا)» on, pc-beta.json when that is newer. A downloaded version no longer offered (a beta taken back,
+/// or betas switched off) is thrown away.
+pub fn check(data: &Path) -> Result<Option<Update>> {
     let _ = RELEASES; // (vi-translator's GitHub: not asked)
     if crate::TEST {
         return Ok(None); // Gamefa PC Test: a new test is installed with its own Setup, never Gamefa's update
     }
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = if cfg!(target_os = "macos") { "mac" } else { "pc" };
+    let Some(all) = read_offer(&format!("{name}.json"))? else { return Ok(None) }; // nothing published yet
+    // (the beta's file not read: everyone's version, as if there were no beta)
+    let beta = if crate::gamefa::beta(data) { read_offer(&format!("{name}-beta.json")).ok().flatten() } else { None };
+    let j = offered(all, beta);
+    if let Some(v) = j["version"].as_str() {
+        drop_withdrawn(data, v);
+    }
+    Ok(gamefa_newer(&j, crate::GAMEFA_VERSION.trim()))
+}
+
+/// One of the update files (pc.json, mac.json, their -beta) from the first of gamefa's addresses that answers; None: 404.
+fn read_offer(file: &str) -> Result<Option<serde_json::Value>> {
+    let t = now_secs();
     // (0.2.21, owner 2026-12-16: "could not reach gamefa's server": every address of it, each once; why each failed is kept)
     let mut why = String::new();
-    let mut got = None;
-    // (Gamefa for Mac, 0.2.32: its own mac.json, the same version as Windows' (one code, both built together))
-    let bases = if cfg!(target_os = "macos") {
-        ["https://app.diginoy.com/dl/mac.json", "https://app2.gamefa.net/dl/mac.json", "https://app.gamefa.com/dl/mac.json", "https://play.gamefa.com/gtr/dl/mac.json"]
-    } else {
-        [GAMEFA_PC_JSON, "https://app2.gamefa.net/dl/pc.json", "https://app.gamefa.com/dl/pc.json", "https://play.gamefa.com/gtr/dl/pc.json"]
-    };
-    for base in bases {
-        match http().get(format!("{base}?t={t}")).timeout(Duration::from_secs(12)).send() {
-            Ok(r) if r.status().as_u16() < 500 => {
-                got = Some(r);
-                break;
-            }
+    for base in GAMEFA_DL {
+        match http().get(format!("{base}/{file}?t={t}")).timeout(Duration::from_secs(12)).send() {
+            Ok(r) if r.status().as_u16() == 404 => return Ok(None),
+            Ok(r) if r.status().as_u16() < 500 => return Ok(Some(r.error_for_status()?.json()?)),
             Ok(r) => why += &format!("{base}: HTTP {}; ", r.status().as_u16()),
             Err(e) => why += &format!("{base}: {e:?}; "),
         }
     }
-    let Some(r) = got else { anyhow::bail!("{why}") };
-    if r.status().as_u16() == 404 {
-        return Ok(None); // nothing published yet
+    anyhow::bail!("{why}")
+}
+
+/// Everyone's version, or the beta when it is newer (a finished beta is the same version).
+fn offered(all: serde_json::Value, beta: Option<serde_json::Value>) -> serde_json::Value {
+    let v = |j: &serde_json::Value| j["version"].as_str().and_then(parse_version);
+    match beta {
+        Some(b) if v(&b).zip(v(&all)).is_some_and(|(x, y)| x > y) => b,
+        _ => all,
     }
-    let j: serde_json::Value = r.error_for_status()?.json()?;
-    Ok(gamefa_newer(&j, crate::GAMEFA_VERSION.trim()))
+}
+
+/// The downloaded versions newer than `offered`, the newest there is to have: taken back, they go.
+fn drop_withdrawn(data: &Path, offered: &str) {
+    let Some(top) = parse_version(offered) else { return };
+    for e in std::fs::read_dir(ready_dir(data)).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        let v = n.strip_prefix("gamefa-pc-").and_then(|x| x.strip_suffix(".exe")).and_then(parse_version);
+        if v.is_some_and(|v| v > top) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 /// Gamefa: pc.json's version, if newer than `current` and with its file and signature.
@@ -351,11 +374,11 @@ pub fn run_gamefa(app: AppHandle, cfg: Arc<Mutex<Config>>, found: Arc<Mutex<Opti
             let pending = parse_version(&named).zip(parse_version(crate::GAMEFA_VERSION.trim())).is_some_and(|(a, b)| a > b)
                 && ready(&data).is_none();
             if now_secs().saturating_sub(t) >= GAMEFA_EVERY.as_secs() || pending {
-                if let Ok(r) = check() {
+                if let Ok(r) = check(&data) {
                     let v = r.as_ref().map(|u| u.version.clone()).unwrap_or_default();
                     let _ = std::fs::write(data.join("update-checked"), format!("{} {}", now_secs(), v));
+                    *found.lock().unwrap() = r.clone(); // (none: what was offered before was taken back)
                     if let Some(u) = r {
-                        *found.lock().unwrap() = Some(u.clone());
                         if crate::gamefa::auto_update(&data) && download(&u, &data).is_ok() {
                             tell(&app, &u.version, true);
                         } else {
@@ -471,7 +494,7 @@ pub fn run(app: AppHandle, cfg: Arc<Mutex<Config>>, found: Arc<Mutex<Option<Upda
     std::thread::sleep(Duration::from_secs(60));
     loop {
         if cfg.lock().unwrap().update_check {
-            if let Ok(Some(u)) = check() {
+            if let Ok(Some(u)) = check(&crate::data_dir()) {
                 *found.lock().unwrap() = Some(u.clone());
                 let _ = app.emit("update-available", &u);
             }
@@ -490,6 +513,29 @@ mod tests {
         assert!(super::is_app_bundle_exe(Path::new("/Applications/VI Translator.app/Contents/MacOS/vi-translator")));
         assert!(!super::is_app_bundle_exe(Path::new("/Users/me/Downloads/vi-translator-macos-arm64")));
         assert!(!super::is_app_bundle_exe(Path::new(r"C:\Users\me\vi-translator-windows-x64.exe")));
+    }
+
+    /// F236 (owner 2026-12-25): a beta only when newer than everyone's; one taken back is not installed.
+    #[test]
+    fn betas() {
+        let j = |v: &str| serde_json::json!({ "version": v });
+        let v = |a: &str, b: Option<&str>| offered(j(a), b.map(j))["version"].as_str().unwrap().to_string();
+        assert_eq!(v("0.2.68", Some("0.2.69")), "0.2.69");
+        assert_eq!(v("0.2.9", Some("0.2.10")), "0.2.10");
+        assert_eq!(v("0.2.70", Some("0.2.69")), "0.2.70");
+        assert_eq!(v("0.2.68", Some("")), "0.2.68");
+        assert_eq!(v("0.2.68", None), "0.2.68");
+        let data = std::env::temp_dir().join(format!("gf-beta-{}", std::process::id()));
+        std::fs::create_dir_all(ready_dir(&data)).unwrap();
+        let f = |v: &str| ready_dir(&data).join(format!("gamefa-pc-{v}.exe"));
+        std::fs::write(f("99.0.0"), b"x").unwrap();
+        drop_withdrawn(&data, "99.0.0");
+        assert_eq!(ready(&data).map(|r| r.0).as_deref(), Some("99.0.0"), "still offered: kept");
+        drop_withdrawn(&data, "not a version");
+        assert!(f("99.0.0").exists());
+        drop_withdrawn(&data, "98.0.0");
+        assert!(ready(&data).is_none(), "taken back: gone");
+        let _ = std::fs::remove_dir_all(data);
     }
 
     #[test]
