@@ -286,9 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_old_stream() {
+    fn the_defaults_are_gamefas_stream() {
+        // (owner 2026-12-06: the graphics card, 30 frames; H.265 1080p as in the core's own test)
         let o = StreamOpts::default();
-        assert_eq!(o, StreamOpts { stats: false, threaded: false, read_fps: 0, hardware: false, h265: false, fps: 60, bitrate: 15000, ps5_resolution: 1080, xbox_resolution: 1080, fast_recovery: false });
+        assert_eq!(o, StreamOpts { stats: false, threaded: false, read_fps: 0, hardware: true, h265: true, fps: 30, bitrate: 15000, ps5_resolution: 1080, xbox_resolution: 1080, fast_recovery: false });
         assert_eq!((o.size(false), o.size(true)), ((1920, 1080), (1920, 1080)));
         let mut c = Config { ps5_resolution: 720, stream_bitrate_kbps: 0, stream_stats: true, ..Config::default() };
         c.normalize();
@@ -299,7 +300,7 @@ mod tests {
         assert_eq!(o.restart_key(true), o2.restart_key(true));
         assert_eq!(StreamOpts { stats: true, read_fps: 12, ..o.clone() }.restart_key(false), o.restart_key(false));
         // (the PS5's frame rate and bitrate are nothing to the Xbox's stream)
-        assert_eq!(StreamOpts { fps: 30, bitrate: 5000, ..o.clone() }.restart_key(true), o.restart_key(true));
+        assert_eq!(StreamOpts { fps: 60, bitrate: 5000, ..o.clone() }.restart_key(true), o.restart_key(true));
     }
 
     #[test]

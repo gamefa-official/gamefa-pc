@@ -586,7 +586,7 @@
     const found = await invoke("gamefa_ps5_find").catch(() => []);
     list.innerHTML = "";
     if (!found.length) {
-      list.textContent = "PS5 پیدا نشد: روشن یا در حالت استراحت باشد، کامپیوتر و PS5 روی یک مودم باشند، و VPN خاموش باشد.";
+      list.textContent = "PS5 در این شبکه پیدا نشد. اول نگاه کنید کامپیوتر و PS5 به یک مودم یا وای‌فای وصل باشند (نه هات‌اسپات گوشی یا «شبکهٔ مهمان»)؛ PS5 روشن یا در حالت استراحت باشد و VPN خاموش باشد.";
       return;
     }
     for (const c of found) {
@@ -623,6 +623,7 @@
   const START_BTNS = ["gamefa-ps5-start-sep", "gamefa-ps5-start", "gamefa-ps5-start-small"];
   const startGame = async (mode) => {
     START_BTNS.forEach((id) => ($g(id).disabled = true));
+    $g("gamefa-ps5-start-msg").style.color = "";
     // Gamefa PC 0.1.48: the start waits until the picture comes or the PS5 says why not (at most about a minute);
     // its error has a reason and a list to check, one item a line
     $g("gamefa-ps5-start-msg").style.whiteSpace = "pre-line";
@@ -632,13 +633,18 @@
         await invoke("gamefa_ps5_start", { full: true });
         $g("gamefa-ps5-start-msg").textContent = "بازی داخل همین برنامه تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. بیرون آمدن از تمام‌صفحه: Esc.";
       } else {
+        previewAsked = false; // (F241: each start with the preview off)
+        applyPreview();
         const note = await invoke("gamefa_chiaki_start", { full: mode === "sep" });
         $g("gamefa-ps5-start-msg").textContent = (note ? note + "\n" : "") + (mode === "sep"
           ? "بازی در پنجرهٔ جدا تمام‌صفحه باز شد و زیرنویس فارسی روی همان می‌آید. برگشتن به گیمفا: Alt+Tab. بستن بازی: Ctrl+Q."
           : "بازی در یک پنجرهٔ جدای کوچک باز شد و زیرنویس فارسی روی همان می‌آید. با کشیدن گوشهٔ پنجره بزرگ یا کوچکش کنید. بستن بازی: Ctrl+Q.");
       }
     } catch (e) {
+      // (F240: in red and on the screen, so that it is seen)
       $g("gamefa-ps5-start-msg").textContent = String(e);
+      $g("gamefa-ps5-start-msg").style.color = "#ff5574";
+      $g("gamefa-ps5-start-msg").scrollIntoView({ block: "nearest" });
     }
     START_BTNS.forEach((id) => ($g(id).disabled = false));
   };
@@ -1677,7 +1683,8 @@
     const v = (document.getElementById("window_title") || {}).value || "";
     if (v.startsWith("xbox")) return "xbox";
     if (v.startsWith("device:") || v.startsWith("obs:")) return "card";
-    if (v && !v.startsWith("ps5:") && !v.startsWith("video:")) return "pc";
+    // (chiaki-ng:gamefa: the PS5 in its separate window)
+    if (v && !v.startsWith("ps5:") && !v.startsWith("chiaki-ng:") && !v.startsWith("video:")) return "pc";
     return "ps5";
   };
   bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pick(b.dataset.src, true)));

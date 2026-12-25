@@ -428,7 +428,16 @@ pub fn start(shared: Arc<Shared>) -> Ps5Capture {
             std::thread::sleep(Duration::from_secs(2));
             return;
         };
-        let mut state = find().unwrap_or_default().into_iter().find(|f| f.host == c.host || f.name == c.nickname);
+        let near = find().unwrap_or_default();
+        // F240 (0.2.71): no PS5 on this network (the computer on another one, or the PS5 off): said, and looked for again
+        if near.is_empty() && !s2.load(Ordering::Relaxed) {
+            if let Some(why) = crate::gamefa_lan::no_ps5(&c.host) {
+                set(why.into());
+                std::thread::sleep(Duration::from_secs(3));
+                return;
+            }
+        }
+        let mut state = near.into_iter().find(|f| f.host == c.host || f.name == c.nickname);
         // put into rest mode while playing: it stays resting until it's turned on (Wake, or its
         // controller) instead of being woken again right away
         if state.as_ref().is_some_and(|f| !f.on) && !g().may_wake.load(Ordering::Relaxed) {

@@ -311,7 +311,7 @@ mod tests {
         let mut p = Papers::of(true);
         assert_eq!([0, 100, 300, 400].map(|ms| p.look(&f, fw, fh, at(ms))), [Some(false), Some(false), Some(true), Some(false)]);
         assert!(!p.panel, "no page");
-        assert_eq!((p.look(&world, fw, fh, at(600)), p.look(&world, fw, fh, at(1200))), (Some(false), None));
+        assert_eq!([600, 1200, 1300].map(|ms| p.look(&world, fw, fh, at(ms))), [Some(false), Some(false), None], "F238: three frames");
         // (each one an answer; the mark of the one chosen left out)
         let mut w = line("▸ Be sure to stop by.", 0.612, 0.725, 0.670, 0.700);
         w.extend(line("I'll try.", 0.622, 0.659, 0.713, 0.743));
@@ -319,6 +319,50 @@ mod tests {
         assert_eq!((k, said(&b)), (Kind::Answers, vec!["Be sure to stop by.", "I'll try."]));
         let [x, _, wd, _] = k.place(&b, 1080);
         assert!(x + wd <= 0.61 && !k.whole(), "left of them, and the subtitle still read");
+    }
+
+    /// F238 (#1630, "Geralt's choices come late and their Persian comes and goes"): a reading that missed them, or one of them, takes
+    /// nothing away until a second one says so; the same ones a letter or a pixel off stay as they are; other ones come at once.
+    #[test]
+    fn f238_the_answers_do_not_come_and_go() {
+        let b = |t: &str, top: u32| Block { cells: vec![t.into()], top, bottom: top + 24, title: false };
+        let two = vec![b("Be sure to stop by.", 724), b("I'll try to find her.", 770)];
+        let mut p = Papers::of(true);
+        let t0 = Instant::now();
+        let mut read = |found: Found| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(found).unwrap();
+            p.rx = Some(rx);
+            p.come(t0);
+            p.blocks.clone()
+        };
+        let answers = |v: &[Block]| Some((Kind::Answers, v.to_vec()));
+        assert_eq!(read(answers(&two)), two);
+        assert_eq!(read(answers(&[b("Be sure to stop hy.", 725), b("I'll try to find her.", 769)])), two, "the same, a letter and a pixel off");
+        assert_eq!(read(None), two, "missed once");
+        assert_eq!(read(answers(&two)), two);
+        assert_eq!(read(answers(&two[..1])), two, "one of them missed once");
+        assert_eq!(read(answers(&two[..1])), two[..1], "and again: it is gone");
+        let other = vec![b("What happened here?", 724), b("Farewell.", 770)];
+        assert_eq!(read(answers(&other)), other, "others: at once");
+        assert_eq!(read(None), other);
+        assert!(read(None).is_empty(), "missed twice");
+    }
+
+    /// F238: over a world that moves the answers are never still: read all the same after a while, and not at every frame.
+    #[test]
+    fn f238_the_answers_over_a_moving_world() {
+        let (fw, fh) = (1280u32, 720u32);
+        let frame = |n: u32| {
+            let mut f: Vec<u8> = [96, 110, 70, 255].repeat((fw * fh) as usize);
+            write(&mut f, fw, (798, 930, 482, 499), [220, 185, 35]);
+            write(&mut f, fw, (980, 1200, 380 + 30 * (n % 5), 380 + 30 * (n % 5) + 17), [220, 185, 35]);
+            f
+        };
+        let mut p = Papers::of(true);
+        let t0 = Instant::now();
+        let read: Vec<u32> = (0..20).filter(|n| p.look(&frame(*n), fw, fh, t0 + Duration::from_millis(*n as u64 * 200)) == Some(true)).collect();
+        assert_eq!(read, [6, 12, 18]);
     }
 
     /// A long list of answers comes down into the subtitles' place: it is no part of what is said (#1563: "… to the dogs. What did

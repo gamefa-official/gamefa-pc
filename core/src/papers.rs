@@ -355,6 +355,16 @@ pub struct Papers {
     pub kind: Option<Kind>,
     pub blocks: Vec<Block>,
     pub read_at: Option<Instant>,
+    /// (F238: frames in a row without it; when it was first seen; readings in a row that missed some of a talk's answers)
+    missed: u8,
+    since: Option<Instant>,
+    lost: u8,
+}
+
+/// F238: a talk's answers read once more: every line of the new reading is a line of the old one.
+fn among(new: &[Block], old: &[Block]) -> bool {
+    let like = |a: &Block, b: &Block| a.cells[0] == b.cells[0] || crate::ocr::similar(&a.cells[0], &b.cells[0]);
+    new.iter().all(|n| old.iter().any(|o| like(n, o)))
 }
 
 impl Papers {
@@ -400,7 +410,9 @@ impl Papers {
 
     /// Nothing of it in this frame: put away a moment later.
     fn gone(&mut self, now: Instant) -> Option<bool> {
-        if self.seen.is_some_and(|t| now.saturating_duration_since(t) < GONE) {
+        // (F238, #1630: on a slow phone two frames can be more than that apart: The Witcher 3's on three frames at the least)
+        self.missed = self.missed.saturating_add(1);
+        if self.seen.is_some_and(|t| now.saturating_duration_since(t) < GONE || (self.witcher && self.missed < 3)) {
             return Some(false);
         }
         *self = Papers::of(self.witcher);
@@ -413,14 +425,19 @@ impl Papers {
         if self.still.is_some() && self.page != page {
             *self = Papers::of(true);
         }
-        (self.seen, self.page) = (Some(now), page);
-        if self.still.is_none() || !same_rows(&self.sig, &sig) {
-            (self.sig, self.still) = (sig, Some(now));
-            return Some(false);
-        }
+        (self.seen, self.page, self.missed) = (Some(now), page, 0);
+        let up = now.saturating_duration_since(*self.since.get_or_insert(now));
         let since = self.asked.map_or(Duration::MAX, |t| now.saturating_duration_since(t));
+        // (F238: the world behind a talk moves and its yellow with it: the answers don't wait for it for ever)
+        let waited = !page && up >= AGAIN && since >= AGAIN;
+        if self.still.is_none() || !same_rows(&self.sig, &sig) {
+            (self.sig, self.still) = (sig.clone(), Some(now));
+            if !waited {
+                return Some(false);
+            }
+        }
         let due = self.rx.is_none()
-            && now.saturating_duration_since(self.still?) >= STILL
+            && (waited || now.saturating_duration_since(self.still?) >= STILL)
             && !same_rows(&self.read_sig, &sig)
             && (self.known || since >= AGAIN);
         if due {
@@ -445,6 +462,23 @@ impl Papers {
         match got {
             Ok(found) => {
                 self.rx = None;
+                // (F238, #1630 "their Persian comes and goes": one reading that missed the answers, or some of them, took them away;
+                // the same ones read again a letter or a pixel off were drawn anew. Read once more before anything goes)
+                if self.kind == Some(Kind::Answers) && found.as_ref().is_none_or(|(k, _)| *k == Kind::Answers) {
+                    let new = found.as_ref().map_or(&[][..], |(_, b)| b);
+                    if among(new, &self.blocks) {
+                        if new.len() == self.blocks.len() {
+                            self.lost = 0;
+                            return;
+                        }
+                        if self.lost < 1 {
+                            self.lost += 1;
+                            self.forget_read();
+                            return;
+                        }
+                    }
+                }
+                self.lost = 0;
                 match found {
                     Some((kind, blocks)) => {
                         self.known = true;

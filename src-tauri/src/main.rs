@@ -37,6 +37,7 @@ mod dub;
 // Gamefa: the PS5 connection (gamefa-chiaki)
 // Gamefa Test 0.2.12: gamefa-chiaki again, for the separate window (full screen or small) beside the PS5 in the app
 mod gamefa_ps5;
+mod gamefa_lan;
 mod updater;
 mod vcam;
 // Xbox remote play in a window of the app (Microsoft's web player)
@@ -1132,6 +1133,9 @@ async fn gamefa_ps5_start(app: AppHandle, webview: tauri::Webview, state: tauri:
     let Some(console) = ps5::saved().console else {
         return Err("اول PS5 را با Pair Device وصل کنید.".into());
     };
+    // (F240: on another network the picture never comes: said here, before the full screen)
+    let host = console.host.clone();
+    tauri::async_runtime::spawn_blocking(move || gamefa_lan::before_start(&host)).await.map_err(|e| e.to_string())??;
     ps5::may_wake_again();
     {
         let mut c = state.cfg.lock().unwrap();
@@ -1209,9 +1213,11 @@ fn cover_monitor(win: &tauri::WebviewWindow, on: bool) {
 #[tauri::command]
 async fn gamefa_chiaki_start(app: AppHandle, webview: tauri::Webview, state: tauri::State<'_, AppState>, full: bool) -> Result<String, String> {
     main_only(&webview)?;
-    if ps5::saved().console.is_none() {
+    let Some(console) = ps5::saved().console else {
         return Err("اول PS5 را با Pair Device وصل کنید.".into());
-    }
+    };
+    // (F240: on another network: said at once, not after the window's 40 seconds)
+    tauri::async_runtime::spawn_blocking(move || gamefa_lan::before_start(&console.host)).await.map_err(|e| e.to_string())??;
     let d = data_dir();
     if !gamefa_ps5::chiaki_exe(&d).exists() {
         let (a, d2) = (app.clone(), d.clone());

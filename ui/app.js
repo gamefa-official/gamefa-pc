@@ -2736,19 +2736,40 @@ let pullRun = 0;
 
 // The header's "Preview" switch (remembered on this PC). Off: the window stops asking for frames, so
 // the app stops making them too (less CPU); reading and translating carry on as before.
-let previewOn = true;
-try { previewOn = localStorage.getItem("preview") !== "off"; } catch {}
-function setPreview(on) {
-  previewOn = on;
+// F241 (Gamefa 0.2.71, owner 2026-12-25: "with the game in the separate window, small or full screen, the preview in the app
+// must go off, so that the speed does not drop"): while gamefa-chiaki's window is the source the preview is off by itself
+// (each of its pictures was copied from the game's window once more); the switch still shows it for this once, and the
+// player's own choice comes back with another source.
+const GAME_WINDOW = "chiaki-ng:gamefa";
+let previewOn = true; // (what is in effect now)
+let previewWanted = true; // (the player's own choice, remembered)
+let previewAsked = false; // (turned on by hand while the game has its own window)
+try { previewWanted = localStorage.getItem("preview") !== "off"; } catch {}
+function applyPreview() {
+  const apart = cfg?.window_title === GAME_WINDOW;
+  if (!apart) previewAsked = false;
+  const on = apart ? previewAsked : previewWanted;
+  $("preview-off-why").textContent = apart
+    ? "بازی در پنجرهٔ جدا باز می‌شود؛ پیش‌نمایش این‌جا خاموش است تا سرعت بازی کم نشود. ترجمه و دوبله کار می‌کنند."
+    : t("Translations keep working. Turn it on to see the game here.");
   $("preview-on").checked = on;
   document.body.classList.toggle("no-preview", !on);
-  try { localStorage.setItem("preview", on ? "on" : "off"); } catch {}
+  if (on === previewOn) return;
+  previewOn = on;
   pullRun++; // stops the picture loop; when on, the next "frame" event (twice a second) starts it again
   streaming = "";
 }
+function setPreview(on) {
+  if (cfg?.window_title === GAME_WINDOW) previewAsked = on;
+  else {
+    previewWanted = on;
+    try { localStorage.setItem("preview", on ? "on" : "off"); } catch {}
+  }
+  applyPreview();
+}
 $("preview-on").addEventListener("change", (e) => setPreview(e.target.checked));
 $("preview-on-2").addEventListener("click", () => setPreview(true));
-setPreview(previewOn);
+applyPreview();
 
 // Frames shown per second, in the corner of the preview (counted where frames are actually drawn).
 let shownTimes = [];
@@ -2810,6 +2831,7 @@ async function pullPreview(url, run) {
   }
 }
 listen("frame", (e) => {
+  applyPreview(); // (the source may have changed)
   const f = { ...e.payload, status: I18N.tMsg(e.payload.status) };
   const pill = $("status");
   $("status-text").textContent = f.status || "…";
@@ -2961,6 +2983,7 @@ listen("config", (e) => {
 listen("gamefa-source", (e) => {
   if (!cfg) return;
   Object.assign(cfg, e.payload);
+  applyPreview(); // (F241: off at once with the separate window)
   $("overlays_enabled").checked = cfg.overlays_enabled;
   const q = $("ps5-quality");
   if (q) q.value = String(cfg.ps5_resolution === 720 ? 720 : 1080);
