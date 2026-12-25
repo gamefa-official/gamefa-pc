@@ -286,10 +286,13 @@
     }
     // (the game shows a line for seconds and it is read again, sometimes a letter different: once)
     const named = NAMED.test(en) && !languageTag(en);
-    while (said.length && now - said[0].at > 30000) said.shift();
+    for (let i = said.length - 1; i >= 0; i--) if (now - said[i].at > 30000) said.splice(i, 1);
     // (read without its name's colon first, it had no voice: with the name it is said)
     // (0.2.53: nor when it was said already without its name: x.plain)
-    if (said.some((x) => (x.named || x.plain || !named) && sameLine(x, { en, fa }))) return;
+    const was = said.find((x) => (x.named || x.plain || !named) && sameLine(x, { en, fa }));
+    // (F243, owner 2026-12-25: "the dialogues must not be repeated twice": the game paused with a line on the screen said it
+    // again every 30 seconds; counted from the last time it was read)
+    if (was) return void (was.at = now);
     const me = { en, fa, at: now, named };
     said.push(me);
     // (0.2.46, owner 2026-12-22: Resident Evil...): the other games' lines are said without a name too (gtr 0.56.0)
