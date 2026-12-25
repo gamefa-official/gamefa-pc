@@ -2312,7 +2312,7 @@ fn read_lines(dir: &str, area_id: &str) -> anyhow::Result<()> {
         // (as the reading does: an area that stacks up in two parts, the second only when needed)
         let t = Instant::now();
         let (crop, mut words, _) = if stacks {
-            engine::read_stacked(&ocr, img.as_raw(), w, h, &area_cfg, &area)
+            engine::read_stacked(&ocr, img.as_raw(), w, h, &area_cfg, &area, cfg.game() != "gta6")
         } else {
             let c = Crop::from_frame(img.as_raw(), w, h, area.x, area.y, area.w, area.h);
             let r = c.as_ref().map(|c| ocr.recognize_checked(c)).transpose()?.unwrap_or_default();
