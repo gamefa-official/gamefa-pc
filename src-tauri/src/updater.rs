@@ -123,10 +123,25 @@ pub fn check(data: &Path) -> Result<Option<Update>> {
     // (the beta's file not read: everyone's version, as if there were no beta)
     let beta = if crate::gamefa::beta(data) { read_offer(&format!("{name}-beta.json")).ok().flatten() } else { None };
     let j = offered(all, beta);
+    let cur = crate::GAMEFA_VERSION.trim();
     if let Some(v) = j["version"].as_str() {
         drop_withdrawn(data, v);
+        if crate::gamefa::beta_back(data) {
+            if goes_back(v, cur) {
+                return Ok(update_of(&j));
+            }
+            // (on everyone's version again)
+            let mut p = crate::gamefa::load_prefs(data);
+            p.beta_back = false;
+            crate::gamefa::save_prefs(data, &p);
+        }
     }
-    Ok(gamefa_newer(&j, crate::GAMEFA_VERSION.trim()))
+    Ok(gamefa_newer(&j, cur))
+}
+
+/// `v` is older than `cur`, this one: a beta left for everyone's version.
+pub fn goes_back(v: &str, cur: &str) -> bool {
+    parse_version(v).zip(parse_version(cur)).is_some_and(|(v, cur)| v < cur)
 }
 
 /// One of the update files (pc.json, mac.json, their -beta) from the first of gamefa's addresses that answers; None: 404.
@@ -172,6 +187,11 @@ pub fn gamefa_newer(j: &serde_json::Value, current: &str) -> Option<Update> {
     if parse_version(v)? <= parse_version(current)? {
         return None;
     }
+    update_of(j)
+}
+
+fn update_of(j: &serde_json::Value) -> Option<Update> {
+    let v = j["version"].as_str()?;
     Some(Update {
         version: v.to_string(),
         notes: j["notes"].as_str().unwrap_or("").chars().take(2000).collect(),
@@ -290,15 +310,16 @@ pub fn ready_dir(data: &Path) -> PathBuf {
     data.join("update")
 }
 
-/// The newest downloaded and checked version newer than this one: (version, its file).
+/// The newest downloaded and checked version newer than this one (or older, on the way back from a beta): (version, its file).
 pub fn ready(data: &Path) -> Option<(String, PathBuf)> {
     let cur = parse_version(crate::GAMEFA_VERSION.trim())?;
+    let back = crate::gamefa::beta_back(data);
     let mut best: Option<((u64, u64, u64), String, PathBuf)> = None;
     for e in std::fs::read_dir(ready_dir(data)).ok()?.flatten() {
         let n = e.file_name().to_string_lossy().to_string();
         let Some(v) = n.strip_prefix("gamefa-pc-").and_then(|x| x.strip_suffix(".exe")) else { continue };
         let Some(pv) = parse_version(v) else { continue };
-        if pv > cur && best.as_ref().map_or(true, |(b, _, _)| pv > *b) {
+        if (pv > cur || (back && pv < cur)) && best.as_ref().map_or(true, |(b, _, _)| pv > *b) {
             best = Some((pv, v.to_string(), e.path()));
         }
     }
@@ -342,9 +363,14 @@ pub fn install_ready(file: &Path) -> Result<PathBuf> {
     Ok(exe)
 }
 
-/// what the window is told: {version, ready (downloaded: only «نصب» left)}
+/// {version, ready (downloaded: only «نصب» left), back (everyone's version, older than this beta)}
+pub fn offer(version: &str, ready: bool) -> serde_json::Value {
+    serde_json::json!({ "version": version, "ready": ready, "back": goes_back(version, crate::GAMEFA_VERSION.trim()) })
+}
+
+/// what the window is told
 fn tell(app: &AppHandle, version: &str, ready: bool) {
-    let _ = app.emit("gamefa-update", serde_json::json!({ "version": version, "ready": ready }));
+    let _ = app.emit("gamefa-update", offer(version, ready));
 }
 
 /// Gamefa: when pc.json was last read and the version it named ("<unix secs> <version>"), kept across starts.
@@ -535,6 +561,24 @@ mod tests {
         assert!(f("99.0.0").exists());
         drop_withdrawn(&data, "98.0.0");
         assert!(ready(&data).is_none(), "taken back: gone");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// owner 2026-12-25: "switching the beta off installs the last version published for everyone"
+    #[test]
+    fn back_from_a_beta() {
+        assert!(goes_back("0.2.68", "0.2.69") && goes_back("0.2.9", "0.2.10"));
+        assert!(!goes_back("0.2.69", "0.2.69") && !goes_back("0.2.70", "0.2.69") && !goes_back("", "0.2.69"));
+        let data = std::env::temp_dir().join(format!("gf-back-{}", std::process::id()));
+        std::fs::create_dir_all(ready_dir(&data)).unwrap();
+        std::fs::write(ready_dir(&data).join("gamefa-pc-0.0.1.exe"), b"x").unwrap();
+        let set = |beta, beta_back| crate::gamefa::save_prefs(&data, &crate::gamefa::Prefs { beta, beta_back, ..Default::default() });
+        assert!(ready(&data).is_none(), "an older one is never offered by itself");
+        set(false, true);
+        assert_eq!(ready(&data).map(|r| r.0), (!crate::TEST).then(|| "0.0.1".to_string()));
+        assert_eq!(offer("0.0.1", true)["back"], true);
+        set(true, true);
+        assert!(ready(&data).is_none(), "the beta on again: not offered");
         let _ = std::fs::remove_dir_all(data);
     }
 

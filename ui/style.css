@@ -655,3 +655,22 @@ body[data-mode="setup"][data-tab="map"] :is(aside, .stage) { display: none; }
 @media (max-width: 1240px) { .lang-pick span { display: none; } .hd-sep { display: none; } .chips { gap: 10px; } .modes { margin-inline-start: 4px; } .modes button { padding: 0 12px; } }
 @media (max-width: 1160px) { body[data-mode="setup"] main { grid-template-columns: 158px 380px minmax(0, 1fr); } .rail { padding: 10px 6px; } .rail button { gap: 9px; padding: 8px 9px; font-size: 13px; }
   .themes button { padding: 0 7px; } header { gap: 8px; padding: 0 10px; } .chips .switch { font-size: 12px; } }
+/* gamefa: Gamefa's app on the TV (gamefa-tv.js) */
+#gf-tv { clear: both; }
+.gft-seg { display: flex; gap: 6px; margin: 12px 0; }
+.gft-seg button { flex: 1; padding: 9px 8px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel-2); color: inherit; font: inherit; cursor: pointer; }
+.gft-seg button.on { border-color: var(--accent-ui); background: var(--accent-soft); font-weight: 700; }
+.gft-way { border: 1px solid var(--line); border-radius: var(--radius-sm); margin-top: 10px; }
+.gft-way[open] { border-color: var(--accent-ui); }
+.gft-way summary { cursor: pointer; padding: 12px 14px; list-style: none; }
+.gft-way summary::-webkit-details-marker { display: none; }
+.gft-way summary b { display: block; font-size: 1.05em; }
+.gft-way summary .gft-try { float: inline-end; font-size: 11px; font-weight: 700; color: var(--accent-ui); }
+.gft-in { padding: 0 14px 14px; }
+.gft-in ol { margin: 0; padding-inline-start: 24px; line-height: 1.9; user-select: text; }
+.gft-in ol li { margin-bottom: 6px; }
+.gft-in ul { margin: 8px 0; padding-inline-start: 20px; line-height: 1.8; font-size: .92em; opacity: .85; user-select: text; }
+.gft-in .field { margin-top: 10px; }
+.gft-in .btn { margin-top: 10px; }
+.gft-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; }
+.gft-bar i { display: block; height: 100%; background: var(--accent-ui); }

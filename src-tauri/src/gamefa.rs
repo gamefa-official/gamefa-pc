@@ -61,11 +61,14 @@ pub struct Prefs {
     pub ps5_app: String,
     /// 0.2.68 (owner 2026-12-25): beta updates, the player's own switch
     pub beta: bool,
+    /// (owner 2026-12-25: "switching the beta off installs the last version published for everyone"): it was switched off,
+    /// and everyone's version is wanted even when it is older than this one; until it is installed
+    pub beta_back: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { auto_update: true, ps5_resolution: 1080, ps5_fps: 30, fps30_done: true, ps5_app: "gamefa".into(), beta: false }
+        Prefs { auto_update: true, ps5_resolution: 1080, ps5_fps: 30, fps30_done: true, ps5_app: "gamefa".into(), beta: false, beta_back: false }
     }
 }
 
@@ -99,6 +102,12 @@ pub fn auto_update(data: &Path) -> bool {
 /// «نسخهٔ آزمایشی (بتا)» on: a beta is offered when newer than everyone's version
 pub fn beta(data: &Path) -> bool {
     !crate::TEST && load_prefs(data).beta
+}
+
+/// the beta was switched off: everyone's version, older or not
+pub fn beta_back(data: &Path) -> bool {
+    let p = load_prefs(data);
+    !crate::TEST && !p.beta && p.beta_back
 }
 
 /// Gamefa PC 0.1.17 (owner 2026-11-23: "sending a message to support and getting its answer, in the Windows app too;
@@ -704,7 +713,7 @@ pub struct Sub {
     pub until: i64,
     /// until when a receipt that still waits opens the app (0: none)
     pub trial: i64,
-    /// 0.2.56: a newcomer's free hours (gtr 0.61.0): given now, and begun (they count from the first translation)
+    /// 0.2.56: a newcomer's free hours (gtr 0.61.0): given now, and begun (they count from the first login after the installation)
     pub newcomer: bool,
     pub begun: bool,
     pub waiting: bool,

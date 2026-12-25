@@ -6,15 +6,21 @@ edition = "2024"
 license = "AGPL-3.0-only"
 links = "chiaki"
 
+[features]
+# the player with SDL (controllers, sound out) and the graphics chip's decoders: the desktop's. Without it: the session, the
+# finding and the linking alone (Gamefa for LG TVs without a phone)
+default = ["play"]
+play = ["dep:sdl2", "vi-translator-decode/vaapi"]
+
 [dependencies]
 # the networks' broadcast addresses, to find the PS5
 if-addrs = "0.13"
 # the picture's decoders (OpenH264, or the graphics chip's): decode/, a crate of its own
-vi-translator-decode = { path = "../decode" }
+vi-translator-decode = { path = "../decode", default-features = false }
 # the sound (Opus, decoded by libopus, built from source)
 opus = "0.4"
 # controllers (DualSense and the rest, as chiaki-ng does) and the sound out, SDL built from source
-sdl2 = { version = "0.39", features = ["bundled", "static-link"] }
+sdl2 = { version = "0.39", features = ["bundled", "static-link"], optional = true }
 
 [build-dependencies]
 cc = "1"

@@ -72,6 +72,9 @@ fn main() {
     if !windows {
         b.define("_GNU_SOURCE", None);
     }
+    if std::env::var("CARGO_CFG_TARGET_ENV").unwrap() == "musl" {
+        b.flag("-include").flag(root.join("native/musl.h").to_str().unwrap());
+    }
     // everything but Remote Play over the internet (holepunch, AIA) and the decoders the app doesn't use
     let leave_out = ["aia.c", "aia_openssl.c", "holepunch.c", "holepunch-test.c", "ffmpegdecoder.c", "pidecoder.c"];
     for f in c_files(&lib.join("src")).into_iter().chain(c_files(&lib.join("src/remote"))) {

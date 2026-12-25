@@ -6,6 +6,7 @@
 
 // (the picture's decoders: their own crate, decode/)
 pub use vi_translator_decode as decode;
+#[cfg(feature = "play")]
 pub mod play;
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};

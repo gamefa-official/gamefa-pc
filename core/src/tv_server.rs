@@ -35,6 +35,8 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("live.html", "text/html", include_bytes!("../web/live.html")),
     ("snapshot.js", "text/javascript", include_bytes!("../web/snapshot.js")),
     ("i18n.js", "text/javascript", include_bytes!("../web/i18n.js")),
+    // (Gamefa 2026-12-25: an LG TV's own browser, nothing installed)
+    ("lg.html", "text/html; charset=utf-8", include_bytes!("../web/lg.html")),
     ("i18n/ar.js", "text/javascript", include_bytes!("../web/i18n/ar.js")),
     ("i18n/bn.js", "text/javascript", include_bytes!("../web/i18n/bn.js")),
     ("i18n/cs.js", "text/javascript", include_bytes!("../web/i18n/cs.js")),
@@ -108,6 +110,10 @@ pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serv
             live.tvs.touch(param(query, "t"));
             serve(s, if old_browser(&req.user_agent) { "legacy/tv.html" } else { "tv.html" })
         }
+        // An LG TV's own browser (owner 2026-12-25: "open in the browser" too): the page that plays the console's input and is
+        // connected with the code it shows. The bare address, typed on the TV, is enough there.
+        "/lg" => serve(s, "lg.html"),
+        "/" if req.method == "GET" && lg_browser(&req.user_agent) => serve(s, "lg.html"),
         // (the old browsers' page's scripts: the same code as common.js, nothing private)
         "/legacy/common.js" | "/legacy/polyfills.js" => serve(s, path.trim_start_matches('/')),
         "/tv.json" => {
@@ -151,6 +157,11 @@ pub fn old_browser(user_agent: &str) -> bool {
         Some(major) => major <= OLD_CHROMIUM,
         None => user_agent.contains("Tizen"),
     }
+}
+
+/// Is it an LG TV's browser ("Web0S" in its user agent, with a zero)?
+fn lg_browser(user_agent: &str) -> bool {
+    user_agent.contains("Web0S") || user_agent.contains("webOS")
 }
 
 /// The Chromium version in a user agent: "Chrome/53.0…", or a Samsung (Tizen) TV's, which gives it
@@ -310,6 +321,18 @@ mod tests {
         c.read_to_end(&mut all).unwrap();
         let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         (String::from_utf8_lossy(&all[..at]).to_string(), all[at + 4..].to_vec())
+    }
+
+    #[test]
+    fn an_lg_tvs_browser_gets_its_page_at_the_bare_address() {
+        let cfg = Arc::new(Mutex::new(Config::default()));
+        let server = TvServer::start(0, cfg, Arc::new(Live::default()), None).unwrap();
+        let page = asset("lg.html").unwrap().1;
+        let lg = "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager";
+        assert_eq!(get_as(server.port, "/", lg).1, page);
+        assert_eq!(get(server.port, "/lg").1, page);
+        // any other browser there: as before (nothing while the live page is off)
+        assert!(get(server.port, "/").0.starts_with("HTTP/1.1 404"));
     }
 
     #[test]

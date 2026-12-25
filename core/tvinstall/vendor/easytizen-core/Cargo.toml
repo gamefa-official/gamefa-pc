@@ -1,0 +1,38 @@
+[package]
+name = "easytizen-core"
+description = "EasyTizen core: TV discovery, native SDB client, safe WGT analysis and signing, Samsung certificate flow, diagnostics"
+version = "1.0.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/volnalabs/TV-Deploy"
+
+[features]
+# Protocol-level TV emulator for automated tests and UI development without a television.
+mock-tv = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+roxmltree = "0.20"
+base64 = "0.22"
+p12-keystore = "0.4"
+sha2 = "0.11"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+x509-cert = { version = "0.3", features = ["builder", "pem"] }
+ureq = "3"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+minisign-verify = "0.3"
+if-addrs = "0.15"
+socket2 = "0.6"
+aes = "0.9"
+cbc = "0.2"
+md-5 = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[example]]
+name = "mock_tv"
+required-features = ["mock-tv"]

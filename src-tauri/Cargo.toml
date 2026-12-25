@@ -7,6 +7,8 @@ license = "AGPL-3.0-only"
 [dependencies]
 # the reading and translating (shared with the phone apps)
 vi-translator-core = { path = "../core" }
+# gamefa: Gamefa's app put on a TV from here
+gamefa-tvinstall = { path = "../core/tvinstall" }
 # PS5 remote play (chiaki-ng, built from source)
 vi-translator-ps = { path = "../ps" }
 # Xbox Remote Play with the app's own player (webrtc-rs, OpenH264, SDL), shared with the phone apps

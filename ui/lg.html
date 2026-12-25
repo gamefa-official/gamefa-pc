@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>گیمفا</title>
+    <link rel="stylesheet" href="/fonts.css" />
+    <!-- Gamefa in an LG TV's own web browser, nothing installed (owner 2026-12-25): the TV opens the phone's or computer's
+         address; this page plays the console's HDMI input as LG's web engine lets a page do (webOS 6, 2021, and newer) and
+         puts the translations (the TV page, /tv) over it. Connected with a code as the Samsung app is: the page offers its
+         code to the very phone it came from (/vit-tv/offer), the player types it there. Plain ES5: old engines too. -->
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; color: #f5f5f7; overflow: hidden; font-family: "NotoSansArabic", "Tajawal", sans-serif; }
+      #stage, #stage video { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; }
+      #stage video { object-fit: contain; }
+      #over { position: fixed; top: 0; left: 0; width: 100%; height: 100%; border: 0; background: transparent; pointer-events: none; }
+      #panel { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(13, 13, 16, 0.94); overflow: auto; text-align: center; }
+      #in { max-width: 62vw; margin: 0 auto; padding: 6vh 0 4vh; }
+      h1 { font-size: 5vh; margin: 0 0 1.5vh; }
+      p { font-size: 2.9vh; line-height: 1.75; margin: 1.2vh 0; color: #c9ccd6; }
+      p.small { font-size: 2.3vh; color: #9a9fae; }
+      #code { font-size: 13vh; font-weight: 700; letter-spacing: 1.2vh; direction: ltr; margin: 1vh 0; color: #fff; }
+      .row { margin: 2.4vh 0; }
+      button { font: inherit; font-size: 3vh; font-weight: 700; color: #fff; background: #2b2d36; border: 0.4vh solid transparent; border-radius: 1.6vh; padding: 1.8vh 3.4vh; margin: 0.8vh; cursor: pointer; }
+      button.main { background: #e5322d; }
+      button:focus, button:hover { outline: none; border-color: #fff; }
+      #note { position: fixed; top: 3vh; left: 50%; transform: translateX(-50%); -webkit-transform: translateX(-50%); background: rgba(13, 13, 16, 0.86); padding: 1.2vh 3vh; border-radius: 1.4vh; font-size: 2.4vh; }
+      .off { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <iframe id="over" src="about:blank" tabindex="-1" allowtransparency="true" scrolling="no"></iframe>
+    <div id="note" class="off"></div>
+    <div id="panel">
+      <div id="in">
+        <h1>گیمفا روی مرورگر تلویزیون</h1>
+        <div id="wait">
+          <p>در برنامهٔ گیمفا (گوشی یا کامپیوتر) «وصل کردن تلویزیون» را بزنید، «LG (مرورگر)» را انتخاب کنید و این کد را بنویسید:</p>
+          <div id="code">------</div>
+          <p class="small" id="waitSay">این صفحه را باز نگه دارید.</p>
+        </div>
+        <div id="pick" class="off">
+          <p id="pickSay">کنسول شما به کدام ورودی تلویزیون وصل است؟</p>
+          <div class="row" id="inputs" dir="ltr"></div>
+          <p class="small">بعداً هم با عددهای ۱ تا ۴ کنترل ورودی را عوض می‌کنید. دکمهٔ وسط کنترل (OK) این صفحه را دوباره می‌آورد.</p>
+          <p class="small">تا وقتی بازی می‌کنید از این صفحه بیرون نروید: اگر ورودی تلویزیون را عوض کنید یا مرورگر را ببندید، زیرنویس هم می‌رود.</p>
+          <div class="row"><button id="full">تمام‌صفحه</button><button id="forget">قطع اتصال</button></div>
+        </div>
+        <p class="small" id="old"></p>
+      </div>
+    </div>
+    <script>
+      (function () {
+        "use strict";
+        var $ = function (id) { return document.getElementById(id); };
+        function load(k) { try { return localStorage.getItem("gf_" + k) || ""; } catch (e) { return ""; } }
+        function save(k, v) { try { if (v) localStorage.setItem("gf_" + k, v); else localStorage.removeItem("gf_" + k); } catch (e) {} }
+        function show(id, on) { $(id).className = $(id).className.replace(/\s*\boff\b/g, "") + (on ? "" : " off"); }
+        function random(n) { var b = new Uint8Array(n); crypto.getRandomValues(b); return b; }
+
+        var id = load("id");
+        if (!id) {
+          var b = random(16), h = "";
+          for (var i = 0; i < 16; i++) h += (b[i] + 256).toString(16).slice(1);
+          id = "lgweb-" + h;
+          save("id", id);
+        }
+        var ua = navigator.userAgent || "";
+        var isLg = /web0s|webos/i.test(ua);
+        var chrome = Number((ua.match(/Chrome\/(\d+)/) || [])[1]) || 0;
+
+        // ---- connecting: this page's code, offered to the phone or computer it came from
+        var code = "", token = load("token"), offering = 0;
+        function newCode() {
+          var r = random(4);
+          code = ("00000" + (((r[0] << 24) >>> 0) + (r[1] << 16) + (r[2] << 8) + r[3]) % 1000000).slice(-6);
+          $("code").textContent = code.slice(0, 3) + " " + code.slice(3);
+        }
+        function ask(method, url, body, done, within) {
+          var x = new XMLHttpRequest(), over = false;
+          function end(status, text) { if (!over) { over = true; done(status, text, x); } }
+          x.open(method, url, true);
+          x.timeout = within || 8000;
+          if (method === "POST") { x.setRequestHeader("Content-Type", "application/json"); x.setRequestHeader("X-VIT", "1"); }
+          x.onload = function () { end(x.status, x.responseText); };
+          x.onerror = x.ontimeout = x.onabort = function () { end(0, ""); };
+          x.send(body || null);
+        }
+        function offer() {
+          clearTimeout(offering);
+          if (token) return;
+          ask("POST", "/vit-tv/offer", JSON.stringify({ app: "gamefa-lg-web", id: id, name: "LG (مرورگر)", code: code }), function (s, t) {
+            if (token) return;
+            if (s === 200) {
+              try { token = JSON.parse(t).token || ""; } catch (e) { token = ""; }
+              if (token) { save("token", token); paired(); return; }
+            }
+            // (too many wrong codes were typed: a new one)
+            if (s === 429) newCode();
+            $("waitSay").textContent = s === 0 ? "برنامهٔ گیمفا جواب نمی‌دهد: آن را باز نگه دارید و ببینید گوشی و تلویزیون روی یک وای‌فای باشند." : s === 403 ? "کد نوشته‌شده درست نبود؛ همین کد را دوباره بنویسید." : "این صفحه را باز نگه دارید.";
+            offering = setTimeout(offer, 2000);
+          });
+        }
+        function paired() {
+          show("wait", false);
+          show("pick", true);
+          $("over").src = "/tv?t=" + encodeURIComponent(token);
+          watch();
+          var n = Number(load("hdmi"));
+          if (n) play(n); else { panel(true); focusOn(1); }
+        }
+        function forget(tell) {
+          if (tell && token) ask("GET", "/tv/forget?t=" + encodeURIComponent(token), null, function () {});
+          token = "";
+          save("token", "");
+          $("over").src = "about:blank";
+          stop();
+          show("wait", true);
+          clearTimeout(noPicture);
+          now = 0;
+          show("pick", false);
+          panel(true);
+          newCode();
+          offer();
+        }
+
+        // ---- the phone or computer: still there, and does it still know this TV?
+        var gone = 0, watching = 0;
+        function watch() {
+          clearTimeout(watching);
+          if (!token) return;
+          ask("GET", "/tv.json?h=&t=" + encodeURIComponent(token), null, function (s) {
+            if (!token) return;
+            if (s === 403) return forget(false);
+            gone = s === 200 ? 0 : gone + 1;
+            note(gone > 1 ? "برنامهٔ گیمفا جواب نمی‌دهد؛ آن را باز نگه دارید." : "");
+            watching = setTimeout(watch, gone ? 3000 : 10000);
+          });
+        }
+        var noteText = "";
+        function note(t) { noteText = t; $("note").textContent = t; show("note", !!t); }
+
+        // ---- the game: the HDMI input as a video in this page (LG's own kind of source)
+        var video = null, now = 0, waiting = 0, tries = 0, noPicture = 0;
+        function stop() {
+          clearTimeout(waiting);
+          var v = video;
+          video = null;
+          if (!v) return;
+          try { v.pause(); while (v.firstChild) v.removeChild(v.firstChild); v.load(); } catch (e) {}
+          if (v.parentNode) v.parentNode.removeChild(v);
+        }
+        function play(n, again) {
+          stop();
+          if (!again) clearTimeout(noPicture);
+          now = n;
+          save("hdmi", String(n));
+          if (!again) tries = 0;
+          var v = document.createElement("video"), s = document.createElement("source");
+          v.autoplay = true;
+          v.setAttribute("autoplay", "");
+          v.tabIndex = -1;
+          s.setAttribute("type", "service/webos-external");
+          s.setAttribute("src", "ext://hdmi:" + n);
+          v.appendChild(s);
+          v.addEventListener("playing", function () {
+            if (v !== video) return;
+            clearTimeout(noPicture);
+            tries = 0;
+            $("pickSay").textContent = "تصویر HDMI " + n + " باز است.";
+            panel(false);
+          });
+          // (a hiccup is not a stop: "stalled" and "waiting" come while the picture runs)
+          var failed = function () {
+            if (v !== video) return;
+            clearTimeout(waiting);
+            if (tries === 2) none(n);
+            waiting = setTimeout(function () { if (v === video) { tries++; play(n, true); } }, Math.min(20000, 3000 * (tries + 1)));
+          };
+          v.addEventListener("error", failed);
+          v.addEventListener("ended", failed);
+          s.addEventListener("error", failed);
+          $("stage").appendChild(v);
+          video = v;
+          try { v.load(); var p = v.play(); if (p && p["catch"]) p["catch"](function () {}); } catch (e) {}
+          if (!again) noPicture = setTimeout(function () { none(n); }, 9000);
+          voices();
+        }
+        // (tried again and again all the while: a console switched on later shows by itself)
+        function none(n) {
+            clearTimeout(noPicture);
+            if (n !== now || !video) return;
+            $("pickSay").textContent = "از HDMI " + n + " تصویری نیامد. کنسول روشن است؟ ورودی دیگری را امتحان کنید." + (isLg ? "" : " این مرورگر مال تلویزیون LG نیست و نمی‌تواند تصویر کنسول را نشان بدهد.");
+            panel(true);
+        }
+
+        // ---- the dub from the TV's speakers, when the player chose it in the app (the phone speaks when this cannot)
+        var speaking = null, asking = false, last = 0, mute = false;
+        function voices() {
+          if (asking || mute || !token || !video) return;
+          asking = true;
+          var x = new XMLHttpRequest();
+          x.open("GET", "/tv/voice?n=" + last + "&t=" + encodeURIComponent(token), true);
+          x.responseType = "blob";
+          x.timeout = 12000;
+          x.onload = function () {
+            asking = false;
+            if (x.status === 404) return (mute = true); // (an app without the TV's voices: it speaks itself)
+            if (x.status !== 200) return setTimeout(voices, x.status === 204 ? 0 : 5000);
+            last = Number(x.getResponseHeader("X-Voice")) || last;
+            say(x.response, Number(x.getResponseHeader("X-Speed")) || 1);
+          };
+          x.onerror = x.ontimeout = function () { asking = false; setTimeout(voices, 5000); };
+          x.send();
+        }
+        function say(blob, speed) {
+          var url = URL.createObjectURL(blob), a = new Audio(url), over = false;
+          function end(bad) {
+            if (over) return;
+            over = true;
+            speaking = null;
+            URL.revokeObjectURL(url);
+            // (this TV's browser cannot play a voice over the game: never asked for again, the phone speaks)
+            if (bad) mute = true; else voices();
+          }
+          speaking = a;
+          a.playbackRate = speed;
+          a.onended = function () { end(false); };
+          a.onerror = function () { end(true); };
+          var p = a.play();
+          if (p && p["catch"]) p["catch"](function () { end(true); });
+        }
+
+        // ---- the screen
+        var shown = true;
+        function panel(on) { shown = on; show("panel", on); if (on) setTimeout(function () { if (token) focusOn(now || 1); }, 0); }
+        function focusOn(n) { var b = $("hdmi" + n); if (b) b.focus(); }
+        function full() {
+          var e = document.documentElement, f = e.requestFullscreen || e.webkitRequestFullscreen;
+          try { var p = f && f.call(e); if (p && p["catch"]) p["catch"](function () {}); } catch (x) {}
+        }
+        for (var n = 1; n <= 4; n++) (function (n) {
+          var b = document.createElement("button");
+          b.id = "hdmi" + n;
+          b.className = "main";
+          b.textContent = "HDMI " + n;
+          b.onclick = function () { full(); $("pickSay").textContent = "در حال باز کردن HDMI " + n + " …"; play(n); };
+          $("inputs").appendChild(b);
+        })(n);
+        $("full").onclick = function () { full(); if (video) panel(false); };
+        $("forget").onclick = function () { save("hdmi", ""); forget(true); };
+        $("stage").onclick = function () { panel(true); };
+        document.addEventListener("keydown", function (e) {
+          var k = e.keyCode, d = k >= 49 && k <= 52 ? k - 48 : k >= 97 && k <= 100 ? k - 96 : 0;
+          if (d && token) { full(); play(d); e.preventDefault(); return; }
+          if (!shown) { if (k === 13) { panel(true); e.preventDefault(); } return; }
+          if (k >= 37 && k <= 40) {
+            var all = [].slice.call(document.querySelectorAll("#panel button")).filter(function (b) { return b.offsetParent; });
+            var i = all.indexOf(document.activeElement);
+            // (the inputs run left to right, the row under them right to left)
+            var ltr = i >= 0 && i < 4, step = k === 40 ? (i < 4 ? 4 - i : 0) : k === 38 ? (i >= 4 ? -i : 0) : (k === 39) === ltr ? 1 : -1;
+            var to = all[Math.max(0, Math.min(all.length - 1, i + step))];
+            if (to) to.focus();
+            e.preventDefault();
+          }
+        });
+
+        $("old").textContent = isLg && chrome && chrome < 79
+          ? "مرورگر این تلویزیون قدیمی است (مدل ۲۰۲۰ یا قبل‌تر) و شاید تصویر کنسول را نشان ندهد؛ برای این مدل‌ها برنامهٔ گیمفا را از داخل برنامهٔ گوشی روی تلویزیون نصب کنید."
+          : isLg ? "" : "این صفحه برای مرورگر تلویزیون LG است.";
+        window.gfLg = { play: play, state: function () { return { code: code, token: token, now: now, shown: shown, note: noteText, mute: mute, video: !!video }; } };
+        newCode();
+        if (token) paired(); else offer();
+      })();
+    </script>
+  </body>
+</html>

@@ -7,7 +7,7 @@
 //! When the graphics chip's decoder can't start (no decoder for the codec, no driver, no libva…)
 //! asking for it gives the CPU's, with the reason logged ([`open`]).
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
 mod vaapi;
 #[cfg(target_os = "macos")]
 mod vt;
@@ -106,12 +106,12 @@ fn open_hardware(h265: bool, _width: u32, _height: u32) -> Result<Box<dyn VideoD
     vt::Vt::new(h265, true).map(|d| Box::new(d) as Box<dyn VideoDecoder>)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "vaapi"))]
 fn open_hardware(h265: bool, _width: u32, _height: u32) -> Result<Box<dyn VideoDecoder>, String> {
     vaapi::open(h265)
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", feature = "vaapi"))))]
 fn open_hardware(_h265: bool, _width: u32, _height: u32) -> Result<Box<dyn VideoDecoder>, String> {
     Err("not on this system".into())
 }

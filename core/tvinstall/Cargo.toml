@@ -1,0 +1,28 @@
+[package]
+name = "gamefa-tvinstall"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Gamefa's app put on an LG, Samsung or Android TV from the phone or computer beside it, over the home network"
+
+[features]
+# a stand-in Samsung TV, for the tests
+mock-tv = ["easytizen-core/mock-tv"]
+
+[dependencies]
+# (Apache-2.0, volnalabs: the Samsung side: its debug port, signing, certificates; its sources unchanged, see vendor/easytizen-core)
+easytizen-core = { path = "vendor/easytizen-core" }
+base64 = "0.22"
+if-addrs = "0.15"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+russh = { version = "0.67", default-features = false, features = ["ring", "key-rsa", "key-ecdsa", "key-encryption", "kex-dh", "kex-ecdh", "cipher-aes-ctr", "cipher-aes-cbc", "cipher-aes-gcm", "hash-sha1"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+tokio = { version = "1", features = ["rt", "time", "net", "macros"] }
+ureq = "3"
+
+[dev-dependencies]
+tempfile = "3"
+

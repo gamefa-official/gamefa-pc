@@ -350,7 +350,9 @@
     pending = u;
     if (asked) closed = false;
     if (closed) return;
-    barText.textContent = u.ready
+    barText.textContent = u.back
+      ? "نسخهٔ اصلی گیمفا (" + u.version + ")" + (u.ready ? " دریافت شده؛ با «نصب» از نسخهٔ آزمایشی به آن برمی‌گردید." : " برای برگشت از نسخهٔ آزمایشی آماده است.")
+      : u.ready
       ? "نسخهٔ تازهٔ گیمفا (" + u.version + ") دانلود شده و آمادهٔ نصب است."
       : "نسخهٔ تازهٔ گیمفا (" + u.version + ") آمد.";
     barBtn.textContent = u.ready ? "نصب" : "دانلود و نصب";
@@ -493,7 +495,7 @@
   }).catch(() => {});
   auto.onchange = () => invoke("gamefa_set_auto", { on: auto.checked }).catch(() => {});
   // 0.2.68 (owner 2026-12-25): «نسخهٔ آزمایشی (بتا)», then checked at once: on, the beta comes; off, one downloaded and
-  // not installed yet goes (the bar with it)
+  // not installed yet goes (the bar with it), and everyone's version comes in place of an installed one
   const beta = document.getElementById("gamefa-beta");
   beta.onchange = async () => {
     beta.disabled = true;
@@ -916,7 +918,7 @@
     };
     if (s.stale) say("✗ یک بار به اینترنت وصل شوید", "#ec204b", "مدتی است وضعیت اشتراک شما از سرور گیمفا پرسیده نشده است. به اینترنت وصل شوید و «بررسی اشتراک» را بزنید.");
     else if (paid && s.newcomer && s.begun) say("آزمایش رایگان شما باز است ✓", "#1f9d55", "تا ساعت " + subHour(s.until) + " زیرنویس و دوبله کار می‌کند. برای بعد از آن اشتراک بخرید.");
-    else if (paid && s.newcomer) say(subHours(s.until) + " ساعت آزمایش رایگان دارید ✓", "#1f9d55", "زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن اشتراک بخرید.");
+    else if (paid && s.newcomer) say(subHours(s.until) + " ساعت آزمایش رایگان دارید ✓", "#1f9d55", "زمانش از اولین ورود شما بعد از نصب حساب می‌شود، چه بازی کنید چه نکنید. برای بعد از آن اشتراک بخرید.");
     else if (paid && s.trial) say("رسید شما در حال بررسی است ✓", "#1f9d55", "تا ساعت " + new Date(s.trial * 1000).toLocaleTimeString("fa-IR", { hour: "numeric", minute: "2-digit" }) + " (" + subDay(s.trial) + ") همه چیز باز است؛ بعد از تأیید، اشتراک خودش شروع می‌شود.");
     else if (paid) say("اشتراک شما فعال است ✓", "#1f9d55", "تا " + subDay(s.until) + " (" + Math.max(1, Math.ceil((s.until * 1000 - Date.now()) / 86400000)).toLocaleString("fa-IR") + " روز دیگر)؛ روی موبایل هم با همین حساب فعال است.");
     else if (s.free) say("ترجمه فعلاً برای همه رایگان است 🎉", "#1f9d55", "ترجمه بعداً برای مشترک‌ها خواهد بود. تا آن موقع بدون اشتراک از همهٔ امکانات استفاده کنید.");
@@ -1262,7 +1264,7 @@
     if (j.newcomer && j.newcomer.until * 1000 > Date.now()) {
       const free = elt("p", j.newcomer.start
         ? "آزمایش رایگان شما تا ساعت " + subHour(j.newcomer.until) + " باز است ✓ زیرنویس و دوبله کار می‌کند. برای بعد از آن، همین‌جا اشتراک بخرید."
-        : subHours(j.newcomer.until) + " ساعت آزمایش رایگان دارید ✓ زمانش از اولین ترجمه شروع می‌شود، نه از حالا. برای بعد از آن، همین‌جا اشتراک بخرید.");
+        : subHours(j.newcomer.until) + " ساعت آزمایش رایگان دارید ✓ زمانش از اولین ورود شما بعد از نصب حساب می‌شود، چه بازی کنید چه نکنید. برای بعد از آن، همین‌جا اشتراک بخرید.");
       free.style.cssText = "color:#1f9d55;font-weight:700";
       shop.append(free);
     }
