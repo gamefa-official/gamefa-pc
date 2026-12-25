@@ -517,12 +517,30 @@ impl Ocr {
     /// missed a line the other has, like a grey speaker's). Not sure: text still animating in —
     /// GTA VI's instructions start with a white glow around their outline that fades away.
     pub fn recognize_checked(&self, crop: &Crop) -> Result<(Vec<Word>, bool)> {
-        let (words, sure, first) = self.recognize_passes(crop)?;
+        let (words, sure, first) = self.recognize_passes(crop, false)?;
         Ok((with_speaker_name(words, &first), sure))
     }
 
+    /// As `recognize_checked`, for a game whose lines start with their speaker (Gamefa F244): a first pass that reads "Name: a
+    /// clean sentence" is enough. The second pass, half of it lost in the scenery ("Atreus: Youwatc!"), made it wait three times
+    /// as long. (it is still read the same twice before it is translated)
+    pub fn recognize_named(&self, crop: &Crop) -> Result<(Vec<Word>, bool)> {
+        let (words, sure, first) = self.recognize_passes(crop, true)?;
+        Ok((with_speaker_name(words, &first), sure))
+    }
+
+    /// The part above an area's own lines (`engine::read_stacked`): one look, and the other passes only when it saw words.
+    pub fn recognize_above(&self, crop: &Crop) -> Result<(Vec<Word>, bool)> {
+        let first = drop_junk(self.recognize_with(crop, Prep::Brightest)?);
+        let txt = first.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
+        if quality(&first).0 < 4 || !looks_like_words(&txt) {
+            return Ok((Vec::new(), true));
+        }
+        self.recognize_checked(crop)
+    }
+
     /// The reading taken, whether it is sure, and the first pass's reading (see `with_speaker_name`).
-    fn recognize_passes(&self, crop: &Crop) -> Result<(Vec<Word>, bool, Vec<Word>)> {
+    fn recognize_passes(&self, crop: &Crop, named: bool) -> Result<(Vec<Word>, bool, Vec<Word>)> {
         let first = drop_junk(self.recognize_with(crop, Prep::Brightest)?);
         if self.one_pass {
             return Ok((first.clone(), true, first));
@@ -541,7 +559,7 @@ impl Ocr {
         // can beat a junky but useful read such as "gussian FaiLedj" for the Pricedown title)
         let txt = |w: &[Word]| w.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
         // the two readings disagree, or the one taken looks wrong ("to aim uold", "aim7ät")
-        let unsure = !agree(&txt(&first), &txt(&second));
+        let unsure = !agree(&txt(&first), &txt(&second)) && !(named && clean_named(&first));
         let (t1, t2) = (txt(&first), txt(&second));
         // (the first read nothing, the second read words: a rough reading of what's there beats nothing —
         // white letters over sunlit gravel, "Drive t0'the prisgn": as nothing, the line on screen went and
@@ -613,6 +631,13 @@ fn split_glued(w: &str) -> String {
         }
     }
     w.to_string()
+}
+
+/// "Name: a sentence", every word of it read cleanly.
+fn clean_named(words: &[Word]) -> bool {
+    let (good, bad) = quality(words);
+    let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    good >= 10 && bad == 0 && name_words(words).is_some_and(|(n, ..)| words.len() > n) && looks_like_words(&text) && !words_out_of_order(words)
 }
 
 /// GTA VI's speaker names ("Dobbs: Not to be annoying…"): a pale colour that only the first pass
@@ -3549,5 +3574,68 @@ mod named_rows_tests {
         // two lines, the second starting at the left with the first
         assert_eq!(read(&[(0.306, 0.691, 0.861, "Mills: Every person who has believed they were smarter than I am is no"), (0.306, 0.562, 0.892, "longer alive. And I've never had to pull a trigger.")]).0, "Mills: Every person who has believed they were smarter than I am is no longer alive. And I've never had to pull a trigger.");
         assert_eq!(read(&[(0.44, 0.56, 0.891, "Carter: GO! GO!")]).0, "Carter: GO! GO!");
+    }
+}
+
+/// Gamefa F244 (the owner's film F222, God of War: "the subtitle comes late, or not at all").
+#[cfg(test)]
+mod f244_scenery_above_the_line {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    /// A reader that says what it is told, one answer for each look (the last again after that).
+    struct Script(Arc<Mutex<(usize, Vec<&'static str>)>>);
+    impl TextEngine for Script {
+        fn read(&self, _: &[u8], w: u32, h: u32) -> Result<Vec<RawWord>> {
+            let mut s = self.0.lock().unwrap();
+            let t = s.1.get(s.0).copied().unwrap_or("");
+            s.0 += 1;
+            let (w, h) = (w as f64, h as f64);
+            let mut x = w * 0.3;
+            Ok(t.split_whitespace()
+                .map(|t| {
+                    let ww = t.chars().count() as f64 * w * 0.012;
+                    x += ww + w * 0.01;
+                    RawWord { line: 0, text: t.into(), x: x - ww - w * 0.01, y: h * 0.45, w: ww, h: h * 0.22 }
+                })
+                .collect())
+        }
+    }
+    fn read(quick: bool, looks: &[&'static str]) -> (String, bool, usize) {
+        let said = Arc::new(Mutex::new((0, looks.to_vec())));
+        let ocr = Ocr::with_engine(Box::new(Script(said.clone())));
+        let (fw, fh) = (640u32, 360u32);
+        let base = crate::config::builtin_profile("gowr").unwrap().areas.remove(0);
+        let grown = crate::config::stack_grown(&base, true);
+        let (_, words, sure) = crate::engine::read_stacked(&ocr, &vec![90u8; (fw * fh * 4) as usize], fw, fh, &base, &grown, quick);
+        let n = said.lock().unwrap().0;
+        (words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" "), sure, n)
+    }
+
+    #[test]
+    fn a_clean_line_is_sure_whatever_the_wall_above_reads_as() {
+        // the line read the same twice, then the runes above it
+        let (text, sure, looks) = read(true, &["Atreus: You watching?", "Atreus: You watching?", "1 X 4"]);
+        assert_eq!((text.as_str(), sure), ("Atreus: You watching?", true));
+        assert_eq!(looks, 3, "one look at the wall is enough");
+        // the second pass lost half of it: the first is enough, and no third pass
+        let (text, sure, looks) = read(true, &["Atreus: You watching?", "Atreus: Youwatc!", "1 X 4"]);
+        assert_eq!((text.as_str(), sure, looks), ("Atreus: You watching?", true, 3));
+    }
+
+    #[test]
+    fn an_unclean_reading_still_waits() {
+        // no name in front, and the two passes do not agree
+        let (_, sure, _) = read(true, &["tix myeleg wold", "Hold to aim", ""]);
+        assert!(!sure);
+        // GTA VI's own reading as it was: the second pass counts there
+        let (_, sure, _) = read(false, &["Atreus: You watching?", "Atreus: Youwatc!", ""]);
+        assert!(!sure);
+    }
+
+    #[test]
+    fn a_line_really_above_is_still_read() {
+        let (text, _, _) = read(true, &["and then we go home.", "and then we go home.", "Mimir: Wait for the boy", "Mimir: Wait for the boy", "Mimir: Wait for the boy"]);
+        assert!(text.contains("home.") && text.contains("Mimir:"), "{text}");
     }
 }

@@ -1016,7 +1016,12 @@ static AREA_ROUND: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// Parts overlap by OV (more than a line's height): a line across a border is taken from the part its
 /// middle is in, where it's whole. Words come back in the whole height's pixels, with its crop (the
 /// colours, icons and boxes are looked for there).
-pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate::config::Area, grown: &crate::config::Area) -> (Option<Crop>, Vec<ocr::Word>, bool) {
+///
+/// Gamefa F244 (God of War's walls of runes, the owner's film F222): the band above is scenery far more often than text, and
+/// what is read in it by mistake made the whole reading "not sure" — a line read well the first time waited three times as
+/// long, and a short one was gone before its translation. The band's reading counts only when words of it are part of the
+/// lines; and in the games whose area holds every line (`quick_above`, all but GTA VI) one look tells whether text is there.
+pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate::config::Area, grown: &crate::config::Area, quick_above: bool) -> (Option<Crop>, Vec<ocr::Word>, bool) {
     const OV: f64 = 0.04;
     const BAND: f64 = 0.125; // (three of GTA VI's lines: 44 px apart at 1080p)
     let crop = Crop::from_frame(rgba, fw, fh, grown.x, grown.y, grown.w, grown.h);
@@ -1026,13 +1031,22 @@ pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate:
     let mid = |w: &ocr::Word| w.rect.1 + w.rect.3 / 2;
     let shift = |w: ocr::Word, dy: u32, line: u32| ocr::Word { rect: (w.rect.0, w.rect.1 + dy, w.rect.2, w.rect.3), line: w.line + line, ..w };
     let (mut words, mut sure) = (Vec::new(), true);
+    let mut unsure_above: Vec<u32> = Vec::new();
     // (the part read last: its top, as a fraction of the picture and in the whole height's pixels)
     let mut top = base.y.max(grown.y);
     for n in 0u32.. {
         let (y, h) = if n == 0 { (top, grown.y + grown.h - top) } else { ((top - BAND).max(grown.y), (top - (top - BAND).max(grown.y)) + OV) };
         let Some(part) = Crop::from_frame(rgba, fw, fh, grown.x, y, grown.w, h) else { break };
-        let (got, ok) = ocr.recognize_checked(&part).unwrap_or((Vec::new(), true));
-        sure &= ok;
+        let (got, ok) = match (quick_above, n) {
+            (true, 0) => ocr.recognize_named(&part),
+            (true, _) => ocr.recognize_above(&part),
+            _ => ocr.recognize_checked(&part),
+        }.unwrap_or((Vec::new(), true));
+        if n == 0 {
+            sure = ok;
+        } else if !ok {
+            unsure_above.push(n);
+        }
         let dy = row(y).saturating_sub(row(grown.y));
         let border = row(top).saturating_sub(row(grown.y)); // (the top of the part below, in the whole height)
         if n > 0 {
@@ -1065,6 +1079,9 @@ pub fn read_stacked(ocr: &ocr::Ocr, rgba: &[u8], fw: u32, fh: u32, base: &crate:
         if stack.is_empty() || highest - part_top >= 3.0 * lh {
             break;
         }
+    }
+    if !unsure_above.is_empty() {
+        sure &= !ocr::bottom_stack(&words, gh).iter().any(|w| unsure_above.contains(&(w.line / 10_000)));
     }
     (crop, words, sure)
 }
@@ -2902,7 +2919,7 @@ impl Reader {
                         match crop.as_ref().map(|cr| st.steady.check(cr, now)) {
                             Some(crate::steady::Now::Same(words)) => (crop, words, true),
                             _ => {
-                                let (crop, words, sure) = read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area);
+                                let (crop, words, sure) = read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area, c.game() != "gta6");
                                 match crop.as_ref().and_then(|cr| st.steady.read(ocr.pages(), cr, fh, mid, &words, now)) {
                                     Some(fine) => (crop, fine, true),
                                     None => (crop, words, sure),
@@ -2934,7 +2951,7 @@ impl Reader {
                                         (crop, words, true)
                                     }
                                     None => {
-                                        read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area)
+                                        read_stacked(ocr, &frame.rgba, fw, fh, area_cfg, area, c.game() != "gta6")
                                     }
                                 };
                                 keep_read(&area.id, &frame.rgba, fw, fh, area, &words, sure);
