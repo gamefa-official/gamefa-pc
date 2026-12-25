@@ -238,6 +238,27 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
     }
 }
 
+/// Gamefa PC 0.2.74 (owner 2026-12-25: "the member must be able to see their own receipt, with a button on the subscription page"):
+/// the picture of this member's payment `id`, for the page's <img> (gtr 0.76.9 gives it to the one who sent it only).
+pub fn sub_receipt(token: &str, id: i64) -> Result<String, String> {
+    use base64::Engine as _;
+    let r = reqwest::blocking::Client::new()
+        .get(format!("{}/sub?pic={id}&key={}", vi_translator_core::gamefa_net::base(), token.trim()))
+        .timeout(Duration::from_secs(60))
+        .send()
+        .map_err(|_| {
+            vi_translator_core::gamefa_net::failed();
+            "به سرور گیمفا وصل نشد؛ اینترنت را بررسی کنید.".to_string()
+        })?;
+    let code = r.status().as_u16();
+    let mime = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if code != 200 || !mime.starts_with("image/") {
+        return Err(if code == 404 { "عکس این رسید پیدا نشد.".into() } else { format!("عکس رسید نیامد (کد {code})؛ دوباره امتحان کنید.") });
+    }
+    let b = r.bytes().map_err(|_| "عکس رسید کامل نیامد؛ دوباره امتحان کنید.".to_string())?;
+    Ok(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&b)))
+}
+
 /// Gamefa PC 0.2.67 (F219: "a member who is logged in, why does it say log in?"): the server's word that this login has ended
 /// (another computer took its place; gtr 0.74.0 says why); None: it said nothing of the kind (the CDN's own 403 page too).
 pub fn gone_text(code: u16, j: &serde_json::Value) -> Option<String> {

@@ -1240,6 +1240,37 @@
     return [p];
   };
   const pay = { plan: "m12", to: 0, way: "", file: null, id: "", card: "", busy: false };
+  // 0.2.74 (owner 2026-12-25: "the member must be able to see their own receipt, with a button on the subscription page"): the picture
+  // under the button; pressed again it goes
+  function seeReceipt(p) {
+    const box = elt("div");
+    const b = elt("button", "دیدن رسید", "gamefa-btn gamefa-btn-tiny");
+    const out = elt("div");
+    b.onclick = async () => {
+      if (out.firstChild) {
+        out.innerHTML = "";
+        b.textContent = "دیدن رسید";
+        return;
+      }
+      b.disabled = true;
+      b.textContent = "در حال گرفتن عکس…";
+      try {
+        const i = elt("img");
+        i.alt = "رسید";
+        i.style.cssText = "display:block;max-width:min(100%,420px);border-radius:10px;margin-top:8px";
+        i.src = await invoke("gamefa_sub_receipt", { id: p.id });
+        await i.decode().catch(() => Promise.reject("عکس این رسید روی این کامپیوتر باز نمی‌شود."));
+        out.append(i);
+        b.textContent = "بستن رسید";
+      } catch (e) {
+        out.append(elt("p", String(e), "small"));
+        b.textContent = "بستن";
+      }
+      b.disabled = false;
+    };
+    box.append(b, out);
+    return box;
+  }
   function shopDraw(j, said) {
     shop.innerHTML = "";
     shop.hidden = !!j.closed;
@@ -1267,7 +1298,8 @@
         l.append(elt("span", what, "muted"), elt("b", v));
         t.append(l);
       }
-      shop.append(t, ...tgHelp(j), elt("p", "با همین حساب روی یک موبایل، یک کامپیوتر و یک تلویزیون (برنامهٔ گیمفا بدون گوشی) کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
+      const seen = (j.pays || []).find((p) => p.pic);
+      shop.append(t, ...(seen ? [seeReceipt(seen)] : []), ...tgHelp(j), elt("p", "با همین حساب روی یک موبایل، یک کامپیوتر و یک تلویزیون (برنامهٔ گیمفا بدون گوشی) کار می‌کند. بعد از پایان اشتراک، خرید دوباره همین‌جا باز می‌شود.", "muted small"));
       return;
     }
     const msg = elt("p", said || "", "small");
@@ -1488,7 +1520,7 @@
     if (j.pays?.length) {
       const l = elt("details");
       l.append(elt("summary", "پرداخت‌های من"));
-      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + faMoney(p.price) + " تومان · " + p.text + (p.why ? ": " + p.why : ""), "small"));
+      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + faMoney(p.price) + " تومان · " + p.text + (p.why ? ": " + p.why : ""), "small"), ...(p.pic ? [seeReceipt(p)] : []));
       shop.append(l);
     }
     const again = elt("button", "تازه کردن", "gamefa-btn gamefa-btn-tiny");
