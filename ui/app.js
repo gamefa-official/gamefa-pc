@@ -178,6 +178,7 @@ function drawGames() {
   // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
   // (0.2.62: the same menu in «منبع ترجمه» too; 0.2.66: and over the four sources, where the game is started)
   for (const id of ["gf-games", "gf-games2", "gf-games3"]) drawGameBox($(id));
+  drawOwn();
 }
 function drawGameBox(box) {
   if (!box) return;

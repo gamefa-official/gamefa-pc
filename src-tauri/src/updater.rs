@@ -120,6 +120,9 @@ pub fn check(data: &Path) -> Result<Option<Update>> {
     }
     let name = if cfg!(target_os = "macos") { "mac" } else { "pc" };
     let Some(all) = read_offer(&format!("{name}.json"))? else { return Ok(None) }; // nothing published yet
+    if let Some(v) = all["version"].as_str() {
+        let _ = std::fs::write(data.join("public-version"), format!("{} {v}", crate::GAMEFA_VERSION.trim()));
+    }
     // (the beta's file not read: everyone's version, as if there were no beta)
     let beta = if crate::gamefa::beta(data) { read_offer(&format!("{name}-beta.json")).ok().flatten() } else { None };
     let j = offered(all, beta);
@@ -137,6 +140,22 @@ pub fn check(data: &Path) -> Result<Option<Update>> {
         }
     }
     Ok(gamefa_newer(&j, cur))
+}
+
+/// The version that asked last, and everyone's version as the server named it then.
+fn heard(data: &Path) -> (String, String) {
+    let s = std::fs::read_to_string(data.join("public-version")).unwrap_or_default();
+    let mut it = s.split_whitespace().map(str::to_string);
+    (it.next().unwrap_or_default(), it.next().unwrap_or_default())
+}
+
+/// 0.2.70 (owner 2026-12-25: "the version's number under Gamefa: if it is a beta, write so beside it"): this version is
+/// newer than everyone's. The same file is later everyone's: the word then goes by itself. What an older version had
+/// heard says nothing about this one.
+pub fn is_beta(data: &Path) -> bool {
+    let (by, all) = heard(data);
+    let cur = crate::GAMEFA_VERSION.trim();
+    !crate::TEST && by == cur && goes_back(&all, cur)
 }
 
 /// `v` is older than `cur`, this one: a beta left for everyone's version.
@@ -399,8 +418,10 @@ pub fn run_gamefa(app: AppHandle, cfg: Arc<Mutex<Config>>, found: Arc<Mutex<Opti
             let (t, named) = last_check(&data);
             let pending = parse_version(&named).zip(parse_version(crate::GAMEFA_VERSION.trim())).is_some_and(|(a, b)| a > b)
                 && ready(&data).is_none();
-            if now_secs().saturating_sub(t) >= GAMEFA_EVERY.as_secs() || pending {
+            let first = heard(&data).0 != crate::GAMEFA_VERSION.trim(); // (just installed)
+            if now_secs().saturating_sub(t) >= GAMEFA_EVERY.as_secs() || pending || first {
                 if let Ok(r) = check(&data) {
+                    let _ = app.emit("gamefa-beta-version", is_beta(&data));
                     let v = r.as_ref().map(|u| u.version.clone()).unwrap_or_default();
                     let _ = std::fs::write(data.join("update-checked"), format!("{} {}", now_secs(), v));
                     *found.lock().unwrap() = r.clone(); // (none: what was offered before was taken back)
@@ -561,6 +582,24 @@ mod tests {
         assert!(f("99.0.0").exists());
         drop_withdrawn(&data, "98.0.0");
         assert!(ready(&data).is_none(), "taken back: gone");
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// owner 2026-12-25: "the version's number under Gamefa: if it is a beta, write so beside it"
+    #[test]
+    fn a_beta_says_so() {
+        let cur = crate::GAMEFA_VERSION.trim();
+        let data = std::env::temp_dir().join(format!("gf-says-{}", std::process::id()));
+        std::fs::create_dir_all(&data).unwrap();
+        assert!(!is_beta(&data), "not asked yet");
+        let is = |s: String| {
+            std::fs::write(data.join("public-version"), s).unwrap();
+            is_beta(&data)
+        };
+        assert_eq!(is(format!("{cur} 0.0.1")), !crate::TEST);
+        assert!(!is(format!("{cur} {cur}")), "everyone's now");
+        assert!(!is(format!("{cur} 99.0.0")));
+        assert!(!is("0.0.2 0.0.1".into()), "an older version's answer");
         let _ = std::fs::remove_dir_all(data);
     }
 

@@ -294,7 +294,9 @@
     said.push(me);
     // (0.2.46, owner 2026-12-22: Resident Evil...): the other games' lines are said without a name too (gtr 0.56.0)
     const other = typeof profileGame === "function" && profileGame() !== "gta6";
+    // (0.2.70: GTA VI's warning does not stay for the game chosen after it)
     if (!other) countNames(en, named);
+    else if (noNames) { noNames = false; plain = withName = 0; draw(); }
     const plain1 = !named && (!other || languageTag(en));
     // (0.2.9, owner 2026-12-06: "the locals' voices not dubbed at all"): "Local:" / "Locals:" said only for whoever
     // turned them on (0.2.53)

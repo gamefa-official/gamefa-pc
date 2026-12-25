@@ -488,6 +488,11 @@
     b.disabled = false;
   };
   listen("gamefa-update", (e) => showUpdate(e.payload));
+  // 0.2.70 (owner 2026-12-25): «بتا» beside the version's number, while it is newer than everyone's
+  const betaWord = (on) => document.querySelectorAll(".gf-beta-word").forEach((s) => { s.hidden = !on; });
+  const askBetaWord = () => invoke("gamefa_is_beta").then(betaWord).catch(() => {});
+  listen("gamefa-beta-version", (e) => betaWord(e.payload));
+  askBetaWord();
   invoke("gamefa_update_status").then((u) => {
     auto.checked = u.auto !== false;
     beta.checked = u.beta === true;
@@ -502,6 +507,7 @@
     await invoke("gamefa_set_beta", { on: beta.checked }).catch(() => {});
     pending = null;
     await checkNow();
+    askBetaWord();
     beta.disabled = false;
   };
   invoke("gamefa_is_test").then((t) => { if (t) document.getElementById("gamefa-beta-row").style.display = "none"; }).catch(() => {});

@@ -46,6 +46,13 @@
     .gf-src-tabs { display: flex; gap: 6px; direction: rtl; margin: 0 0 14px; padding: 4px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); }
     .gf-src-tabs button { flex: 1; white-space: nowrap; font-size: 13px; padding: 9px 4px; border-radius: 9px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: bold; cursor: pointer; }
     .gf-reset-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; direction: rtl; margin: -6px 0 14px; }
+    .gf-own { margin: 8px 0 10px; border: 1px solid var(--line, #0003); border-radius: 10px; padding: 0 12px; background: rgba(127,127,127,.07); }
+    .gf-own > summary { cursor: pointer; font-weight: bold; padding: 9px 0; }
+    .gf-own p { margin: 2px 0 8px; }
+    .gf-own .row { gap: 8px; flex-wrap: wrap; padding-bottom: 10px; }
+    [data-gta][hidden] { display: none !important; }
+    /* 0.2.70 (owner 2026-12-25: "the history, send and the Telegram group: the buttons of one size") */
+    #gamefa-support-send, #gamefa-support-history-btn, #gamefa-telegram { width: min(100%, 300px); box-sizing: border-box; flex: none; }
     .gf-adv > summary { cursor: pointer; font-weight: bold; padding: 8px 0; }
     .gf-adv[open] > summary { margin-bottom: 4px; }
     .gf-src-tabs button.on { background: #ec204b; color: #fff; }
@@ -229,7 +236,7 @@
       <div class="hd-start">
         <div class="brand">
           <img class="logo" src="logo.png" alt="" />
-          <div class="brand-text"><span class="name">گیمفا</span><span class="gamefa-ver-row"><span id="app-version" class="version"></span></span></div>
+          <div class="brand-text"><span class="name">گیمفا</span><span class="gamefa-ver-row"><span id="app-version" class="version"></span><span class="version gf-beta-word" hidden>بتا</span></span></div>
         </div>
         <div class="modes" role="tablist">
           <button data-mode="setup" role="tab"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span data-i18n>Setup</span></button>
@@ -331,6 +338,7 @@
           <!-- (owner 2026-12-24: the warning above the list) -->
           <p class="gf-games-warn">همان بازی‌ای را انتخاب کنید که الان بازی می‌کنید؛ اگر بازی اشتباه انتخاب شود، ترجمه و دوبله اشتباه می‌آید.</p>
           <select id="gf-games" dir="ltr"></select>
+          <details class="gf-own"></details>
         </div>
         <div class="glance">
           <div class="glance-icon"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div>
@@ -383,7 +391,7 @@
         <div class="rail-group" id="rail-profile">
           <button data-tab="profile"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4"/><circle cx="16" cy="11" r="1"/><circle cx="18" cy="14" r="1"/></svg><span data-i18n>Game profile</span></button>
           <button data-tab="areas"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5" stroke-dasharray="3 2"/><rect x="13" y="13" width="8" height="8" rx="1.5" stroke-dasharray="3 2"/></svg><span data-i18n>Read areas</span></button>
-          <button data-tab="pages"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h6M7 16h10"/></svg><span data-i18n>Game pages</span></button>
+          <button data-tab="pages" data-gta><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 13h6M7 16h10"/></svg><span data-i18n>Game pages</span></button>
         </div>
         <!-- the tools for developing the app: development builds, or a release with developer mode on
              (Ctrl+Shift+Alt+D) -->
@@ -404,6 +412,7 @@
             <label class="k" for="gf-games3">بازی شما <span id="gf-games3-n" class="gf-games-n"></span></label>
             <p class="gf-games-warn">پیش از شروع، همان بازی‌ای را انتخاب کنید که الان بازی می‌کنید؛ اگر بازی اشتباه انتخاب شود، ترجمه و دوبله اشتباه می‌آید.</p>
             <select id="gf-games3" dir="ltr"></select>
+          <details class="gf-own"></details>
           </div>
           <!-- Gamefa (owner 2026-11-22): PS5 Remote Play with the second account, without Sony's sign-in, as the Android app -->
           <div class="gamefa-box" id="gamefa-ps5" data-gfsrc="ps5">
@@ -553,6 +562,7 @@
             <!-- 0.2.62 (owner 2026-12-24): the games' menu here too: the choice below is of this game -->
             <label class="k" for="gf-games2" style="display:block;font-weight:bold;margin-bottom:6px">بازی شما</label>
             <select id="gf-games2" dir="ltr" style="height:46px;font-size:14px;font-weight:bold;border:2px solid #ec204b;margin-bottom:10px"></select>
+            <details class="gf-own"></details>
             <div class="gf-apps" id="gamefa-source">
               <button data-off="0">آنلاین<span>بسته روی کامپیوتر، و جملهٔ تازه از سرور گیمفا (پیشنهادی)</span></button>
               <button data-off="1">آفلاین<span>بستهٔ روی کامپیوتر؛ جملهٔ تازه اگر اینترنت باشد از سرور</span></button>
@@ -578,7 +588,7 @@
               <span id="gamefa-dub-vol-n" class="muted small"></span>
               <button id="gamefa-dub-test" class="gamefa-btn gamefa-btn-tiny">آزمایش صدا</button>
             </div>
-            <details class="gf-adv" id="gamefa-dub-more">
+            <details class="gf-adv" id="gamefa-dub-more" data-gta>
               <summary>دوبلهٔ بیشتر (سلیقه‌ای)</summary>
               <p class="muted small">پیش‌فرض: فقط شخصیت‌های داستان. اگر دوست دارید، این‌ها را هم روشن کنید؛ هر وقت شخصیتی از داستان حرف بزند، نوبت با اوست.</p>
               <label class="gamefa-toggle"><input type="checkbox" id="gamefa-dub-street" /> <b>مردم خیابان</b></label>
@@ -588,7 +598,7 @@
               <label class="gamefa-toggle"><input type="checkbox" id="gamefa-dub-texts" /> <b>پیامک‌ها، هدف مأموریت و راهنمای بازی</b></label>
               <p class="muted small">با همان صدای ثابت خوانده می‌شوند؛ فقط آن‌هایی که ترجمه‌شان در «ناحیه‌های خواندن» روشن است.</p>
             </details>
-            <p class="muted small">پیش‌فرض: فقط جمله‌هایی که نام گوینده دارند دوبله می‌شوند (هر شخصیت یک صدا): در بازی <b>Settings › Language › Speaker Names</b> را روشن کنید. صدای انگلیسی بازی را کم کنید (Settings › Audio › Dialogue). دوبله از سرور گیمفا است و اینترنت لازم دارد؛ صدای جمله‌های بعدی از قبل روی کامپیوتر گرفته می‌شود تا بی‌درنگ پخش شود.</p>
+            <p class="muted small"><span id="gamefa-dub-how"></span> <span data-gta>در بازی <b>Settings › Language › Speaker Names</b> را روشن کنید و صدای انگلیسی بازی را کم کنید (Settings › Audio › Dialogue).</span> دوبله از سرور گیمفا است و اینترنت لازم دارد؛ صدای جمله‌های بعدی از قبل روی کامپیوتر گرفته می‌شود تا بی‌درنگ پخش شود.</p>
             <p class="small" id="gamefa-dub-state"></p>
           </div>
 
@@ -753,7 +763,7 @@
             <button type="button" class="gf-gtab" data-gtab="help">راهنماها<small>شروع، PS5، دسته و رفع مشکل</small></button>
           </div>
           <div class="gf-about gf-in-app">
-            <p><b>گیمفا برای ویندوز</b> · نسخهٔ <b dir="ltr" id="gamefa-about-ver"></b></p>
+            <p><b>گیمفا برای ویندوز</b> · نسخهٔ <b dir="ltr" id="gamefa-about-ver"></b><span class="gf-beta-word" hidden> (بتا)</span></p>
             <p class="muted small">زیرنویس و دوبلهٔ فارسی بازی‌ها. برای به‌روزرسانی، پیام به پشتیبانی، اشتراک و تغییرات هر نسخه، بخش‌های زیر را باز کنید.</p>
           </div>
           <p class="gf-guide-lead gf-in-help">روی هر بخش بزنید تا باز شود. مشکل دارید؟ اول <b>«سؤال‌های متداول»</b>. بار اول از <b>«شروع سریع»</b> شروع کنید.</p>
@@ -1106,7 +1116,7 @@
             <summary><span class="gf-ico">📨</span><b>پشتیبانی</b> <span id="gamefa-support-badge" class="gf-badge" hidden>1</span><small>پیام به پشتیبانی و جواب‌ها</small></summary>
             <div class="gf-body">
               <div class="gamefa-box" id="gamefa-support">
-                <p class="muted small">مشکل یا سؤالتان را بنویسید. جواب پشتیبانی در همین‌جا می‌آید و بالای برنامه هم به شما خبر داده می‌شود.</p>
+                <p class="muted small">مشکل یا سؤالتان را بنویسید. جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید؛ جواب تازه را بالای برنامه هم خبر می‌دهیم.</p>
                 <textarea id="gamefa-support-text" dir="rtl" placeholder="مثلاً: بعد از «شروع بازی» زیرنویس فارسی نمی‌آید…"></textarea>
                 <!-- Gamefa PC 0.2.24 (owner 2026-12-17): pictures and videos of the problem -->
                 <div class="row" style="margin-top:8px"><button id="gamefa-attach-add" class="gamefa-btn gamefa-btn-mid">📎 افزودن عکس یا ویدیو</button><input id="gamefa-attach-file" type="file" accept="image/*,video/*,.mkv" multiple hidden></div>
@@ -1166,6 +1176,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0270"><b dir="ltr">0.2.70</b><ul><li>اگر نسخه‌ای که نصب دارید آزمایشی باشد، کنار شمارهٔ نسخه (زیر نام گیمفا) «بتا» نوشته می‌شود.</li><li>هر بازی منوی خودش را دارد: وقتی بازی را انتخاب می‌کنید، زیر نام بازی «تنظیمات» آن باز می‌شود و می‌بینید در آن بازی چه چیزهایی فارسی می‌شود، دوبله‌اش چطور است و چه چیزی باید در خود بازی روشن باشد. گزینه‌های مخصوص GTA VI (پیامک‌ها، مردم خیابان، منوها) فقط با GTA VI دیده می‌شوند.</li><li>«پشتیبانی»: نوشته شده که جواب‌ها را کجا ببینید، و دکمه‌ها هم‌اندازه شدند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0269"><b dir="ltr">0.2.69</b><ul><li>گیمفا روی تلویزیون، از همین کامپیوتر: «نمایش روی» › «گرفتن گیمفا روی تلویزیون». LG در مرورگر خود تلویزیون (بدون نصب)، و نصب روی LG، سامسونگ و Android TV از همین‌جا، با توضیح قدم به قدم. این راه‌ها آزمایشی‌اند.</li><li>«نسخهٔ آزمایشی (بتا)»: اگر خاموشش کنید، می‌توانید به آخرین نسخهٔ عمومی برگردید.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0268"><b dir="ltr">0.2.68</b><ul><li>Xbox: اگر کامپیوتر در شبکهٔ شما به سرور مایکروسافت نرسد (کد ورود نمی‌آید، یا فهرست کنسول‌ها خالی می‌ماند)، برنامه خودش از راه دوم وصل می‌شود؛ لازم نیست چیزی تنظیم کنید. رمز و کد شما فقط بین کامپیوتر و مایکروسافت می‌ماند.</li><li>«نسخهٔ آزمایشی (بتا)» در «به‌روزرسانی»: اگر روشنش کنید، کارهای تازه را زودتر از بقیه می‌گیرید و امتحان می‌کنید. از اول خاموش است.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0267"><b dir="ltr">0.2.67</b><ul><li>«اشتراک»: اگر با همین حساب روی کامپیوتر دیگری وارد شده باشید، برنامه حالا همین را می‌گوید و دکمهٔ «ورود دوباره» دارد؛ قبلاً فقط می‌نوشت «وارد شوید».</li></ul></div>
@@ -1383,6 +1394,7 @@
     <script src="i18n/pt-BR.js"></script>
     <script src="common.js"></script>
     <script src="snapshot.js"></script>
+    <script src="gamefa-games.js"></script>
     <script src="app.js"></script>
     <script src="gamefa.js"></script>
     <script src="gamefa-dub.js"></script>
