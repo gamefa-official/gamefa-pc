@@ -4215,21 +4215,28 @@ fn read_papers(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc:
         let cut = |(x, y, w, h): (f64, f64, f64, f64)| Crop::from_frame(&f.rgba, fw, fh, x, y, w, h).map(|crop| (crop, (x * fw as f64) as u32, (y * fh as f64) as u32));
         let (row, page) = match (witcher, panel) {
             (false, _) => (cut(pp::ROW), cut(pp::PAGE)),
-            (true, true) => (None, cut(crate::witcher::PAGE)),
+            (true, true) => (cut(crate::witcher::ANSWERS), cut(crate::witcher::PAGE)),
             (true, false) => (None, cut(crate::witcher::ANSWERS)),
         };
         let read = move |ocr: &Ocr| {
             if witcher {
-                let (crop, ox, oy) = page.as_ref()?;
-                let mut words = ocr.recognize_checked(crop).ok()?.0;
+                let words = |at: &Option<(Crop, u32, u32)>, answers: bool| {
+                    let (crop, ox, oy) = at.as_ref()?;
+                    let mut words = ocr.recognize_checked(crop).ok()?.0;
+                    if answers {
+                        ocr::only_yellow(crop, &mut words);
+                    }
+                    for w in words.iter_mut() {
+                        w.rect.0 += ox;
+                        w.rect.1 += oy;
+                    }
+                    Some(words)
+                };
                 if !panel {
-                    ocr::keep_yellow(Some(crop), &mut words, true);
+                    return crate::witcher::answers(words(&page, true)?, fw, fh);
                 }
-                for w in words.iter_mut() {
-                    w.rect.0 += ox;
-                    w.rect.1 += oy;
-                }
-                return if panel { crate::witcher::page(words, fw, fh) } else { crate::witcher::answers(words, fw, fh) };
+                // (F257: a dark picture that is no page: a talk at night, its answers looked for where they are written)
+                return crate::witcher::page(words(&page, false)?, fw, fh).or_else(|| crate::witcher::answers(words(&row, true)?, fw, fh));
             }
             let words = |x: f64, _: f64, _: f64, _: f64| {
                 let (crop, ox, oy) = if x == pp::ROW.0 { row.as_ref()? } else { page.as_ref()? };
@@ -4259,6 +4266,12 @@ fn read_papers(ctx: &Context, c: &Config, f: &FrameData, ocr: &Ocr, jobs: &mpsc:
         d.forget_read();
     }
     d.come(now);
+    if due {
+        // (F257: in a support report's "Core perf": what was found there and read)
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let read: String = d.blocks.iter().map(|b| b.cells.join(" ")).collect::<Vec<_>>().join(" / ").chars().take(300).collect();
+        ctx.live.last_read.lock().unwrap_or_else(|e| e.into_inner()).insert("papers".into(), serde_json::json!({ "read": read, "kept": format!("{:?}", d.kind), "page": d.panel, "at": at }));
+    }
     let kind = d.kind?;
     let late = d.read_at.is_some_and(|t| now.saturating_duration_since(t) >= crate::doctext::WAIT);
     let (items, missing) = blocks_in_persian(ctx, &d.blocks, f.h, jobs, seq, asked);

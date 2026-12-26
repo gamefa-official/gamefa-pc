@@ -355,7 +355,7 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
 
 /// Gamefa PC 0.1.13 (owner 2026-11-23: "the chiaki window's quality is better"; "no black bars"; the owner chose
 /// chiaki full screen with Gamefa's Persian over it): gamefa-chiaki opens full screen, its picture filling the
-/// screen (`--zoom`: a little of the edges cut on a 16:10 screen, no black bars); on a much wider screen (21:9)
+/// screen (`--zoom`, no black bars; on a 16:10 screen `--stretch`, see [fill_for]); on a much wider screen (21:9)
 /// `--fullscreen`, so the subtitles at the bottom are never cut off.
 /// (#1357, 3:2 screens: not fitted there, as the picture is read as the window shows it: bands above and below would move
 /// GTA VI's subtitles out of their reading areas; «نمایش تمام‌صفحه داخل برنامه» shows all of it)
@@ -363,18 +363,34 @@ fn wakeup_args(host: &str, regist_key_hex: &str) -> Vec<String> {
 /// «شروع بازی (صفحهٔ کوچک)»: only a square of the game that can be made bigger or smaller"): [full] false = no option,
 /// a normal window with its title bar (0.1.62's, minimise, maximise, its edges to resize).
 fn fill_option(full: bool) -> &'static str {
-    if !full {
-        return "";
+    if full { fill_for(screen_size()) } else { "" }
+}
+
+/// F256 (#1742, a 16:10 MacBook: "the left and the right of the game are cut", the first letters of its menu with them): there the
+/// picture takes the shape of the screen (a tenth taller): nothing is cut, and still no black bars.
+fn fill_for((w, h): (u32, u32)) -> &'static str {
+    match w as f64 / h.max(1) as f64 {
+        r if h > 0 && r > 1.95 => "--fullscreen",
+        // (1.6; a MacBook with a notch says 1.54 and gives the game what is under the notch, 1.6 again)
+        r if h > 0 && (1.52..1.72).contains(&r) => "--stretch",
+        _ => "--zoom",
     }
+}
+
+/// The main screen's size; (0, 0): not known.
+fn screen_size() -> (u32, u32) {
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
         let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        if h > 0 && w as f64 / h as f64 > 1.95 {
-            return "--fullscreen";
-        }
+        (w.max(0) as u32, h.max(0) as u32)
     }
-    "--zoom"
+    #[cfg(not(windows))]
+    {
+        let all = xcap::Monitor::all().unwrap_or_default();
+        let main = all.iter().find(|m| m.is_primary().unwrap_or(false)).or(all.first());
+        main.map_or((0, 0), |m| (m.width().unwrap_or(0), m.height().unwrap_or(0)))
+    }
 }
 
 fn stream_args(p: &Paired, resolution: u32, fps: u32, fill: &str) -> Vec<String> {
@@ -1155,6 +1171,9 @@ esac
         assert_eq!(s[s.len() - 4], "--zoom");
         assert_eq!(&s[s.len() - 3..], ["stream", "My PS5", "192.168.1.5"]);
         assert!(s.windows(2).any(|w| w[0] == "--resolution" && w[1] == "720"));
+        // (F256: the shape of the screen decides: 16:9 filled, 16:10 its shape taken, 21:9 fitted; 3:2 as before)
+        let shape = [(1920, 1080), (2560, 1440), (1366, 768), (2880, 1800), (1440, 900), (1920, 1200), (1512, 982), (3440, 1440), (2160, 1440), (0, 0)].map(fill_for);
+        assert_eq!(shape, ["--zoom", "--zoom", "--zoom", "--stretch", "--stretch", "--stretch", "--stretch", "--fullscreen", "--zoom", "--zoom"]);
         // (0.1.61: a normal window, no empty argument)
         let s = stream_args(&p, 720, 30, fill_option(false));
         assert!(!s.iter().any(|a| a.is_empty() || a == "--zoom" || a == "--fullscreen"));

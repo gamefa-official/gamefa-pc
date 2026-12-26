@@ -422,7 +422,8 @@ impl Papers {
     fn look_witcher(&mut self, rgba: &[u8], fw: u32, fh: u32, now: Instant) -> Option<bool> {
         let Some((page, sig)) = crate::witcher::look(rgba, fw, fh) else { return self.gone(now) };
         // (a page opened over a talk, or closed: what was read of the other goes at once)
-        if self.still.is_some() && self.page != page {
+        // (F257: a talk in the dark is taken for a page now and then: its answers stay until something else is read)
+        if self.still.is_some() && self.page != page && self.kind != Some(Kind::Answers) {
             *self = Papers::of(true);
         }
         (self.seen, self.page, self.missed) = (Some(now), page, 0);
@@ -443,7 +444,7 @@ impl Papers {
         if due {
             (self.read_sig, self.asked, self.panel) = (sig, Some(now), page);
             // (the next one of the list: the one before's Persian does not stay beside it)
-            if page {
+            if page && self.kind != Some(Kind::Answers) {
                 (self.kind, self.blocks) = (None, Vec::new());
             }
         }

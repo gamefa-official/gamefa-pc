@@ -1091,9 +1091,18 @@ pub fn tinted_names(game: &str, crop: Option<&Crop>, words: &mut Vec<Word>) -> b
 /// By rows: a word whose colour can't be told goes with its row.
 pub fn keep_yellow(crop: Option<&Crop>, words: &mut Vec<Word>, yellow: bool) {
     let Some(crop) = crop else { return };
+    by_yellow(crop, words, yellow, 0.6);
+}
+
+/// (F257, #1744) The same where the answers alone are looked for: their yellow washed out too (1, 0.97, 0.7 to 0.75; white is 0.9 and up).
+pub fn only_yellow(crop: &Crop, words: &mut Vec<Word>) {
+    by_yellow(crop, words, true, 0.8);
+}
+
+fn by_yellow(crop: &Crop, words: &mut Vec<Word>, yellow: bool, blue: f64) {
     let mut out = Vec::new();
     for row in rows_of(words).1 {
-        let is = |w: &Word| ink_of(crop, w.rect).map(|i| i.c[0] >= 0.9 && (0.62..1.02).contains(&i.c[1]) && i.c[2] <= 0.6);
+        let is = |w: &Word| ink_of(crop, w.rect).map(|i| i.c[0] >= 0.9 && (0.62..1.02).contains(&i.c[1]) && i.c[2] <= blue);
         let each: Vec<Option<bool>> = row.iter().map(is).collect();
         let most = each.iter().filter(|v| **v == Some(true)).count() * 2 > each.iter().flatten().count();
         out.extend(row.into_iter().zip(each).filter(|(_, v)| v.unwrap_or(most) == yellow).map(|(w, _)| w));

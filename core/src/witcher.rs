@@ -34,24 +34,26 @@ fn page_rows(rgba: &[u8], fw: u32, fh: u32) -> Option<Vec<u16>> {
     (rows.iter().filter(|&&n| n >= 6).count() * 100 >= rows.len() * 5).then_some(rows)
 }
 
-/// The answers' yellow, a black edge beside it: the grass and the lamps of the world have no such edge.
-fn yellow(rgba: &[u8], fw: u32, x: u32, y: u32, edge: u32) -> bool {
+/// The answers' yellow, a black edge beside it: the grass and the lamps of the world have no such edge. [pale]: as a picture with its
+/// colours washed out has it (HDR, #1744).
+fn yellow(rgba: &[u8], fw: u32, x: u32, y: u32, edge: u32, pale: bool) -> bool {
     let i = ((y * fw + x) * 4) as usize;
     let (r, g, b) = (rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32);
+    let far = if pale { (45, 40) } else { (70, 45) };
     r >= 120
         && g >= 95
-        && r - b >= 70
-        && g - b >= 45
+        && r - b >= far.0
+        && g - b >= far.1
         && (-5..=80).contains(&(r - g))
         && (1..=edge).any(|d| (x >= d && lum(rgba, i - 4 * d as usize) <= 48) || (x + d < fw && lum(rgba, i + 4 * d as usize) <= 48))
 }
 
 /// The answers' rows, to know them again; none where there are none.
-fn answer_rows(rgba: &[u8], fw: u32, fh: u32) -> Option<Vec<u16>> {
+fn answer_rows(rgba: &[u8], fw: u32, fh: u32, pale: bool) -> Option<Vec<u16>> {
     let (x, y, w, h) = ANSWERS;
     let (x0, x1, y0, y1) = ((x * fw as f64) as u32, ((x + w) * fw as f64) as u32, (y * fh as f64) as u32, ((y + h) * fh as f64) as u32);
     let edge = (fw as f64 / 480.0).round().max(2.0) as u32;
-    let rows: Vec<u16> = (y0..y1.min(fh)).step_by(2).map(|y| (x0..x1.min(fw)).step_by(2).filter(|&x| yellow(rgba, fw, x, y, edge)).count() as u16).collect();
+    let rows: Vec<u16> = (y0..y1.min(fh)).step_by(2).map(|y| (x0..x1.min(fw)).step_by(2).filter(|&x| yellow(rgba, fw, x, y, edge, pale)).count() as u16).collect();
     // ("I'll try.", the shortest: five rows or more with writing on them, right under each other)
     let mut run = 0;
     let written = rows.iter().any(|&n| {
@@ -63,10 +65,17 @@ fn answer_rows(rgba: &[u8], fw: u32, fh: u32) -> Option<Vec<u16>> {
 
 /// What the picture may be: a page (true) or a talk's answers (false), and its rows.
 pub fn look(rgba: &[u8], fw: u32, fh: u32) -> Option<(bool, Vec<u16>)> {
-    if dark(rgba, fw, fh) {
-        return page_rows(rgba, fw, fh).map(|r| (true, r));
+    // (F257, #1744: a talk in the dark, night all round Geralt, is as dark as a page and was taken for one, his answers never read.
+    // No page has the answers' yellow in their place: they come first; pale ones only where there is no page)
+    if let Some(r) = answer_rows(rgba, fw, fh, false) {
+        return Some((false, r));
     }
-    answer_rows(rgba, fw, fh).map(|r| (false, r))
+    if dark(rgba, fw, fh) {
+        if let Some(r) = page_rows(rgba, fw, fh) {
+            return Some((true, r));
+        }
+    }
+    answer_rows(rgba, fw, fh, true).map(|r| (false, r))
 }
 
 /// The answers' lines (only the yellow words are given here), top to bottom, each one an answer.
@@ -319,6 +328,49 @@ mod tests {
         assert_eq!((k, said(&b)), (Kind::Answers, vec!["Be sure to stop by.", "I'll try."]));
         let [x, _, wd, _] = k.place(&b, 1080);
         assert!(x + wd <= 0.61 && !k.whole(), "left of them, and the subtitle still read");
+    }
+
+    /// F257 (#1744, "the choices are still not translated"): the same answers in the dark, Geralt's light shirt in the middle of a black
+    /// picture: answers, no page; a page stays a page.
+    #[test]
+    fn f257_the_answers_in_the_dark() {
+        let (fw, fh) = (1280u32, 720u32);
+        let mut f: Vec<u8> = [6, 6, 8, 255].repeat((fw * fh) as usize);
+        for y in 330..700u32 {
+            for x in 460..700u32 {
+                let i = ((y * fw + x) * 4) as usize;
+                f[i..i + 3].copy_from_slice(&[170, 165, 150]);
+            }
+        }
+        assert!(dark(&f, fw, fh) && matches!(look(&f, fw, fh), Some((true, _))), "as dark as a page, with light rows in its place");
+        write(&mut f, fw, (790, 965, 478, 495), [220, 185, 35]);
+        write(&mut f, fw, (790, 1015, 510, 527), [220, 185, 35]);
+        assert!(matches!(look(&f, fw, fh), Some((false, _))));
+        let mut p = Papers::of(true);
+        let t0 = Instant::now();
+        assert_eq!([0, 100, 300].map(|ms| p.look(&f, fw, fh, t0 + Duration::from_millis(ms))), [Some(false), Some(false), Some(true)]);
+        assert!(!p.panel, "read as answers");
+        // (their yellow washed out, as in the player's picture: 243, 236, 169)
+        let mut pale: Vec<u8> = [96, 110, 90, 255].repeat((fw * fh) as usize);
+        assert!(look(&pale, fw, fh).is_none());
+        write(&mut pale, fw, (790, 965, 478, 495), [243, 236, 169]);
+        assert!(matches!(look(&pale, fw, fh), Some((false, _))));
+        write(&mut pale, fw, (790, 965, 478, 495), [240, 240, 236]);
+        assert!(look(&pale, fw, fh).is_none(), "white is none");
+        let mut w = line("What's exciting about it?", 0.617, 0.752, 0.655, 0.690);
+        w.extend(line("▸ Very. I'm looking for Dandelion.", 0.605, 0.792, 0.700, 0.735));
+        assert_eq!(said(&answers(w.clone(), 1920, 1080).unwrap().1), ["What's exciting about it?", "Very. I'm looking for Dandelion."]);
+        // (washed out as well, a white line under them)
+        let white = line("I always wanted to meet a witcher!", 0.61, 0.80, 0.76, 0.79);
+        let mut f: Vec<u8> = [6, 6, 8, 255].repeat(1920 * 1080);
+        for (ws, c) in [(&w, [200, 194, 139]), (&white, [235, 235, 235])] {
+            for q in ws.iter() {
+                write(&mut f, 1920, (q.rect.0, q.rect.0 + q.rect.2, q.rect.1, q.rect.1 + q.rect.3), c);
+            }
+        }
+        w.extend(white);
+        crate::ocr::only_yellow(&crate::ocr::Crop { w: 1920, h: 1080, rgba: f }, &mut w);
+        assert_eq!(said(&answers(w, 1920, 1080).unwrap().1), ["What's exciting about it?", "Very. I'm looking for Dandelion."]);
     }
 
     /// F238 (#1630, "Geralt's choices come late and their Persian comes and goes"): a reading that missed them, or one of them, takes

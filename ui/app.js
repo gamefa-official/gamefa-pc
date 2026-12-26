@@ -214,12 +214,12 @@ function fitFrame() {
   // a small margin in the window; none in full screen, where the picture fills the screen
   const m = isFullscreen() ? 0 : 16;
   const sx = (vp.width - m) / frameSize.w, sy = (vp.height - m) / frameSize.h;
-  let s = Math.min(sx, sy);
-  // Gamefa (owner 2026-11-23: "full screen with no black bars"): in full screen the picture fills the screen, a
-  // little of its edges cut (a 16:10 screen), unless that would cut more than an eighth (a 21:9 screen: the
-  // subtitles at the bottom stay)
-  if (isFullscreen() && s / Math.max(sx, sy) >= 0.88) s = Math.max(sx, sy);
-  shown = { w: Math.floor(frameSize.w * s), h: Math.floor(frameSize.h * s) };
+  const s = Math.min(sx, sy);
+  // Gamefa (owner 2026-11-23: "full screen with no black bars"): in full screen the picture fills the screen,
+  // unless its shape is more than an eighth another (a 21:9 screen: as it is, in the middle)
+  // (F256, #1742, a 16:10 MacBook: "the left and the right of the game are cut": filled by taking the screen's shape, nothing cut)
+  const fill = isFullscreen() && s / Math.max(sx, sy) >= 0.88;
+  shown = fill ? { w: Math.floor(vp.width), h: Math.floor(vp.height) } : { w: Math.floor(frameSize.w * s), h: Math.floor(frameSize.h * s) };
   for (const el of [$("frame"), $("frame-gl")]) {
     el.style.width = `${shown.w}px`;
     el.style.height = `${shown.h}px`;
