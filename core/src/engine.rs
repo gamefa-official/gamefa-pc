@@ -1823,7 +1823,6 @@ impl Reader {
                 mc.map.clear();
             }
             ctx.live.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).clear();
-            ctx.live.menu_rough.lock().unwrap_or_else(|e| e.into_inner()).clear();
             if screen.is_some() {
                 hide_screen(&*ctx.sink, &ctx.live, &latest, &mut screen);
             }
@@ -1841,11 +1840,6 @@ impl Reader {
             for en in std::mem::take(&mut *ctx.live.menu_failed.lock().unwrap_or_else(|e| e.into_inner())) {
                 menu_asked.remove(&en);
             }
-        }
-        // (F263, #1759: the phone's own rough words for a talk's answers stayed up although the server's were there a moment later)
-        for en in rough_again(&mut ctx.live.menu_rough.lock().unwrap_or_else(|e| e.into_inner()), Instant::now()) {
-            seq_counter += 1;
-            let _ = jobs.send(Job { area: MENU_TEXT.into(), seq: seq_counter, en, phrases: Vec::new(), icons: Vec::new(), line_h: 0.0, en_start: Instant::now(), text_box: None, game_box: None, parts: Vec::new(), look: Vec::new(), recolor: false });
         }
         screens::use_words_for(&c.game(), &c.target_lang);
         let (frame, ocr_now, mut reads, size) = match input {
@@ -4889,21 +4883,6 @@ fn line_hands(ctx: &Context, latest: &Arc<Mutex<HashMap<String, u64>>>, present:
     tx
 }
 
-/// The menu's words shown in the phone's own simple translation that are asked of the server again now: twice at the most (4 and 12
-/// seconds after), a few at a time.
-fn rough_again(rough: &mut HashMap<String, (Instant, u8)>, now: Instant) -> Vec<String> {
-    const WAITS: [u64; 2] = [4, 12];
-    // (the time is pushed on: not asked at every frame while the answer is on its way)
-    let due = |r: &(Instant, u8)| WAITS.get(r.1 as usize - 1).is_some_and(|s| now.saturating_duration_since(r.0) >= Duration::from_secs(*s));
-    let got: Vec<String> = rough.iter().filter(|(_, r)| due(r)).map(|(en, _)| en.clone()).take(4).collect();
-    for en in &got {
-        if let Some(r) = rough.get_mut(en) {
-            r.0 = now + Duration::from_secs(20);
-        }
-    }
-    got
-}
-
 /// One line (or a menu's words) from the memory or the translator to the presenter. `alone`: side by side with others (see LINE_HANDS).
 fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &mpsc::Sender<PMsg>, tr: &mut Translator, c: &Config, job: Job, alone: bool) {
     let Context { live: shared, memory, sink, .. } = ctx;
@@ -4963,14 +4942,6 @@ fn translate_one(ctx: &Context, latest: &Mutex<HashMap<String, u64>>, present: &
             shared.menu_failed.lock().unwrap_or_else(|e| e.into_inner()).push(job.en.clone());
         } else {
             mc.map.insert(job.en.clone(), ar.trim().to_string());
-            drop(mc);
-            let mut again = shared.menu_rough.lock().unwrap_or_else(|e| e.into_inner());
-            if !hit && tr.rough {
-                let times = again.get(&job.en).map_or(0, |r| r.1);
-                again.insert(job.en.clone(), (Instant::now(), times + 1));
-            } else {
-                again.remove(&job.en);
-            }
         }
         return;
     }
@@ -6619,28 +6590,6 @@ mod quick_talk_tests {
         assert_eq!(asked.len(), TALK.len(), "every line is asked: {asked:?}");
         shown.sort_unstable();
         assert_eq!(shown, [1, 2, 3, 4, 5, 6], "and every one comes back to the presenter");
-    }
-
-    /// F263 (#1759, a talk's answer in the phone's own clumsy words for as long as it was up, the server's there a moment later): asked
-    /// again after 4 and 12 seconds, no more; the server's takes its place and is then left alone.
-    #[test]
-    fn f263_a_menus_rough_words_are_asked_again() {
-        let mut m = HashMap::new();
-        let t = Instant::now();
-        m.insert("I doubt it.".to_string(), (t, 1u8));
-        assert!(rough_again(&mut m, t + ms(3900)).is_empty());
-        assert_eq!(rough_again(&mut m, t + ms(4000)), ["I doubt it."]);
-        assert!(rough_again(&mut m, t + ms(4100)).is_empty(), "on its way");
-        m.insert("I doubt it.".to_string(), (t + ms(5000), 2));
-        assert!(rough_again(&mut m, t + ms(12000)).is_empty());
-        assert_eq!(rough_again(&mut m, t + ms(17000)).len(), 1);
-        m.insert("I doubt it.".to_string(), (t + ms(18000), 3));
-        assert!(rough_again(&mut m, t + ms(99000)).is_empty(), "no internet: no more than that");
-        m.clear();
-        for i in 0..9 {
-            m.insert(format!("line {i}"), (t, 1));
-        }
-        assert_eq!([4000, 4100, 4200, 4300].map(|n| rough_again(&mut m, t + ms(n)).len()), [4, 4, 1, 0]);
     }
 
     /// GTA VI as before: one at a time, a line replaced meanwhile not asked for (its lines are on the device).
