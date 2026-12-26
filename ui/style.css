@@ -502,7 +502,6 @@ body.no-preview .fs-btn { display: none; }
 .lock-note .btn { height: 32px; background: var(--brand); color: #fff; border-color: transparent; }
 /* its controls are off: shown, but quieter */
 body.locked :is(#tab-areas, #tab-style, #tab-pages) :is(.card, .form, .engines) { opacity: .6; }
-body.locked #add-area, body.locked #add-area-2 { display: none; }
 
 .profile-card { margin-top: 14px; }
 .profile-card .row b { font-size: 15px; }

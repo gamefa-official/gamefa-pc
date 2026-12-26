@@ -1795,7 +1795,8 @@ function updateAreaNumbers(a) {
   }
 }
 function addArea() {
-  if (locked()) return;
+  // F259 (owner 2026-12-26): also with a ready-made game: its own copy is made and put in use first
+  if (locked()) { copyProfile(activeProfile()); }
   const id = `area_${Date.now().toString(36)}`;
   cfg.areas.push({
     id, name: t("Area {n}", { n: cfg.areas.length + 1 }), enabled: true, x: 0.35, y: 0.4, w: 0.3, h: 0.12, placement: "above", font_scale: 1, font_family: "",
@@ -3353,10 +3354,10 @@ function applyTheme() {
 function lockControls() {
   const on = locked();
   document.querySelectorAll("#tab-areas, #tab-pages").forEach((tab) =>
-    tab.querySelectorAll("input:not(.en):not([data-more]):not([data-keep]), select:not([data-more]):not([data-keep]), textarea, button:not([data-copy]):not([data-keep])").forEach((el) => { el.disabled = on || el.dataset.matched === "1"; }));
-  $("add-area").disabled = on;
+    tab.querySelectorAll("input:not(.en):not([data-more]):not([data-keep]), select:not([data-more]):not([data-keep]), textarea, button:not([data-copy]):not([data-keep]):not(#add-area-2)").forEach((el) => { el.disabled = on || el.dataset.matched === "1"; }));
   // (its boxes can't be moved or resized, so the hint about doing that is gone too)
   $("drag-hint").hidden = on;
+  $("gf-add-note").hidden = !on;
 }
 
 /**
