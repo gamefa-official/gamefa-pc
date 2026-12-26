@@ -12,6 +12,8 @@ use crate::papers::{Found, Kind, Line, letters, line_of, lines, lum, paragraphs_
 pub const PAGE: (f64, f64, f64, f64) = (0.31, 0.12, 0.66, 0.855);
 /// Where the answers are written.
 pub const ANSWERS: (f64, f64, f64, f64) = (0.60, 0.50, 0.385, 0.33);
+/// They begin right of here; what is said, centred, never does.
+pub const LIST: f64 = 0.603;
 
 /// The menus and a note darken all of the picture: hardly any world is left (the median of a page's picture is 4 to 14, a talk's 105).
 fn dark(rgba: &[u8], fw: u32, fh: u32) -> bool {
@@ -78,9 +80,10 @@ pub fn look(rgba: &[u8], fw: u32, fh: u32) -> Option<(bool, Vec<u16>)> {
     answer_rows(rgba, fw, fh, true).map(|r| (false, r))
 }
 
-/// The answers' lines (only the yellow words are given here), top to bottom, each one an answer.
+/// The answers' lines (only their words are given here: ocr::choices), top to bottom, each one an answer.
 pub fn answers(words: Vec<Word>, fw: u32, fh: u32) -> Found {
-    let ls: Vec<Line> = lines(words).iter().map(|l| line_of(l, fw, fh)).filter(|l| (0.012..0.045).contains(&l.h)).collect();
+    // (F262: some readers' boxes reach from line to line: 0.046 at 720p, and that answer was dropped)
+    let ls: Vec<Line> = lines(words).iter().map(|l| line_of(l, fw, fh)).filter(|l| (0.012..0.058).contains(&l.h)).collect();
     let mut out: Vec<Block> = Vec::new();
     for l in ls {
         // (the mark before the one chosen, and a letter it may be read as)
@@ -371,6 +374,65 @@ mod tests {
         w.extend(white);
         crate::ocr::only_yellow(&crate::ocr::Crop { w: 1920, h: 1080, rgba: f }, &mut w);
         assert_eq!(said(&answers(w, 1920, 1080).unwrap().1), ["What's exciting about it?", "Very. I'm looking for Dandelion."]);
+    }
+
+    /// F262 (#1759, "only the yellow ones are translated, the white ones not"): the white answers of the list too, over and under the
+    /// yellow ones, with the mark before the one chosen or not; what is said below, a white line elsewhere and the world's are none.
+    #[test]
+    fn f262_the_white_answers_too() {
+        let (fw, fh) = (1920u32, 1080u32);
+        let (x, y, w, h) = ANSWERS;
+        let (yellow, white) = ([228u8, 190, 45], [212u8, 216, 246]);
+        // ([high]: how high the reader's boxes are; [cut]: whether it reads the word cut at the crop's edge)
+        let read_as = |rows: &[(&str, f64, f64, f64, [u8; 3])], high: f64, cut: bool| -> Vec<String> {
+            let mut f: Vec<u8> = [60, 70, 82, 255].repeat((fw * fh) as usize);
+            let mut ws: Vec<Word> = Vec::new();
+            for (t, x0, x1, top, c) in rows {
+                for q in line(t, *x0, *x1, *top, top + high) {
+                    write(&mut f, fw, (q.rect.0, q.rect.0 + q.rect.2, q.rect.1, q.rect.1 + q.rect.3), *c);
+                    ws.push(q);
+                }
+            }
+            let crop = crate::ocr::Crop::from_frame(&f, fw, fh, x, y, w, h).unwrap();
+            let (ox, oy) = ((x * fw as f64) as u32, (y * fh as f64) as u32);
+            // (as the reader gives them: in the crop, a word cut at its edge from there on)
+            ws.retain(|q| q.rect.0 + if cut { q.rect.2 } else { 0 } > ox);
+            for q in ws.iter_mut() {
+                q.rect.2 -= ox.saturating_sub(q.rect.0);
+                (q.rect.0, q.rect.1) = (q.rect.0.saturating_sub(ox), q.rect.1 - oy);
+            }
+            crate::ocr::choices(&crop, &mut ws, ((LIST - ANSWERS.0) * fw as f64) as u32);
+            for q in ws.iter_mut() {
+                (q.rect.0, q.rect.1) = (q.rect.0 + ox, q.rect.1 + oy);
+            }
+            answers(ws, fw, fh).map_or(Vec::new(), |(_, b)| said(&b).iter().map(|s| s.to_string()).collect())
+        };
+        let read = |rows: &[(&str, f64, f64, f64, [u8; 3])]| -> Vec<String> {
+            let all: Vec<Vec<String>> = [(0.030, true), (0.030, false), (0.019, true), (0.019, false), (0.046, true)].iter().map(|(h, c)| read_as(rows, *h, *c)).collect();
+            assert!(all.iter().all(|a| *a == all[0]), "{all:?}");
+            all[0].clone()
+        };
+        let said_below = ("Not in those words... But I do agree with the statement overall.", 0.317, 0.686, 0.80, white);
+        // (the player's picture)
+        let menge = [("▸ I doubt Menge will say anything willingly.", 0.612, 0.850, 0.664, yellow), ("While you sit here twiddling your thumbs?", 0.626, 0.855, 0.709, white), said_below];
+        assert_eq!(read(&menge), ["I doubt Menge will say anything willingly.", "While you sit here twiddling your thumbs?"]);
+        // (the white ones over the yellow one, one of them chosen; four of them)
+        let four = [
+            ("Who are you?", 0.626, 0.700, 0.619, white),
+            ("▸ Tell me about the baron.", 0.612, 0.760, 0.664, white),
+            ("Let's go.", 0.626, 0.670, 0.709, yellow),
+            ("Farewell.", 0.626, 0.675, 0.754, white),
+        ];
+        assert_eq!(read(&four), ["Who are you?", "Tell me about the baron.", "Let's go.", "Farewell."]);
+        // (what is said, right under the list: a word of it may begin just where the answers do)
+        for x0 in [0.28, 0.285, 0.29, 0.295, 0.30, 0.305, 0.31, 0.315, 0.32, 0.325] {
+            let near_it = ("Not in those words... But I do agree with the statement overall.", x0, 1.0 - x0, 0.80, white);
+            assert_eq!(read(&[("Farewell.", 0.626, 0.675, 0.754, yellow), near_it]), ["Farewell."], "{x0}");
+        }
+        // (none of the list: another place, too far under it, the end of what is said)
+        let others = [("Farewell.", 0.626, 0.675, 0.620, yellow), ("Quest updated", 0.800, 0.900, 0.665, white), ("Skip", 0.626, 0.650, 0.780, white), ("And then he left me all alone in the dark.", 0.30, 0.70, 0.665, white)];
+        assert_eq!(read(&others), ["Farewell."]);
+        assert!(read(&[said_below, ("Who are you?", 0.626, 0.700, 0.619, white)]).is_empty(), "no yellow one: no list");
     }
 
     /// F238 (#1630, "Geralt's choices come late and their Persian comes and goes"): a reading that missed them, or one of them, takes

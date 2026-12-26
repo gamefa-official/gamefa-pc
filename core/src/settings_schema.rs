@@ -126,7 +126,7 @@ fn timing() -> Value {
         // (a phone reads a fifth of a second apart at the quickest: see PHONE_TIMING)
         { "key": "interval_ms", "kind": "range", "label": "How often areas are read (ms)", "min": 16, "max": 1000, "step": 2, "timed": true,
           "help": "Lower = faster reaction, more CPU.", "for": { "phone": { "min": 100, "step": 50 } } },
-        { "key": "stable_ms", "kind": "range", "label": "Wait for text to settle before translating (ms)", "min": 0, "max": 1500, "step": 10, "timed": true,
+        { "key": "stable_ms", "kind": "range", "label": "Wait for text to settle before translating (ms)", "min": 0, "max": 500, "step": 10, "timed": true,
           "help": "Avoids translating half-faded lines.", "for": { "phone": { "step": 50 } } },
         { "key": "clear_after_ms", "kind": "range", "label": "Treat the English as gone after (ms)", "min": 50, "max": 3000, "step": 10, "timed": true,
           "help": "Ignores short OCR blinks. The translation then stays as long as the English was on screen, and switches to the next line as soon as it is ready.",
@@ -726,7 +726,7 @@ mod tests {
         .unwrap();
         clean_patch(&mut p, Platform::Android);
         assert_eq!(p["interval_ms"], 100, "the phone's least");
-        assert_eq!(p["stable_ms"], 1500);
+        assert_eq!(p["stable_ms"], 500);
         assert_eq!(p["capture_fps"], 30);
         assert!(!p.contains_key("fps_badge") && !p.contains_key("fps_corner"), "not a switch / not a choice: left as they were");
         assert_eq!((p["snap_style"].as_str(), p["dialect"].as_str()), (Some("solid"), Some("saudi")));

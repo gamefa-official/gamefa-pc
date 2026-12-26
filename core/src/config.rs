@@ -806,7 +806,7 @@ impl Timing {
     pub fn sanitize(&mut self) {
         let fit = |v: u64, lo: u64, hi: u64| if v == 0 { 0 } else { v.clamp(lo, hi) };
         self.interval_ms = fit(self.interval_ms, 16, 1000);
-        self.stable_ms = self.stable_ms.min(1500);
+        self.stable_ms = self.stable_ms.min(STABLE_MOST);
         self.clear_after_ms = fit(self.clear_after_ms, 50, 3000);
     }
 }
@@ -1296,6 +1296,9 @@ pub struct DefaultTiming {
     pub stable_ms: u64,
     pub clear_after_ms: u64,
 }
+/// (F264, #1755 "it shows only a few of the lines": set to wait 1.2 s before a line counts as settled, a line up for less than two
+/// seconds was gone before it was translated) The longest wait that can be set, for those set longer before too.
+pub const STABLE_MOST: u64 = 500;
 // (Gamefa, owner 2026-12-16: "the PC version stutters and drops frames; the first one, before the VI update, didn't": VI
 // Translator's 60 captures and 60 readings a second beside the game's stream; before it 12 and 4. 12 captures (20 still dropped frames) and 10 readings:
 // a subtitle still waits less than it did then.)
@@ -1524,7 +1527,7 @@ impl Config {
         // (within the Timing sliders' ranges, whatever a settings file or a layout says)
         (
             pick(interval, t.interval_ms).clamp(if self.phone { 100 } else { 16 }, 1000),
-            pick(stable, t.stable_ms).min(1500),
+            pick(stable, t.stable_ms).min(STABLE_MOST),
             pick(clear, t.clear_after_ms).clamp(50, 3000),
         )
     }
@@ -2756,6 +2759,10 @@ mod profile_tests {
         let mut c: Config = serde_json::from_str(r#"{"defaults_version": 6, "clear_after_ms": 100, "timing_custom": false}"#).unwrap();
         c.normalize();
         assert_eq!((c.clear_after_ms, c.timing().2), (DEFAULT_TIMING.clear_after_ms, DEFAULT_TIMING.clear_after_ms));
+        // (F264, #1755: a wait so long that short lines were never translated: half a second at the most, set before or now)
+        let mut c: Config = serde_json::from_str(r#"{"defaults_version": 6, "interval_ms": 950, "stable_ms": 1200, "timing_custom": true}"#).unwrap();
+        c.normalize();
+        assert_eq!((c.timing().0, c.timing().1), (950, 500));
         // their own stays theirs
         let mut c: Config = serde_json::from_str(r#"{"defaults_version": 6, "stable_ms": 0, "clear_after_ms": 100, "timing_custom": true}"#).unwrap();
         c.normalize();

@@ -66,6 +66,8 @@ pub struct Live {
     pub menu_cache: Mutex<MenuCache>,
     /// …and the menu text it couldn't translate (asked again later).
     pub menu_failed: Mutex<Vec<String>>,
+    /// (F263) those the phone's own simple translation answered for, the server being slow: when, and how often
+    pub menu_rough: Mutex<HashMap<String, (std::time::Instant, u8)>>,
     /// Recent translations for the home-network page, newest last, and their ids.
     pub live_log: Mutex<VecDeque<serde_json::Value>>,
     pub live_seq: AtomicU64,

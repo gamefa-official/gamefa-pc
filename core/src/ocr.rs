@@ -1099,6 +1099,62 @@ pub fn only_yellow(crop: &Crop, words: &mut Vec<Word>) {
     by_yellow(crop, words, true, 0.8);
 }
 
+/// (F262, #1759 "only the yellow ones are translated") The answers of a talk, all of them: the yellow ones take the story on, the white
+/// ones under or over them only ask. A white row counts where it stands in the yellow ones' list: begun at the same place, a line away.
+/// [left]: how far to the right a row begins at the least (the subtitle, centred, begins before the crop does).
+pub fn choices(crop: &Crop, words: &mut Vec<Word>, left: u32) {
+    let all = words.clone();
+    only_yellow(crop, words);
+    let at = |row: &[Word]| {
+        let h = row.iter().map(|w| w.rect.3).max().unwrap_or(1) as f64;
+        (row.iter().map(|w| w.rect.1 as f64 + w.rect.3 as f64 / 2.0).sum::<f64>() / row.len().max(1) as f64, h)
+    };
+    // (each row of the list: where it begins, the mark of the one chosen before it or not; its middle and its height)
+    let begins = |row: &[Word]| -> Vec<u32> { row.iter().take(1 + row[0].text.chars().all(|c| !c.is_alphanumeric()) as usize).map(|w| w.rect.0).collect() };
+    let mut list: Vec<(Vec<u32>, (f64, f64))> = rows_of(words).1.iter().filter(|r| r[0].rect.0 >= left).map(|r| (begins(r), at(r))).collect();
+    if list.is_empty() {
+        return;
+    }
+    let far = (0.045 * crop.w as f64) as u32;
+    let white = |w: &Word| ink_of(crop, w.rect).is_some_and(|i| i.c.iter().all(|c| *c >= 0.6) && i.light >= 130.0);
+    // (what is said runs on into the crop from the left, its cut word there not always read: white at the crop's very edge)
+    let edge = ((0.026 * crop.w as f64) as u32).max(3);
+    let runs_in = |w: &Word| {
+        let (mut n, mut lit) = (0usize, 0usize);
+        for y in w.rect.1..(w.rect.1 + w.rect.3).min(crop.h) {
+            for x in 0..edge.min(crop.w) {
+                let i = ((y * crop.w + x) * 4) as usize;
+                let (lo, hi) = (crop.rgba[i..i + 3].iter().min().copied().unwrap_or(0), crop.rgba[i..i + 3].iter().max().copied().unwrap_or(0));
+                n += 1;
+                lit += (lo >= 150 && hi - lo <= 80) as usize;
+            }
+        }
+        lit * 100 >= n * 6
+    };
+    let mut rest: Vec<Vec<Word>> = rows_of(&all.into_iter().filter(|w| !words.iter().any(|y| y.rect == w.rect)).collect::<Vec<_>>()).1;
+    while let Some((n, row, (y, h))) = rest.iter().enumerate().find_map(|(n, row)| {
+        list.iter().find_map(|(from, (y, h))| {
+            // (the row from its first word in the list's place on, as far as its words follow each other)
+            let i = row.iter().position(|w| w.rect.0 >= left && w.text.chars().any(char::is_alphanumeric) && from.iter().any(|x| w.rect.0.abs_diff(*x) <= far))?;
+            // (the middle of a line begun before: no answer)
+            if i > 0 && row[i - 1].text.chars().any(char::is_alphanumeric) && row[i - 1].rect.0 + row[i - 1].rect.2 + *h as u32 > row[i].rect.0 {
+                return None;
+            }
+            let mut end = row[i].rect.0 + row[i].rect.2;
+            let line: Vec<Word> = row[i..].iter().take_while(|w| w.rect.0 <= end + (1.2 * h) as u32 && { end = end.max(w.rect.0 + w.rect.2); true }).cloned().collect();
+            let (cy, ch) = at(&line);
+            // (a line away: by the picture, not by the letters' boxes: some readers' are half as high as others')
+            let away = (cy - y).abs();
+            let near = away >= 0.7 * ch.max(*h) && away <= 0.2 * crop.h as f64 && (0.6..=1.7).contains(&(ch / h));
+            (near && !runs_in(&line[0]) && line.iter().filter(|w| white(w)).count() * 2 > line.len()).then_some((n, line, (cy, ch)))
+        })
+    }) {
+        rest.remove(n);
+        list.push((begins(&row), (y, h)));
+        words.extend(row);
+    }
+}
+
 fn by_yellow(crop: &Crop, words: &mut Vec<Word>, yellow: bool, blue: f64) {
     let mut out = Vec::new();
     for row in rows_of(words).1 {
