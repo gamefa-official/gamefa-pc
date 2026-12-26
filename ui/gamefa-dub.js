@@ -215,7 +215,8 @@
     // message notices, the cards or the tips (as Android's GameAreas)
     // (0.2.53: the messages, the goal and the tips read out only for whoever turned that on)
     if (TEXT_AREAS.includes(ev.area)) {
-      if (more(TEXTS)) readOut(ev);
+      // (F265: Red Dead 2's goal is read too, and its menu has no such switch)
+      if (more(TEXTS) && !(typeof profileGame === "function" && profileGame() !== "gta6")) readOut(ev);
       return;
     }
     if (["__screen_reason", "notices", "car_card"].includes(ev.area)) return;

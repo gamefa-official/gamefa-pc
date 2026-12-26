@@ -103,6 +103,10 @@
     /* owner 2026-11-23: "the red bar must have an X to close it": on its left edge */
     .gamefa-update-close { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: 0; color: #fff; font: inherit; font-size: 20px; font-weight: bold; line-height: 1; padding: 6px 10px; cursor: pointer; opacity: .85; }
     .gamefa-update-close:hover { opacity: 1; }
+    .gamefa-update-news { background: none; border: 0; padding: 0; color: #fff; font: inherit; font-size: 12px; text-decoration: underline; cursor: pointer; }
+    .gamefa-update-news[hidden], .gamefa-update-news-box[hidden] { display: none; }
+    .gamefa-update-news-box { background: var(--card, #1a1626); color: var(--text, #fff); direction: rtl; text-align: right; max-height: 45vh; overflow: auto; padding: 12px 24px; line-height: 1.9; font-size: 13px; }
+    .gamefa-update-news-box ul { margin: 2px 0 10px; padding-inline-start: 20px; }
     .gamefa-btn-small { width: auto; padding: 7px 22px; font-size: 14px; background: #fff; color: #ec204b; }
     .gamefa-toggle { display: flex; gap: 10px; align-items: center; margin: 8px 0 4px; }
     .gamefa-box { direction: rtl; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 12px; margin: 0 0 16px; line-height: 1.9; }
@@ -171,10 +175,12 @@
     <!-- Gamefa: a new version, downloaded and checked: only «نصب» left (every start, until installed) -->
     <div id="gamefa-update" class="gamefa-update" hidden>
       <span id="gamefa-update-text"></span>
+      <button id="gamefa-update-news" class="gamefa-update-news" hidden>چه چیزهایی تازه است؟</button>
       <button id="gamefa-update-install" class="gamefa-btn gamefa-btn-small">نصب</button>
       <button id="gamefa-update-again" class="gamefa-btn gamefa-btn-small" hidden>دانلود دوباره</button>
       <button id="gamefa-update-close" class="gamefa-update-close" title="بستن" aria-label="بستن">✕</button>
     </div>
+    <div id="gamefa-update-news-box" class="gamefa-update-news-box" hidden></div>
     <div id="gamefa-reply-bar" class="gamefa-reply-bar" hidden>
       <span>پشتیبانی به پیام شما جواب داد.</span>
       <button id="gamefa-reply-open" class="gamefa-btn gamefa-btn-small">دیدن جواب</button>
@@ -1183,6 +1189,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0277"><b dir="ltr">0.2.77</b><ul><li>Red Dead Redemption 2: هدف مأموریت پایین صفحه (مثل «Escape through the sugar cane fields») درست خوانده می‌شود و فارسی‌اش درست بالای همان خط می‌آید؛ قبلاً در بعضی صفحه‌ها حروفش نصفه خوانده می‌شد و ترجمهٔ بی‌ربط می‌آمد.</li><li>پیش از نصب نسخهٔ تازه، «چه چیزهایی تازه است؟» کنار پیام به‌روزرسانی تغییرهای آن نسخه را نشان می‌دهد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0276"><b dir="ltr">0.2.76</b><ul><li>The Witcher 3: انتخاب‌های سفیدرنگ گرالت هم فارسی می‌شوند؛ قبلاً فقط زردها ترجمه می‌شدند.</li><li>زمان‌بندی خواندن: زمانِ صبر پیش از ترجمه حداکثر نیم ثانیه است تا جمله‌های کوتاه جا نمانند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0275"><b dir="ltr">0.2.75</b><ul><li>صفحه‌های ۱۶:۱۰ (مثل مک‌بوک و بعضی لپ‌تاپ‌ها): در تمام‌صفحه، چپ و راست بازی و حرف اول منوها دیگر بریده نمی‌شود؛ کل تصویر دیده می‌شود، بدون نوار سیاه.</li><li>The Witcher 3: جمله‌هایی که گرالت باید انتخاب کند، در صحنه‌های تاریک هم فارسی می‌شوند؛ قبلاً در این صحنه‌ها انگلیسی می‌ماندند.</li><li>«ناحیه‌های خواندن»: حالا در همهٔ بازی‌ها می‌توانید ناحیهٔ تازه اضافه کنید تا برنامه جای دیگری از صفحه را هم بخواند. با زدن دکمه، یک نسخهٔ خودتان از آن بازی ساخته می‌شود و بازی آماده دست نمی‌خورد؛ جا و اندازهٔ ناحیه را با ماوس عوض کنید.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0274"><b dir="ltr">0.2.74</b><ul><li>در بخش «اشتراک» می‌توانید عکس رسیدی را که فرستاده‌اید ببینید: دکمهٔ «دیدن رسید».</li></ul></div>

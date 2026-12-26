@@ -336,6 +336,8 @@
   // owner 2026-11-27: "if the install gave an error, the player can download again"
   const againBtn = document.getElementById("gamefa-update-again");
   const auto = document.getElementById("gamefa-auto");
+  const newsBtn = document.getElementById("gamefa-update-news");
+  const newsBox = document.getElementById("gamefa-update-news-box");
   let pending = null; // the newer version the bar offers, if any
   // owner 2026-11-23 ("the red bar must have an X to close it"): closed, it stays hidden until the app is
   // opened again (or «بررسی به‌روزرسانی» is pressed)
@@ -343,7 +345,7 @@
   document.getElementById("gamefa-update-close").onclick = () => {
     closed = true;
     clearTimeout(barTimer);
-    bar.hidden = true;
+    bar.hidden = newsBox.hidden = true;
   };
   function showUpdate(u, asked) {
     if (!u || !u.version) return;
@@ -360,7 +362,22 @@
     barBtn.hidden = false;
     againBtn.hidden = !u.ready;
     bar.hidden = false;
+    // F266 (support #1765: "before installing, write what this version adds")
+    newsBtn.hidden = true;
+    if (newsBox.dataset.v !== u.version) newsBox.hidden = true;
+    invoke("gamefa_update_news", { version: u.version }).then((l) => {
+      if (pending !== u || !Array.isArray(l) || !l.length) return;
+      newsBox.replaceChildren(...l.flatMap(([v, lines]) => {
+        const h = document.createElement("b"), ul = document.createElement("ul");
+        h.textContent = "نسخهٔ " + v;
+        for (const x of lines) ul.append(Object.assign(document.createElement("li"), { textContent: x }));
+        return [h, ul];
+      }));
+      newsBox.dataset.v = u.version;
+      newsBtn.hidden = barBtn.hidden;
+    }).catch(() => {});
   }
+  newsBtn.onclick = () => (newsBox.hidden = !newsBox.hidden);
 
   // owner 2026-11-23: «بررسی به‌روزرسانی» by hand (in the header beside the version, and in «راهنما»):
   // pc.json asked now, a newer version downloaded and checked at once, then the bar's «نصب»
@@ -372,6 +389,7 @@
     barText.textContent = t;
     barBtn.hidden = true;
     againBtn.hidden = true;
+    newsBtn.hidden = newsBox.hidden = true;
     bar.hidden = false;
     if (checkMsg) checkMsg.textContent = t;
     if (!keep) barTimer = setTimeout(() => (pending && !closed ? showUpdate(pending) : (bar.hidden = true)), 6000);

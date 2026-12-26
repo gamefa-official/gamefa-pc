@@ -127,6 +127,7 @@ pub fn check(data: &Path) -> Result<Option<Update>> {
     let beta = if crate::gamefa::beta(data) { read_offer(&format!("{name}-beta.json")).ok().flatten() } else { None };
     let j = offered(all, beta);
     let cur = crate::GAMEFA_VERSION.trim();
+    let _ = std::fs::write(data.join("update-news.json"), j["news"].to_string());
     if let Some(v) = j["version"].as_str() {
         drop_withdrawn(data, v);
         if crate::gamefa::beta_back(data) {
@@ -140,6 +141,15 @@ pub fn check(data: &Path) -> Result<Option<Update>> {
         }
     }
     Ok(gamefa_newer(&j, cur))
+}
+
+/// F266 (support #1765: "before installing, write what this version adds"): `news`, the server's {version: [lines]}, for whoever has
+/// `cur` and is offered `to`: [[version, [lines]]], every version between, the newest first; none when going back.
+pub fn news(news: &serde_json::Value, cur: &str, to: &str) -> Vec<(String, Vec<String>)> {
+    let (Some(cur), Some(to), Some(all)) = (parse_version(cur), parse_version(to), news.as_object()) else { return Vec::new() };
+    let mut v: Vec<_> = all.iter().filter_map(|(k, l)| parse_version(k).filter(|v| *v > cur && *v <= to).map(|v| (v, k, l))).collect();
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.into_iter().map(|(_, k, l)| (k.clone(), l.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())).collect()
 }
 
 /// The version that asked last, and everyone's version as the server named it then.
@@ -565,6 +575,11 @@ mod tests {
     /// F236 (owner 2026-12-25): a beta only when newer than everyone's; one taken back is not installed.
     #[test]
     fn betas() {
+        let n = serde_json::json!({ "0.2.75": ["a"], "0.2.77": ["c", "d"], "0.2.76": ["b"], "0.2.78": ["e"], "x": ["f"] });
+        let said = |cur: &str, to: &str| super::news(&n, cur, to).into_iter().map(|(v, l)| format!("{v}:{}", l.join(","))).collect::<Vec<_>>().join(" ");
+        assert_eq!(said("0.2.75", "0.2.77"), "0.2.77:c,d 0.2.76:b", "F266");
+        assert_eq!(said("0.2.77", "0.2.75"), "");
+        assert!(super::news(&serde_json::Value::Null, "0.2.75", "0.2.77").is_empty());
         let j = |v: &str| serde_json::json!({ "version": v });
         let v = |a: &str, b: Option<&str>| offered(j(a), b.map(j))["version"].as_str().unwrap().to_string();
         assert_eq!(v("0.2.68", Some("0.2.69")), "0.2.69");

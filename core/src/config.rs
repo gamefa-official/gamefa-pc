@@ -651,6 +651,11 @@ impl Config {
     pub fn fx(&self, area: &str) -> AreaFx {
         let mut f = self.area_fx.get(area).cloned().unwrap_or_default();
         f.fade_ms = Some(f.fade_ms.or_else(|| self.fx_defaults.get(area).and_then(|d| d.fade_ms)).unwrap_or(0).min(2000));
+        // (F265: another game's goal has a row of its own, under the subtitle: it doesn't go up with the subtitle's Persian)
+        if area == "instructions" && self.game() != "gta6" {
+            f.ride = Some(false);
+            f.reviewed_only = Some(false); // (no reviewed lines but GTA VI's)
+        }
         f
     }
     /// Every read area's effects as they apply now (`fx`): what the overlays and pages draw by.
@@ -1086,12 +1091,41 @@ fn place_of(id: &str) -> Place {
         "kcd2" => p("Kingdom Come: Deliverance II", [0.17, 0.845, 0.66, 0.14], (0.655, 0.18, "bottom")),
         // (one row at 0.817-0.84, the one before it at 0.778-0.80; larger ones 0.767-0.833, at a shop's 0.86-0.878; the game's own hints from 0.905)
         "crimson" => p("Crimson Desert", [0.15, 0.755, 0.70, 0.14], (0.57, 0.175, "bottom")),
-        // (0.796-0.86, in films 0.812-0.856; three lines from 0.765)
-        _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.185], (0.585, 0.18, "bottom")),
+        // (0.796-0.86, in films 0.812-0.856; three lines from 0.765. F265: to 0.95 it ended in the middle of the mission's goal, at
+        // 0.926-0.95, half of whose letters were read: that one has an area of its own, `rdr2_goal`)
+        _ => p("Red Dead Redemption 2", [0.12, 0.765, 0.76, 0.145], (0.585, 0.18, "bottom")),
     }
 }
 
-/// One of MORE_GAMES' profile: its subtitles alone, bottom centre in all of them.
+/// F265 (owner 2026-12-26: "players say Red Dead 2's subtitles are not good"): its mission's goal, one line without a name in the
+/// game's own letters at the very bottom ("Escape through the sugar cane fields with Dutch", 0.926-0.95, on other screens some pixels
+/// lower: "Dutoh", "1arith", "nootr" came of its cut letters): read whole, and its Persian in the free row between the subtitle and it. Never said aloud as a line of the talk (the apps' "instructions").
+fn rdr2_goal() -> Area {
+    Area {
+        id: "instructions".into(),
+        name: "Instructions (bottom)".into(),
+        centered_only: true,
+        x: 0.20,
+        y: 0.905,
+        w: 0.60,
+        h: 0.08,
+        placement: "custom".into(),
+        out_x: 0.10,
+        out_y: 0.865,
+        out_w: 0.80,
+        out_h: 0.055,
+        out_valign: "bottom".into(),
+        out_halign: "center".into(),
+        text_pos: "bottom-center".into(),
+        background: "none".into(),
+        font_family: "Tajawal".into(),
+        style: Some(Style { bold: true, ..gta6_bordered() }),
+        font_scale: 0.92,
+        ..Area::default()
+    }
+}
+
+/// One of MORE_GAMES' profile: its subtitles alone, bottom centre in all of them (Red Dead Redemption 2's mission's goal beside them).
 fn more_game_profile(id: &str) -> Profile {
     let Place { name, read: [x, y, w, h], out: (out_y, out_h, edge) } = place_of(id);
     Profile {
@@ -1119,7 +1153,10 @@ fn more_game_profile(id: &str) -> Profile {
             style: Some(gta6_bordered()),
             font_scale: 1.04,
             ..Area::default()
-        }],
+        }]
+        .into_iter()
+        .chain((id == "rdr2").then(rdr2_goal))
+        .collect(),
         style: Style::default(),
         pages: ProfileOpts::default(),
         timing: Timing::default(),
@@ -1655,7 +1692,12 @@ impl Config {
         for p in self.profiles.iter_mut().filter(|p| MORE_GAMES.contains(&p.game.as_str())) {
             let new = builtin_profile(&p.game).map(|d| d.areas).unwrap_or_default();
             // (support #1577: The Witcher 3's too, that cut what is said while walking about)
-            let old = if p.game == "witcher3" { [0.07, 0.765, 0.86, 0.13] } else { [0.12, 0.78, 0.76, 0.17] };
+            // (F265: Red Dead 2's, that cut the mission's goal in half)
+            let old = match p.game.as_str() {
+                "witcher3" => [0.07, 0.765, 0.86, 0.13],
+                "rdr2" => [0.12, 0.765, 0.76, 0.185],
+                _ => [0.12, 0.78, 0.76, 0.17],
+            };
             for a in p.areas.iter_mut().filter(|a| a.id == "subtitles" && [a.x - old[0], a.y - old[1], a.w - old[2], a.h - old[3]].iter().all(|d| d.abs() < 0.001)) {
                 if let Some(n) = new.iter().find(|n| n.id == a.id) {
                     (a.x, a.y, a.w, a.h, a.out_y, a.out_h) = (n.x, n.y, n.w, n.h, n.out_y, n.out_h);
@@ -1989,7 +2031,7 @@ impl Config {
             // (Gamefa, owner 2026-12-16, "still frame drops on the PC": the instructions are looked for all the time, and the
             // accurate reader works on the processor beside the game's picture; the version before the VI update read them with
             // Windows' own: so again on a PC. Not the help box (F165): Windows' misses it, and it's read only when one is up)
-            "area:instructions" => self.phone && ok && self.game() == "gta6",
+            "area:instructions" => self.phone && ok && matches!(self.game().as_str(), "gta6" | "rdr2"),
             "area:help" | "chat" | "bubble" => ok,
             // (GTA VI's map's objective card and place box, the card of a place looked for: small text the system's
             // readers misread)
@@ -2214,7 +2256,7 @@ mod profile_tests {
             ("crimson", "Crimson Desert"),
         ] {
             let p = builtin_profile(id).unwrap();
-            assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, 1, "subtitles"));
+            assert_eq!((p.id.as_str(), p.game.as_str(), p.areas.len(), p.areas[0].id.as_str()), (id, id, if id == "rdr2" { 2 } else { 1 }, "subtitles"));
             assert_eq!(p.name, name);
             let a = &p.areas[0];
             let (over, under) = (a.out_y + a.out_h <= a.y + 0.005, a.out_y + 0.005 >= a.y + a.h);
@@ -2264,6 +2306,40 @@ mod profile_tests {
         assert!(c.y >= 0.80 && c.out_y + c.out_h <= 0.70);
         let w = at("witcher3");
         assert!(w.y >= 0.73 && w.out_y >= 0.868);
+    }
+
+    /// F265: Red Dead 2's subtitles end over its mission's goal (measured on a player's film: 0.9264-0.95), which has an area of its
+    /// own; its Persian is between the two, on no English, and doesn't go up with the subtitle's.
+    #[test]
+    fn f265_red_dead_2s_goal_is_read_whole() {
+        let p = builtin_profile("rdr2").unwrap();
+        let (s, g) = (&p.areas[0], &p.areas[1]);
+        assert_eq!((p.areas.len(), g.id.as_str()), (2, "instructions"));
+        assert!(s.y + s.h <= 0.9264 - 0.01 && s.y + s.h >= 0.86 + 0.03);
+        assert!(g.y <= 0.9264 - 0.01 && g.y + g.h >= 0.95 + 0.01 && g.x <= 0.333 && g.x + g.w >= 0.667);
+        assert!(g.out_y >= 0.86 && g.out_y + g.out_h <= 0.9264);
+        for id in MORE_GAMES.iter().filter(|id| **id != "rdr2") {
+            assert_eq!(builtin_profile(id).unwrap().areas.len(), 1, "{id}");
+        }
+        let mut c = Config { profile: "rdr2".into(), phone: true, ..Config::default() };
+        c.normalize();
+        assert!(c.rides("subtitles") && !c.rides("instructions") && c.fx_view["instructions"].ride == Some(false));
+        assert!(c.areas.iter().all(|a| a.enabled) && !c.reviewed_only("instructions"));
+        // a settings file with the old place; the player's own copy of it
+        let mut c = Config { profile: "rdr2".into(), ..Config::default() };
+        let old = c.builtins.iter_mut().find(|p| p.id == "rdr2").unwrap();
+        old.areas.truncate(1);
+        old.areas[0].h = 0.185;
+        let mut own = old.clone();
+        own.id = "custom-9".into();
+        c.profiles.push(own);
+        c.normalize();
+        assert_eq!((c.areas.len(), c.areas[0].h), (2, 0.145));
+        assert_eq!(c.profiles.iter().find(|p| p.id == "custom-9").unwrap().areas[0].h, 0.145);
+        // GTA VI's as it was
+        let mut c = Config::default();
+        c.normalize();
+        assert_eq!(c.fx("instructions").ride, None);
     }
 
     /// F210: a settings file with God of War's old place gets the new one; what the player hid stays hidden.
@@ -2821,7 +2897,7 @@ mod profile_tests {
         // (Gamefa: its own games stay its own)
         let ours = serde_json::json!({"games": [{"id": "rdr2", "name": "Another", "areas": []}, {"id": "re9", "name": "Another", "areas": []}]});
         assert!(back.apply_games(&ours, 9).is_empty());
-        assert_eq!(back.builtins.iter().find(|p| p.id == "rdr2").map(|p| (p.name.as_str(), p.areas.len())), Some(("Red Dead Redemption 2", 1)));
+        assert_eq!(back.builtins.iter().find(|p| p.id == "rdr2").map(|p| (p.name.as_str(), p.areas.len())), Some(("Red Dead Redemption 2", 2)));
     }
 
     #[test]
