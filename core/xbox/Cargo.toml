@@ -10,7 +10,7 @@ default = []
 # the stream itself over WebRTC (webrtc-rs): H.264 access units and Opus packets handed to the app
 # (transport::Sink). The phone apps stream with the system's libwebrtc and leave it out (it builds
 # for Android; not for iOS: webrtc-rs 0.17's nix 0.26 lacks today's libc there)
-transport = ["dep:webrtc", "dep:bytes"]
+transport = ["dep:webrtc", "dep:bytes", "dep:rustls"]
 # the desktop's player: the picture decoded (OpenH264), the sound on the speakers and the computer's
 # controllers (SDL)
 desktop = ["transport", "dep:openh264", "dep:opus", "dep:sdl2"]
@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v4"] }
 # 0.17 is the API the open-source XStreaming player streams from Xbox consoles with (0.20+ is a rewrite).
 webrtc = { version = "0.17.3", optional = true }
 bytes = { version = "1", optional = true }
+# (F278: one crypto library chosen for the whole program: webrtc-rs builds in one, reqwest another, and rustls picks none of two)
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"], optional = true }
 # the picture: H.264 decoded on the CPU (Cisco's OpenH264), as the PS5's is
 openh264 = { version = "0.9", optional = true }
 # the sound (Opus)

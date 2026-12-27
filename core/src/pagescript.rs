@@ -1571,6 +1571,15 @@ mod built_in_tests {
         p.call("gta6_pause", "present", &game_frame(name), None, &serde_json::Value::Null)
     }
 
+    /// (Gamefa F280, support #1832) an Xbox's menu through a capture card, the tabs' names 2% lower: BRIEF is told by its pink
+    #[test]
+    fn f280_the_brief_of_an_xbox_with_its_tabs_lower() {
+        let k = pause_kind("f280_xbox_brief.png");
+        assert_eq!(k["kind"], "hub", "{k}");
+        let x = k["pink"]["x"].as_f64().unwrap_or(0.0) / 1280.0;
+        assert!((0.51..0.53).contains(&x), "BRIEF: {k}");
+    }
+
     /// The info box's place in 1080p pixels (the frames are 720p).
     fn box_1080(k: &serde_json::Value) -> [f64; 4] {
         let b = &k["box"];

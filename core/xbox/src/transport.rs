@@ -360,6 +360,8 @@ async fn run(ctx: &Arc<Ctx>, home_slot: &mut Option<Home>, pc_slot: &mut Option<
 /// The peer: video received, sound both ways (as the web player has it; nothing is sent), the four
 /// data channels, and what each does.
 async fn peer(ctx: &Arc<Ctx>) -> Result<Arc<RTCPeerConnection>> {
+    // Gamefa F278: the handshake's crypto, the one the downloads already use (an earlier choice stays)
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut media = MediaEngine::default();
     media.register_default_codecs().map_err(webrtc_err)?;
     let registry = register_default_interceptors(Registry::new(), &mut media).map_err(webrtc_err)?;
@@ -612,6 +614,40 @@ mod tests {
         assert_eq!(ctx.channels.lock().unwrap().len(), 4);
         pc.close().await.unwrap();
         ctx.channels.lock().unwrap().clear();
+    }
+
+    /// Gamefa F278 (support #1828): the secure handshake with the console. With both of rustls' crypto libraries built in
+    /// (webrtc-rs brings one, the downloads the other) and none chosen, the handshake's task died on the desktop and every
+    /// stream ended in "The Xbox sent no picture". A console of our own beside it: the channels must open.
+    #[test]
+    fn f278_the_console_is_reached_through_the_secure_handshake() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        rt.block_on(async {
+            let ctx = test_ctx();
+            let ours = peer(&ctx).await.unwrap();
+            let mut media = MediaEngine::default();
+            media.register_default_codecs().unwrap();
+            let console = APIBuilder::new().with_media_engine(media).build().new_peer_connection(RTCConfiguration::default()).await.unwrap();
+            let offer = ours.create_offer(None).await.unwrap();
+            let mut gathered = ours.gathering_complete_promise().await;
+            ours.set_local_description(offer).await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(8), gathered.recv()).await;
+            console.set_remote_description(ours.local_description().await.unwrap()).await.unwrap();
+            let answer = console.create_answer(None).await.unwrap();
+            let mut gathered = console.gathering_complete_promise().await;
+            console.set_local_description(answer).await.unwrap();
+            let _ = tokio::time::timeout(Duration::from_secs(8), gathered.recv()).await;
+            ours.set_remote_description(console.local_description().await.unwrap()).await.unwrap();
+            let t = Instant::now();
+            let open = |c: &Arc<Ctx>| c.channels.lock().unwrap().values().all(|d| d.ready_state() == RTCDataChannelState::Open);
+            while !open(&ctx) && t.elapsed() < Duration::from_secs(15) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(open(&ctx), "the channels never opened: {:?}", ours.connection_state());
+            let _ = ours.close().await;
+            let _ = console.close().await;
+            ctx.channels.lock().unwrap().clear();
+        });
     }
 
     /// Without a sign-in the stream fails at once, saying so, and ends cleanly.

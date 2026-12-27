@@ -5618,7 +5618,9 @@ function hubBar(f) {
   const step = 6;
   const dark = f.pixels(band, { step, bright: BAR_DARK });
   if (dark.count < Math.floor(band.w / step) * Math.floor(band.h / step) * 0.85) return null;
-  const mid = pxRect(f, { x: 0.2, y: 0.02, w: 0.6, h: 0.045 });
+  // (Gamefa F280, support #1832: an Xbox's names stood lower in the bar, 0.056-0.076 of the height, not 0.037-0.056: half of
+  // BRIEF was seen, too little of it, and the page was never told)
+  const mid = pxRect(f, { x: 0.2, y: 0.02, w: 0.6, h: 0.06 });
   const pink = f.pixels(mid, { step: 2, near: PINK, tol: 45 });
   const white = f.pixels(mid, { step: 2, bright: [210, 255], spread: [0, 30] });
   // (the selected tab: a pink pill as wide as a tab's name — not the compass's pink waypoint dot over a dark night sky,

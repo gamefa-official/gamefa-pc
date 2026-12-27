@@ -9488,6 +9488,7 @@ dependencies = [
  "openh264",
  "opus",
  "reqwest",
+ "rustls",
  "sdl2",
  "serde",
  "serde_json",

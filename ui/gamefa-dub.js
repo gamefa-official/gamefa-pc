@@ -278,8 +278,20 @@
       put({ en, fa, at: now, state: "asking", url: "", asked: now, kind: TEXTS });
     }
   }
+  // F279 (support #1834, #1835): one speaker right after another read as one line ("Mia: I figured it out. Lucia: You cannot
+  // go…"): it was a new line, and what each had said was said again. Cut where a sentence ends and a name begins.
+  const TURN = /(?<=[.!?…\]"'”’)–—-])\s+(?=[A-Z][\w.'’&-]*(?: [A-Z][\w.'’&-]*){0,2}:\s)/;
+  const TURN_FA = /(?<=[.!?؟…\]"'”’»)–—-])\s+(?=[\u0621-\u06cc\u200c]+(?: [\u0621-\u06cc\u200c]+){0,2}:\s)/;
+  function turns(en, fa) {
+    const ens = NAMED.test(en) ? en.split(TURN) : [en];
+    if (ens.length < 2) return [[en, fa]];
+    const fas = fa === null ? [] : fa.split(TURN_FA);
+    return ens.map((e, i) => [e, fas.length === ens.length ? fas[i] : null]);
+  }
   function heard(en, fa) {
     if (!en || (fa !== null && !/[؀-ۿ]/.test(fa))) return;
+    const each = turns(en, fa);
+    if (each.length > 1) return void each.forEach(([e, f]) => heard(e, f));
     fa = fa || "";
     const now = Date.now();
     if (!similar(newestText, en)) {
