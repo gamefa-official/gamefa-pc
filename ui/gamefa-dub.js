@@ -65,6 +65,7 @@
   }
   const faOf = (s) => bodyOf(s).replace(/[^\u0621-\u06ff0-9]+/g, "");
   const sameLine = (a, b) => similar(a.en, b.en) || partOf(a.en, b.en) || (faOf(a.fa).length >= 8 && faOf(a.fa) === faOf(b.fa));
+  window.gfSameLine = sameLine; // (gamefa-help.js: the lines seen, each once)
   // a name and a colon near the start ("Jason: …", "EESAME Jason: …", "Kolt & Associates: …")
   const NAMED = /^.{1,46}?[A-Za-z]:\s/;
 

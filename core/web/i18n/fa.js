@@ -529,6 +529,8 @@ I18N.add("fa", {
   "Looking for a place": "جست‌وجوی مکان",
   "Looking round for places while driving or walking: the card of the place in view, its actions and the legend.": "نگاه کردن به اطراف برای یافتن مکان‌ها هنگام رانندگی یا پیاده‌روی: کارت مکانِ در دید، کارهای آن و راهنمای دکمه‌ها.",
   // Xbox with the app's own player
+  // (F268, support #1767: on the Xbox's Home the stream waits for a game: said in Persian, with what to do)
+  "Paused while {name} shows Home (so the game keeps HDR and Atmos)": "منتظر بازی: ایکس‌باکس روی صفحهٔ خانه (Home) است. بازی را که باز کنید، ترجمه خودش شروع می‌شود.",
   "Xbox (Microsoft's web player)": "Xbox (پخش‌کنندهٔ وب Microsoft)",
   "Xbox player": "پخش‌کنندهٔ Xbox",
   "VI Translator's player": "پخش‌کنندهٔ گیمفا",

@@ -47,6 +47,6 @@ writeFileSync(join(out, "tv.html"), html);
 const dep = (p) => readFileSync(require.resolve(p), "utf8");
 writeFileSync(
   join(out, "polyfills.js"),
-  [`// ${made}`, dep("core-js-bundle/minified.js"), dep("regenerator-runtime/runtime.js"), dep("whatwg-fetch/dist/fetch.umd.js"), dep("url-search-params-polyfill/index.js")].join("\n;\n") + "\n",
+  [`// ${made}`, dep("core-js-bundle/minified.js"), dep("regenerator-runtime/runtime.js"), dep("whatwg-fetch/dist/fetch.umd.js"), dep("url-search-params-polyfill/index.js"), lf(readFileSync(join(here, "old-styles.js"), "utf8"))].join("\n;\n") + "\n",
 );
 console.log(`web/legacy/: tv.html, common.js, polyfills.js (sources ${hash.slice(0, 12)})`);

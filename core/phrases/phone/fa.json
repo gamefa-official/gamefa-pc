@@ -18,7 +18,7 @@
  "Couldn't reach the Xbox over the network (Remote Play needs the router to allow it: UPnP, or the Xbox's ports open).": "دسترسی به Xbox از طریق شبکه ممکن نشد (بازی از راه دور نیاز دارد که روتر اجازه دهد: UPnP، یا باز بودن پورت‌های Xbox).",
  "Custom…": "سفارشی…",
  "Disconnect {name}?": "اتصال {name} قطع شود؟",
- "Enter the PIN from the PS5": "PIN نمایش‌داده‌شده روی PS5 را وارد کنید",
+ "Enter the PIN from the PS5": "کد ۸ رقمی روی صفحهٔ PS5 را وارد کنید",
  "Enter the code {name} shows": "کدی را که {name} نشان می‌دهد وارد کنید",
  "Find my consoles": "یافتن کنسول‌های من",
  "Get a sign-in code": "دریافت کد ورود",
@@ -188,5 +188,6 @@
  "Xbox isn't available in this Microsoft account's country. Change the account's country, or use the one that plays on the Xbox.": "مایکروسافت Xbox را برای کشور این حساب فعال نکرده است. با همان حسابی وارد شوید که روی ایکس‌باکس بازی می‌کند؛ اگر همان است، کشور (Region) حساب را در account.microsoft.com عوض کنید.",
  "This is a child account: an adult has to add it to a Microsoft family (or use an adult's account).": "این حساب مایکروسافت زیر سن قانونی است. یک بزرگ‌تر باید آن را به Microsoft Family اضافه کند و اجازه بدهد، یا با یک حساب بزرگسال وارد شوید.",
  "Xbox doesn't let this Microsoft account sign in (banned).": "Xbox این حساب مایکروسافت را بسته است (Ban)؛ با حساب دیگری وارد شوید.",
- "This Microsoft account hasn't accepted Xbox's terms. Sign in on xbox.com with it and accept them, then try again.": "این حساب هنوز قوانین Xbox را قبول نکرده است. یک بار در xbox.com با همین حساب وارد شوید و قبول کنید؛ بعد دوباره امتحان کنید."
+ "This Microsoft account hasn't accepted Xbox's terms. Sign in on xbox.com with it and accept them, then try again.": "این حساب هنوز قوانین Xbox را قبول نکرده است. یک بار در xbox.com با همین حساب وارد شوید و قبول کنید؛ بعد دوباره امتحان کنید.",
+ "Paused while the Xbox shows Home (so the game keeps HDR and Atmos)": "منتظر بازی: ایکس‌باکس روی صفحهٔ خانه (Home) است. بازی را که باز کنید، ترجمه خودش شروع می‌شود."
 }

@@ -528,7 +528,6 @@
     askBetaWord();
     beta.disabled = false;
   };
-  invoke("gamefa_is_test").then((t) => { if (t) document.getElementById("gamefa-beta-row").style.display = "none"; }).catch(() => {});
 
   // ---- PS5 without Sony's sign-in (gamefa-chiaki), as the Android app: account, PS5, Pair Device PIN, «شروع»
   const $g = (id) => document.getElementById(id);
@@ -1307,7 +1306,7 @@
     if (mine) {
       const m = j.mine || {};
       const t = elt("div", "", "gf-paycard");
-      for (const [what, v] of [["مدت", m.plan], ["مبلغ", m.price && faMoney(m.price) + " تومان"], ["تاریخ واریز", m.paid_at && faDay(m.paid_at)],
+      for (const [what, v] of [["مدت", m.plan], ["مبلغ", m.amount || (m.price && faMoney(m.price) + " تومان")], ["تاریخ واریز", m.paid_at && faDay(m.paid_at)],
         ["شروع اشتراک", m.start && faDay(m.start)], ["پایان اشتراک", faDay(j.until)],
         ["باقی‌مانده", faNum(Math.max(1, Math.ceil((j.until * 1000 - Date.now()) / 86400000))) + " روز"]]) {
         if (!v) continue;
@@ -1356,13 +1355,17 @@
         setTimeout(() => (b.textContent = was), 2000);
       };
       const copyRial = elt("button", "کپی مبلغ به ریال", "gamefa-btn gamefa-btn-tiny");
+      const here = () => where.places[pay.to < where.places.length ? pay.to : 0] || {};
       const mark = () => {
-        const p = j.plans.find((x) => x.id === pay.plan) || j.plans[0];
+        const at = here();
+        const p = j.plans.find((x) => x.id === (at.plan || pay.plan)) || j.plans[0];
         pay.plan = p.id;
         [...plans.children].forEach((b) => b.classList.toggle("on", b.dataset.id === p.id));
         // (the banks' apps ask for the amount in rials: both said, the rials copied)
-        sum.textContent = faMoney(p.price) + " تومان";
+        // 0.2.78 (owner 2026-12-27: "PayPal too, 5 dollars, for a year only"): such a place has its own money, plan and way
+        sum.textContent = at.amount || faMoney(p.price) + " تومان";
         rial.textContent = " = " + faMoney(p.price * 10) + " ریال";
+        rial.hidden = copyRial.hidden = !!at.amount;
         copyRial.onclick = () => copied(copyRial, String(p.price * 10));
       };
       for (const p of j.plans) {
@@ -1370,12 +1373,13 @@
         b.dataset.id = p.id;
         b.append(elt("b", p.name), faMoney(p.price) + " تومان");
         b.onclick = () => {
+          if (pay.busy) return;
           pay.plan = p.id;
-          mark();
+          if (here().plan && here().plan !== p.id) showCard(Math.max(0, where.places.findIndex((x) => !x.plan)));
+          else mark();
         };
         plans.append(b);
       }
-      mark();
       const l3 = elt("p", "مبلغ: ");
       l3.append(sum, rial, " ", copyRial);
       const to = where.places.map((x) => {
@@ -1385,7 +1389,8 @@
         box.append(l1);
         // 0.2.55 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and write: to
         // copy, press the icon")
-        const hint = elt("div", "برای کپی، روی آیکن کنار شماره بزنید.", "muted small");
+        const tip = `برای کپی، روی آیکن کنار ${x.way ? "ایمیل" : "شماره"} بزنید.`;
+        const hint = elt("div", tip, "muted small");
         hint.style.textAlign = "center";
         box.append(hint);
         for (const n of x.numbers) {
@@ -1402,10 +1407,10 @@
           copy.onclick = async () => {
             const ok = await navigator.clipboard.writeText(n.number).then(() => true, () => false);
             sign(ok ? "M5 13l4 4L19 7" : "M6 6l12 12M18 6L6 18");
-            hint.textContent = ok ? n.label + " کپی شد ✓" : "کپی نشد؛ شماره را با ماوس انتخاب کنید.";
+            hint.textContent = ok ? n.label + " کپی شد ✓" : "کپی نشد؛ آن را با ماوس انتخاب کنید.";
             setTimeout(() => {
               sign(SHEETS);
-              hint.textContent = "برای کپی، روی آیکن کنار شماره بزنید.";
+              hint.textContent = tip;
             }, 2000);
           };
           const row = elt("div");
@@ -1428,6 +1433,8 @@
           b.classList.toggle("on", i === pay.to);
           b.setAttribute("aria-pressed", i === pay.to);
         });
+        mark();
+        askWay();
       };
       if (to.length > 1) to.forEach((_, i) => {
         const b = elt("button");
@@ -1435,17 +1442,25 @@
         const g = payLogo(where.places[i], 30);
         if (g) t.prepend(g);
         b.append(t);
-        b.onclick = () => showCard(i);
+        b.onclick = () => !pay.busy && showCard(i);
         tabs.append(b);
       });
-      showCard(pay.to || 0);
       // 0.2.54: how it was sent (a sheba keeps the app open longer): asked where there is more than one way
       const ways = elt("div", "", "gf-plans");
+      const whichWay = elt("p");
+      const picStep = elt("p");
+      const kinds = where.ways.filter((w) => !where.places.some((x) => x.way === w.id));
+      const askWay = () => {
+        ways.hidden = whichWay.hidden = !!here().way || kinds.length < 2;
+        const n = j.back_days ? 4 : 3;
+        whichWay.textContent = faNum(n) + ". واریز را با کدام روش انجام دادید؟";
+        picStep.textContent = faNum(whichWay.hidden ? n : n + 1) + ". عکس رسید:";
+      };
       const markWay = () => [...ways.children].forEach((b) => {
         b.classList.toggle("on", b.dataset.way === pay.way);
         b.setAttribute("aria-pressed", b.dataset.way === pay.way);
       });
-      for (const w of where.ways) {
+      for (const w of kinds) {
         const b = elt("button");
         b.dataset.way = w.id;
         b.append(elt("b", w.name));
@@ -1459,6 +1474,7 @@
         ways.append(b);
       }
       markWay();
+      showCard(pay.to || 0);
       const card = elt("input");
       card.type = "text";
       card.dir = "ltr";
@@ -1503,8 +1519,8 @@
         if (pay.busy) return;
         const d = pay.card.replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)).replace(/[٠-٩]/g, (c) => "٠١٢٣٤٥٦٧٨٩".indexOf(c)).replace(/\D/g, "");
         if (j.back_days && d.length !== 16) return void (msg.textContent = "۱۶ رقم کارتی را که با آن پرداخت کردید بنویسید.");
-        const sent = where.ways.length === 1 ? where.ways[0].id : where.ways.some((w) => w.id === pay.way) ? pay.way : "";
-        if (where.ways.length && !sent) return void (msg.textContent = "نوع واریز را انتخاب کنید: " + where.ways.map((w) => w.name).join("، ") + ".");
+        const sent = here().way || (kinds.length === 1 ? kinds[0].id : kinds.some((w) => w.id === pay.way) ? pay.way : "");
+        if (kinds.length && !sent) return void (msg.textContent = "نوع واریز را انتخاب کنید: " + kinds.map((w) => w.name).join("، ") + ".");
         if (!pay.file) {
           msg.textContent = "عکس رسید را انتخاب کنید.";
           file.click();
@@ -1528,17 +1544,15 @@
           msg.textContent = String(e);
         }
       };
-      let step = 3;
       shop.append(plans, elt("p", "۲. " + where.how), l3, ...(to.length > 1 ? [tabs] : []), ...to,
-        ...(j.back_days ? [elt("p", faNum(step++) + ". شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
-        ...(where.ways.length > 1 ? [elt("p", faNum(step++) + ". واریز را با کدام روش انجام دادید؟"), ways] : []),
-        elt("p", faNum(step) + ". عکس رسید:"), pick, file, pic, elt("p"), send);
+        ...(j.back_days ? [elt("p", faNum(3) + ". شمارهٔ کارتی که با آن پرداخت کردید (فقط برای برگرداندن پول):"), card] : []),
+        whichWay, ways, picStep, pick, file, pic, elt("p"), send);
     }
     shop.append(msg, elt("p", "اشتراک بعد از بررسی رسید شروع می‌شود." + (j.back_days ? " تا " + faNum(j.back_days) + " روز بعد از تأیید، با پیام به پشتیبانی کل پول به همان کارت برمی‌گردد. شمارهٔ کارت و عکس رسید بعد از این مهلت پاک می‌شوند." : ""), "muted small"));
     if (j.pays?.length) {
       const l = elt("details");
       l.append(elt("summary", "پرداخت‌های من"));
-      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + faMoney(p.price) + " تومان · " + p.text + (p.why ? ": " + p.why : ""), "small"), ...(p.pic ? [seeReceipt(p)] : []));
+      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + (p.amount || faMoney(p.price) + " تومان") + " · " + p.text + (p.why ? ": " + p.why : ""), "small"), ...(p.pic ? [seeReceipt(p)] : []));
       shop.append(l);
     }
     const again = elt("button", "تازه کردن", "gamefa-btn gamefa-btn-tiny");

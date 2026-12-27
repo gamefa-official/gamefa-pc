@@ -115,9 +115,6 @@ fn http() -> reqwest::blocking::Client {
 /// or betas switched off) is thrown away.
 pub fn check(data: &Path) -> Result<Option<Update>> {
     let _ = RELEASES; // (vi-translator's GitHub: not asked)
-    if crate::TEST {
-        return Ok(None); // Gamefa PC Test: a new test is installed with its own Setup, never Gamefa's update
-    }
     let name = if cfg!(target_os = "macos") { "mac" } else { "pc" };
     let Some(all) = read_offer(&format!("{name}.json"))? else { return Ok(None) }; // nothing published yet
     if let Some(v) = all["version"].as_str() {
@@ -165,7 +162,7 @@ fn heard(data: &Path) -> (String, String) {
 pub fn is_beta(data: &Path) -> bool {
     let (by, all) = heard(data);
     let cur = crate::GAMEFA_VERSION.trim();
-    !crate::TEST && by == cur && goes_back(&all, cur)
+    by == cur && goes_back(&all, cur)
 }
 
 /// `v` is older than `cur`, this one: a beta left for everyone's version.
@@ -611,7 +608,7 @@ mod tests {
             std::fs::write(data.join("public-version"), s).unwrap();
             is_beta(&data)
         };
-        assert_eq!(is(format!("{cur} 0.0.1")), !crate::TEST);
+        assert!(is(format!("{cur} 0.0.1")));
         assert!(!is(format!("{cur} {cur}")), "everyone's now");
         assert!(!is(format!("{cur} 99.0.0")));
         assert!(!is("0.0.2 0.0.1".into()), "an older version's answer");
@@ -629,7 +626,7 @@ mod tests {
         let set = |beta, beta_back| crate::gamefa::save_prefs(&data, &crate::gamefa::Prefs { beta, beta_back, ..Default::default() });
         assert!(ready(&data).is_none(), "an older one is never offered by itself");
         set(false, true);
-        assert_eq!(ready(&data).map(|r| r.0), (!crate::TEST).then(|| "0.0.1".to_string()));
+        assert_eq!(ready(&data).map(|r| r.0), Some("0.0.1".to_string()));
         assert_eq!(offer("0.0.1", true)["back"], true);
         set(true, true);
         assert!(ready(&data).is_none(), "the beta on again: not offered");

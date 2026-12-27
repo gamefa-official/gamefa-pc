@@ -1669,6 +1669,51 @@ mod built_in_tests {
         p.call("gta6_pause", "present", f, None, &serde_json::Value::Null)
     }
 
+    /// (Gamefa, F270; support #1778: "the cards of the map come some ten seconds late") An open map is read once: the same picture again
+    /// costs no reading, a place's box only its own few, and with the cursor off it the box is gone. The readings are a real
+    /// reader's, kept by picture (`examples/map_time.rs`).
+    #[test]
+    fn f270_the_map_is_not_read_whole_again_for_each_box() {
+        struct Said(serde_json::Map<String, serde_json::Value>, std::sync::Arc<std::sync::atomic::AtomicUsize>);
+        impl crate::ocr::TextEngine for Said {
+            fn read(&self, b: &[u8], w: u32, h: u32) -> Result<Vec<crate::ocr::RawWord>> {
+                self.1.fetch_add(1, Ordering::Relaxed);
+                let hash = b.iter().fold(0xcbf29ce484222325u64, |a, x| (a ^ *x as u64).wrapping_mul(0x100000001b3));
+                let v = self.0.get(&format!("{w}x{h}:{hash:016x}")).unwrap_or_else(|| panic!("a picture never read before: {w}x{h}"));
+                Ok(v.as_array().unwrap().iter().map(|x| {
+                    let n = |i: usize| x[i].as_f64().unwrap() as _;
+                    crate::ocr::RawWord { line: x[5].as_u64().unwrap() as _, text: x[0].as_str().unwrap().into(), x: n(1), y: n(2), w: n(3), h: n(4) }
+                }).collect())
+            }
+        }
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reads = serde_json::from_slice(include_bytes!("../tests/frames/f270_reads.json")).unwrap();
+        let ocr = Ocr::with_engine(Box::new(Said(reads, asked.clone())));
+        let p = Pages::load(built_in("gta6").expect("carried")).expect("loads");
+        let mut last: Option<ScreenLayout> = None;
+        let mut look = |name: &str| {
+            let f = game_frame(name);
+            asked.store(0, Ordering::Relaxed);
+            let k = p.present("gta6_pause", &f, &ocr).expect("the map");
+            let l = match &last {
+                Some(old) => p.reread("gta6_pause", &f, &ocr, old),
+                None => p.read("gta6_pause", &f, &ocr, &k),
+            }
+            .expect("read");
+            last = Some(l.clone());
+            (asked.load(Ordering::Relaxed), l.labels.len(), l.buttons.len(), l.cards.iter().map(|c| c.head_en.clone()).collect::<Vec<_>>())
+        };
+        let first = look("map_plain.png");
+        assert_eq!((first.1, first.2, first.3.len()), (4, 5, 0), "{first:?}");
+        assert!(first.0 >= 4, "all of it read once: {first:?}");
+        assert_eq!(look("map_plain.png"), (0, 4, 5, vec![]), "the same picture: nothing read");
+        let card = look("map_box.png");
+        assert!(card.0 <= 4 && card.1 == 4 && card.2 == 5 && card.3 == ["DUNK'S ROBBERY TIPS"], "{card:?}");
+        assert_eq!(look("map_box.png"), (0, 4, 5, vec!["DUNK'S ROBBERY TIPS".into()]), "still there, nothing read");
+        let gone = look("map_plain.png");
+        assert!(gone.0 <= 4 && gone.1 == 4 && gone.2 == 5 && gone.3.is_empty(), "{gone:?}");
+    }
+
     /// (Gamefa, F206) A chat on the phone in the hand, its BACK button at the bottom right: the pale row between two of its
     /// lines was a question's thin line, and the message was drawn over, line by line, as the menu's title and sentence.
     #[test]

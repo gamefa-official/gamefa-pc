@@ -9,15 +9,10 @@ on:
     branches: [vi-205]
     paths: ['.github/workflows/gamefa-mac.yml']
   workflow_dispatch:
-    inputs:
-      release:
-        description: "Gamefa itself (com.gamefa.pc, for send-mac.sh), not Gamefa Test"
-        type: boolean
-        default: false
 
 concurrency:
-  group: gamefa-mac-${{ inputs.release && 'release' || github.event_name }}
-  cancel-in-progress: true
+  group: gamefa-mac-${{ github.event_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -49,16 +44,10 @@ jobs:
           key: gamefa-mac-${{ hashFiles('Cargo.lock', 'core/Cargo.lock') }}
           restore-keys: gamefa-mac-
 
-      - name: Version and test app
-        env:
-          RELEASE: ${{ inputs.release && '1' || '' }}
+      - name: Version
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
-          if [ -z "$RELEASE" ]; then
-            perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"mainBinaryName": "Gamefa"/"mainBinaryName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/' src-tauri/tauri.conf.json
-            cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
-          fi
           grep -E '"(version|productName|mainBinaryName|identifier)"' src-tauri/tauri.conf.json
 
       # (the game pages' reader in the app, as Windows' installer (F141): nothing of the app downloaded)
@@ -82,7 +71,6 @@ jobs:
       - name: Build
         working-directory: src-tauri
         env:
-          GAMEFA_PC_TEST: ${{ !inputs.release && '1' || '' }}
           GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
         run: npx --yes @tauri-apps/cli@2.12.5 build --target universal-apple-darwin --bundles app,dmg --config tauri.bundle.mac.json
 
@@ -103,15 +91,12 @@ jobs:
           kill $P
 
       - name: Name the files
-        env:
-          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           mkdir -p out
           APP=$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app | head -1)
-          K=$([ -n "$RELEASE" ] && echo mac || echo mac-test)
-          ditto -c -k --keepParent "$APP" "out/gamefa-$K-$V-universal.zip"
-          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Gamefa-$K-$V.dmg"
+          ditto -c -k --keepParent "$APP" "out/gamefa-mac-$V-universal.zip"
+          cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "out/Gamefa-mac-$V.dmg"
           ls -l out
 
       - uses: actions/upload-artifact@v4

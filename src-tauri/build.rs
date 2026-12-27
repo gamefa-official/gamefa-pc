@@ -28,5 +28,12 @@ fn main() {
             println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
         }
     }
+    // F228: a library of our own (ORT_LIB_PATH, gamefa-vi.yml): what ort-sys names for its downloaded one is named here
+    println!("cargo:rerun-if-env-changed=ORT_LIB_PATH");
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") && std::env::var_os("ORT_LIB_PATH").is_some() {
+        for lib in ["dxguid", "DXCORE", "DXGI", "D3D12", "DirectML"] {
+            println!("cargo:rustc-link-lib={lib}");
+        }
+    }
     tauri_build::build()
 }

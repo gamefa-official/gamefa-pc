@@ -65,16 +65,11 @@ use crate::ocr::{Crop, Ocr};
 use crate::ocr_engine::PlatformOcr;
 use crate::translate::Translator;
 
-/// Gamefa PC Test (owner 2026-12-04: "the test version removed the real one; can I have both side by side?"): built with
-/// GAMEFA_PC_TEST set (the workflow's `test` input), the app has its own name, settings, folders and install, never
-/// touches Gamefa's, and never updates itself from Gamefa's pc.json.
-// (an empty GAMEFA_PC_TEST, the release build of gamefa-vi.yml, is not a test)
-pub const TEST: bool = matches!(option_env!("GAMEFA_PC_TEST"), Some(v) if !v.is_empty());
-pub const APP_TITLE: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
+pub const APP_TITLE: &str = "Gamefa";
 // Gamefa (2026-11-22): its own settings and folders, apart from an installed VI Translator
-const IDENTIFIER: &str = if TEST { "com.gamefa.pc.test" } else { "com.gamefa.pc" };
+const IDENTIFIER: &str = "com.gamefa.pc";
 /// The folder name in Documents and Pictures (the uninstaller's hooks.nsh deletes the same: ${PRODUCTNAME}).
-const FOLDER: &str = if TEST { "Gamefa Test" } else { "Gamefa" };
+const FOLDER: &str = "Gamefa";
 /// Gamefa PC's own version (GAMEFA_VERSION; the workspace's stays vi-translator's, for its server's layout updates)
 pub(crate) const GAMEFA_VERSION: &str = include_str!("../../GAMEFA_VERSION");
 /// gamefa's translation and dub server (gtr)
@@ -100,9 +95,6 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
 /// names ("GTA 6 Translator", "Arabic Subs") to the new folders, once. The newest old folder that
 /// exists wins; nothing is moved if the new folder exists.
 fn move_old_folders() {
-    if TEST {
-        return;
-    }
     let appdata = app_data_root();
     let mut pairs = Vec::new();
     for (id, folder) in OLD_NAMES {
@@ -316,7 +308,7 @@ fn gamefa_is_beta() -> bool {
 /// the app. Releases never do.
 #[tauri::command]
 fn dev_build() -> bool {
-    cfg!(debug_assertions) || TEST
+    cfg!(debug_assertions)
 }
 
 /// Dev builds' debug server: a page's answer to an /eval (dev_debug.rs). Nothing in a release build.
@@ -1015,7 +1007,7 @@ async fn gamefa_support_send(webview: tauri::Webview, state: tauri::State<'_, Ap
             "subtitle_rows": *vi_translator_core::steady::USUAL.lock().unwrap_or_else(|e| e.into_inner()),
             "load": { "capture_fps": c.capture_fps, "interval_ms": c.interval_ms, "cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
                 "frame": state.shared.latest().map(|f| format!("{}x{}", f.w, f.h)), "compat_capture": state.shared.compat_capture.load(std::sync::atomic::Ordering::Relaxed),
-                "capture_how": state.shared.capture_how.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_hide": state.shared.overlay_hide.lock().map(|s| s.clone()).unwrap_or_default(),
+                "capture_how": state.shared.capture_how.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_glass": state.shared.overlay_glass.lock().map(|s| s.clone()).unwrap_or_default(), "overlay_hide": state.shared.overlay_hide.lock().map(|s| s.clone()).unwrap_or_default(),
                 "pages": c.profile_opts.more.iter().filter(|(_, on)| **on).map(|(k, _)| k.clone()).collect::<Vec<_>>() },
             "os": sysinfo_line(),
             // (0.2.68: which way Microsoft is asked for the Xbox, and where the direct one failed)
@@ -1075,10 +1067,36 @@ async fn gamefa_server(webview: tauri::Webview, choice: Option<String>) -> Resul
     .map_err(|e| e.to_string())?
 }
 
-/// Gamefa PC 0.2.43: is this the test app («Gamefa Test»)? Parts still being tried show there only.
+/// 0.2.78: «کجا بودم؟», «گیر کردم» and a word's meaning, asked of gtr's /help (ui/gamefa-help.js); "stuck" takes the game's picture now.
 #[tauri::command]
-fn gamefa_is_test() -> bool {
-    TEST
+async fn gamefa_help(webview: tauri::Webview, state: tauri::State<'_, AppState>, ask: serde_json::Value) -> Result<serde_json::Value, String> {
+    main_only(&webview)?;
+    let token = state.cfg.lock().unwrap().libre_key.clone();
+    if token.trim().is_empty() {
+        return Err("اول با حساب گیمفا وارد شوید.".into());
+    }
+    let frame = if ask["kind"] == "stuck" {
+        Some(state.shared.latest().ok_or("تصویری از بازی نیست. اول بازی را در برنامه باز کنید و وقتی روی صفحه است دوباره امتحان کنید.")?)
+    } else {
+        None
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut ask = ask;
+        if let Some(f) = frame {
+            // (nginx takes 256 KB on the way)
+            let mut img = String::new();
+            for q in [80, 65, 50, 35] {
+                img = snapshot::jpeg_data_url(&f, 1280, q).map_err(|e| format!("{e:#}"))?;
+                if img.len() <= 226_000 {
+                    break;
+                }
+            }
+            ask["image"] = img.into();
+        }
+        gamefa::help(&token, ask)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Gamefa PC 0.2.43: buying the subscription (card to card); see gamefa::sub_shop. Where the server has not opened it: {"closed"}.
@@ -3007,7 +3025,7 @@ fn main() {
         .plugin(hotkey::plugin())
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { cfg: cfg.clone(), shared: shared.clone(), saver: saver.clone(), memory: memory.clone(), update: update.clone() })
-        .invoke_handler(tauri::generate_handler![app_version, gamefa_is_beta, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_sub_receipt, gamefa_is_test, gamefa_server, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_news, gamefa_update_forget, gamefa_set_auto, gamefa_set_beta, gamefa_tv::gamefa_tv_ways, gamefa_tv::gamefa_tv_look, gamefa_tv::gamefa_tv_start, gamefa_tv::gamefa_tv_state, gamefa_tv::gamefa_tv_stop, gamefa_tv::gamefa_tv_page])
+        .invoke_handler(tauri::generate_handler![overlay::overlay_solid, overlay::overlay_cut, app_version, gamefa_is_beta, dev_build, dev_report, has_offline, memory_line, memory_probe, get_phone, get_buttons, update_status, install_update, lan_info, open_lan_page, find_tvs, connect_tv, list_tvs, set_tv_on, remove_tv, list_langs, list_sources, window_still, find_picture, vcam_status, sound_inputs, sound_status, set_snap_hotkey, back_to_game, get_config, save_config, gamefa_reset, page_options, settings_schema, list_windows, list_screens, list_fonts, get_screen, frame_saver_status, open_frames_folder, save_preview, open_previews_folder, take_snapshot, save_snapshot_render, open_snapshots_folder, perf_status, memory_status, memory_clear, open_xbox, ps5_status, ps5_sign_in, ps5_browser_sign_in, ps5_login_url, ps5_sign_in_address, ps5_set_account, ps5_wake, ps5_set_sound, ps5_sign_out, ps5_find, ps5_link, ps5_forget, ps5_login_pin, xbox_status, xbox_sign_in, xbox_cancel_sign_in, xbox_open_link, xbox_sign_out, xbox_consoles, xbox_choose, xbox_forget_console, xbox_set_sound, xbox_set_controllers, video_state, video_control, list_recordings, pick_video, gamefa_min, gamefa_update_progress, gamefa_dub_voice, gamefa_dub_ahead, gamefa_dub_kept, gamefa_sub, gamefa_sub_shop, gamefa_help, gamefa_sub_receipt, gamefa_server, gamefa_set_offline, gamefa_offline_status, gamefa_ps5_app, gamefa_use_sony, gamefa_support_send, gamefa_support_attach, gamefa_support_replies, gamefa_support_history, gamefa_news, gamefa_login_cancel, gamefa_quit, gamefa_open_site, gamefa_open_telegram, gamefa_meter_now, gamefa_pack_now, gamefa_pack_again, gamefa_reply_seen, gamefa_fill_screen, gamefa_chiaki_get, gamefa_ps5_status, gamefa_ps5_account, gamefa_ps5_find, gamefa_ps5_pair, gamefa_ps5_start, gamefa_ps5_quality, gamefa_chiaki_start, gamefa_ps5_forget, gamefa_account, gamefa_login, gamefa_map_open, gamefa_native, gamefa_logout, gamefa_update_status, gamefa_update_install, gamefa_update_check, gamefa_update_news, gamefa_update_forget, gamefa_set_auto, gamefa_set_beta, gamefa_tv::gamefa_tv_ways, gamefa_tv::gamefa_tv_look, gamefa_tv::gamefa_tv_start, gamefa_tv::gamefa_tv_state, gamefa_tv::gamefa_tv_stop, gamefa_tv::gamefa_tv_page])
         .setup(move |app| {
             gamefa_start::watch();
             if let Some(w) = app.get_webview_window("main") {

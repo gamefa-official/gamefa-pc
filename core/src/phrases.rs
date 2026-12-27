@@ -226,6 +226,16 @@ mod tests {
         }
     }
 
+    /// F268 (support #1767): on the Xbox's Home the stream waits for a game; that is said in Persian, with what to do.
+    #[test]
+    fn the_xbox_home_is_said_in_persian() {
+        let desktop = "Paused while {name} shows Home (so the game keeps HDR and Atmos)";
+        assert!(desktop_dictionary("fa").get(desktop).is_some_and(|s| s.contains("(Home)")));
+        // (a message with a name in it is only found through this list)
+        assert!(include_str!("../web/i18n.js").contains(&format!("\"{desktop}\",")));
+        assert!(ui_phrases("fa", Platform::Ios).contains_key("Paused while the Xbox shows Home (so the game keeps HDR and Atmos)"));
+    }
+
     #[test]
     fn the_later_dictionaries_win() {
         let desktop = desktop_dictionary("ar");

@@ -101,13 +101,13 @@ pub fn auto_update(data: &Path) -> bool {
 
 /// «نسخهٔ آزمایشی (بتا)» on: a beta is offered when newer than everyone's version
 pub fn beta(data: &Path) -> bool {
-    !crate::TEST && load_prefs(data).beta
+    load_prefs(data).beta
 }
 
 /// the beta was switched off: everyone's version, older or not
 pub fn beta_back(data: &Path) -> bool {
     let p = load_prefs(data);
-    !crate::TEST && !p.beta && p.beta_back
+    !p.beta && p.beta_back
 }
 
 /// Gamefa PC 0.1.17 (owner 2026-11-23: "sending a message to support and getting its answer, in the Windows app too;
@@ -238,6 +238,32 @@ pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_jso
     }
 }
 
+/// gtr's /help: its answer, or why not, in Persian.
+pub fn help(token: &str, mut ask: serde_json::Value) -> Result<serde_json::Value, String> {
+    ask["key"] = token.trim().into();
+    let r = reqwest::blocking::Client::new()
+        .post(format!("{}/help", vi_translator_core::gamefa_net::base()))
+        .json(&ask)
+        .timeout(Duration::from_secs(75))
+        .send()
+        .map_err(|_| {
+            vi_translator_core::gamefa_net::failed();
+            "به سرور گیمفا نرسیدیم؛ اینترنت را بررسی کنید و دوباره بزنید.".to_string()
+        })?;
+    let code = r.status().as_u16();
+    let j: serde_json::Value = r.json().unwrap_or_default();
+    help_answer(code, j)
+}
+
+fn help_answer(code: u16, j: serde_json::Value) -> Result<serde_json::Value, String> {
+    match (code, j["error"].as_str()) {
+        (200, None) if j.is_object() => Ok(j),
+        (_, Some(e)) if !e.is_empty() && !e.is_ascii() => Err(e.to_string()),
+        (429, _) => Err("کمی صبر کنید و دوباره بزنید.".into()),
+        _ => Err("سرور گیمفا جواب نداد؛ چند ثانیه بعد دوباره بزنید.".into()),
+    }
+}
+
 /// Gamefa PC 0.2.74 (owner 2026-12-25: "the member must be able to see their own receipt, with a button on the subscription page"):
 /// the picture of this member's payment `id`, for the page's <img> (gtr 0.76.9 gives it to the one who sent it only).
 pub fn sub_receipt(token: &str, id: i64) -> Result<String, String> {
@@ -272,7 +298,7 @@ pub fn gone_text(code: u16, j: &serde_json::Value) -> Option<String> {
 fn sub_ask(token: &str, pay: Option<serde_json::Value>, shop: bool) -> Result<(u16, serde_json::Value), String> {
     // (pay=1: the shop is drawn: the banks' logos too) (t=1: the test app, where the subscription is needed already, for the accounts that try it)
     // (0.2.56: tg=1, nc=1: this app draws the Telegram button and a newcomer's free hours itself)
-    let url = format!("{}/sub?tg=1&nc=1&pay={}&t={}", vi_translator_core::gamefa_net::base(), shop as u8, crate::TEST as u8);
+    let url = format!("{}/sub?tg=1&nc=1&pp=1&pay={}&t=0", vi_translator_core::gamefa_net::base(), shop as u8);
     let c = reqwest::blocking::Client::new();
     let r = match pay {
         Some(mut b) if b.is_object() => {
@@ -832,6 +858,14 @@ pub fn sub_check(data: &Path, token: &str) -> Sub {
 mod sub_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_games_help_says_the_servers_own_words() {
+        assert_eq!(help_answer(200, json!({"text": "برو سمت در."})).unwrap()["text"], "برو سمت در.");
+        assert_eq!(help_answer(429, json!({"error": "بعدی از ساعت ۱۸:۰۰"})).unwrap_err(), "بعدی از ساعت ۱۸:۰۰");
+        assert!(help_answer(502, serde_json::Value::Null).unwrap_err().contains("دوباره"));
+        assert!(help_answer(400, json!({"error": "bad"})).unwrap_err().contains("دوباره"));
+    }
 
     /// F219: "log in first" beside the plan: the login had ended, another computer had taken its place
     #[test]

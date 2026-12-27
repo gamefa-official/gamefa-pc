@@ -104,6 +104,7 @@ window.I18N = (() => {
       "Waiting for {name} to get ready …",
       "Connecting to {name} …",
       "Playing on {name} ({n} controller(s))",
+      "Paused while {name} shows Home (so the game keeps HDR and Atmos)",
       "The Xbox refused the stream. ({error})",
       "Microsoft refused the sign-in ({error}).",
       "Playing the video \"{name}\"",

@@ -1999,7 +1999,9 @@ impl Reader {
                             // Only the content area's picture moved, not a translated box, tab or button row (an
                             // animated picture, a live map, the game behind the menu): read again at most once
                             // a second, not every frame.
-                            let settling = changed && !gone && !due && menu_read_at.elapsed() < Duration::from_secs(1);
+                            // (Gamefa, F270: a page that reads again only what changed can look three times as often)
+                            let quick = Duration::from_millis(if p.can(&id, "reread") { 350 } else { 1000 });
+                            let settling = changed && !gone && !due && menu_read_at.elapsed() < quick;
                             // a state of this tab seen before, matching what's on screen now
                             let tab = format!("{id}/{}", screens::selected_tab_name(old).unwrap_or(""));
                             let known = (gone || changed)
@@ -2019,6 +2021,8 @@ impl Reader {
                             } else if let Some((_, sig, menu)) = known {
                                 let mut l = old.clone();
                                 (l.menu, l.content_sig) = (menu.clone(), sig.clone());
+                                // (Gamefa, F270: a state with a card is never kept, so none belongs to this one)
+                                l.cards.clear();
                                 screen_checked = Instant::now();
                                 found = Some(l);
                             } else if gone && !due && old.labels.iter().all(|l| screens::region_same(&frame, &l.rect, &l.sig)) {
@@ -2178,7 +2182,7 @@ impl Reader {
                     // Remember this state of the tab (and add lines an earlier read of it found but
                     // this one missed, if they're still on screen). Only a layout that matches the
                     // picture on screen — not one just trimmed while the page changes under it.
-                    if let Some((content_rect, _)) = screens::menu_rects(layout).filter(|(r, _)| !screens::content_changed_in(&frame, r, &layout.content_sig)) {
+                    if let Some((content_rect, _)) = screens::menu_rects(layout).filter(|_| layout.cards.is_empty()).filter(|(r, _)| !screens::content_changed_in(&frame, r, &layout.content_sig)) {
                         let tab = format!("{}/{}", layout.id, screens::selected_tab_name(layout).unwrap_or(""));
                         // (the same row: on its line, and at its place or overlapping it — a script that lines a list's rows
                         // up moves their boxes, and the earlier, unaligned ones came back as rows this read "missed")

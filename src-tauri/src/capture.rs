@@ -75,6 +75,8 @@ pub struct Shared {
     /// Gamefa: how the window is read now, and whether Windows keeps the overlays out of screen captures (support's report).
     pub capture_how: Mutex<String>,
     pub overlay_hide: Mutex<String>,
+    /// F269: is the subtitles' window see-through on this PC (for support)
+    pub overlay_glass: Mutex<String>,
     /// The virtual camera's state for the Show on tab ("" while it's off).
     pub vcam_status: Mutex<String>,
     /// The capture card's sound: what it's doing ("" while it's off or there's no card).

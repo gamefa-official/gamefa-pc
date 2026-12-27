@@ -83,6 +83,7 @@
     .gf-badge[hidden] { display: none; }
     button[data-tab="guide"] { position: relative; }
     .gf-plans { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    .gf-plans[hidden] { display: none; }
     .gf-plans button { flex: 1 1 130px; padding: 12px 8px; border-radius: 12px; border: 1px solid var(--line, #0003); background: transparent; color: inherit; font: inherit; cursor: pointer; line-height: 1.8; }
     .gf-plans button.on { border: 2px solid #ec204b; background: rgba(236,32,75,.1); }
     .gf-plans b { display: block; font-size: 16px; }
@@ -397,6 +398,7 @@
         <button data-tab="source" class="active"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg><span data-i18n>Source</span></button>
         <button data-tab="show"><svg viewBox="0 0 24 24"><path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><path d="M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4"/><path d="M2 20h.01"/></svg><span data-i18n>Show on</span></button>
         <button data-tab="snapshot"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.5"/></svg><span data-i18n>Snapshot</span></button>
+        <button data-tab="gamehelp"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.2 1.1 2V16h5v-.2c0-.8.4-1.5 1.1-2A6 6 0 0 0 12 3Z"/></svg><span>کمک بازی</span></button>
         <button data-tab="guide"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg><span>راهنما</span><span id="gamefa-guide-badge" class="gf-badge" hidden>1</span></button>
         <button id="gamefa-map-btn" data-tab="map" type="button" title="نقشهٔ بازی‌ها"><svg viewBox="0 0 24 24"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2Z"/><path d="M9 4v14M15 6v14"/></svg><span>نقشه</span></button>
         <button data-tab="translator"><svg viewBox="0 0 24 24"><path d="M4 5h9M8.5 3v2M6 5c1 4 4 7 7 8M11 5c-1 4-4 7-7 8"/><path d="M13 21l4-9 4 9M14.5 18h5"/></svg><span data-i18n>Translator</span></button>
@@ -742,6 +744,12 @@
           <div class="form" id="snap-form"></div>
         </div>
 
+        <!-- 0.2.78: «کجا بودم؟», «گیر کردم», the words (gamefa-help.js) -->
+        <div class="tab hidden" id="tab-gamehelp">
+          <h3>کمک بازی</h3>
+          <div id="gf-help-body"></div>
+        </div>
+
         <div class="tab hidden" id="tab-translator">
           <!-- Gamefa: Persian with gamefa's server, nothing to pick (the controls stay for app.js, hidden) -->
           <div class="gamefa-note">ترجمه به فارسی با سرور گیمفا انجام می‌شود. هر جمله فقط یک بار ترجمه می‌شود و برای همهٔ بازیکن‌ها در حافظه می‌ماند.</div>
@@ -851,6 +859,12 @@
               <p>از نسخهٔ 0.2.61 برنامه خودش این را می‌فهمد: تا دو دقیقه صبر کنید یا یک بار دیگر بازش کنید؛ با «حالت امن» (بدون کارت گرافیک) بالا می‌آید. اگر نیامد، دلیلش را در یک پیام می‌نویسد و گزارشش برای پشتیبانی فرستاده می‌شود.</p>
               <h4>۲۲) در The Witcher 3 چه چیزهایی فارسی می‌شود؟</h4>
               <p>زیرنویس و دوبلهٔ گفت‌وگوها، و نوشته‌های بازی: دفترچه (Glossary: شخصیت‌ها، هیولاها و کتاب‌ها)، داستان مأموریت‌ها (Quests)، نامه‌ها و یادداشت‌ها، و جواب‌هایی که باید از بینشان انتخاب کنید. بازی را از «بازی شما» روی The Witcher 3 بگذارید. وقتی یک صفحه را باز می‌کنید، یکی دو ثانیه روی همان صفحه بمانید تا ترجمه بیاید؛ دفعهٔ بعد فوری می‌آید. «بالاتر بردن زیرنویس» در این بازی کار نمی‌کند، چون فارسی روی جواب‌ها می‌افتاد؛ «بالا» و «وسط» کار می‌کنند.</p>
+              <h4>۲۳) داستان بازی را فراموش کرده‌ام، یا جایی گیر کرده‌ام</h4>
+              <p>در منوی کنار برنامه «کمک بازی» را بزنید: «کجا بودم؟» جمله‌هایی را که تا حالا شنیده‌اید خلاصه می‌کند، «گیر کردم» همان لحظهٔ تصویر بازی را نگاه می‌کند و می‌گوید قدم بعدی چیست، و «کلمه‌ها» معنی کلمه‌های انگلیسی جمله‌های اخیر را می‌گوید.</p>
+              <h4>۲۴) وسط بازی یک صفحهٔ خاکستری یا سفید روی تصویر می‌آید</h4>
+              <p>از نسخهٔ 0.2.78 برنامه خودش این را می‌فهمد و پنجرهٔ زیرنویس را فقط به اندازهٔ خود نوشته نگه می‌دارد. اگر باز هم دیدید، بازی را با «نمایش داخل برنامه» شروع کنید و از «پشتیبانی» گزارش بفرستید.</p>
+              <h4>۲۵) با PayPal چطور اشتراک بخرم؟</h4>
+              <p>در بخش «اشتراک» از بین جاهای پرداخت، PayPal را بزنید. PayPal فقط برای اشتراک یک‌ساله است و مبلغش به دلار همان‌جا نوشته شده. مبلغ را به ایمیلی که نشان داده می‌شود بفرستید، از رسید PayPal اسکرین‌شات بگیرید و همان‌جا ارسال کنید.</p>
             </div>
           </details>
 
@@ -1189,6 +1203,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0278"><b dir="ltr">0.2.78</b><ul><li>«کمک بازی» به ویندوز و مک هم آمد: «کجا بودم؟» می‌گوید داستان تا کجا رسیده بود، «گیر کردم» از روی تصویر بازی قدم بعدی را می‌گوید، و در «کلمه‌ها» با زدن روی هر کلمهٔ انگلیسی معنی‌اش می‌آید و در دفترتان می‌ماند.</li><li>ویندوز: روی بعضی کامپیوترها وسط بازی یک صفحهٔ خاکستری می‌افتاد؛ حالا برنامه خودش متوجه می‌شود و فقط خود زیرنویس را نشان می‌دهد.</li><li>ویندوز: برنامه روی پردازنده‌های قدیمی (پیش از ۲۰۱۳) هم باز می‌شود.</li><li>پرداخت با PayPal: برای اشتراک یک‌ساله، در کنار بانک‌ها.</li><li>نقشهٔ GTA VI: کارت جاهایی که نشانگر رویشان می‌رود خیلی زودتر فارسی می‌شود و کارت قبلی روی صفحه نمی‌ماند.</li><li>زیرنویس روی تلویزیون‌های قدیمی (ال‌جی ۲۰۱۴ و ۲۰۱۵): نوار سیاه اضافه کنار زیرنویس برداشته شد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0277"><b dir="ltr">0.2.77</b><ul><li>Red Dead Redemption 2: هدف مأموریت پایین صفحه (مثل «Escape through the sugar cane fields») درست خوانده می‌شود و فارسی‌اش درست بالای همان خط می‌آید؛ قبلاً در بعضی صفحه‌ها حروفش نصفه خوانده می‌شد و ترجمهٔ بی‌ربط می‌آمد.</li><li>پیش از نصب نسخهٔ تازه، «چه چیزهایی تازه است؟» کنار پیام به‌روزرسانی تغییرهای آن نسخه را نشان می‌دهد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0276"><b dir="ltr">0.2.76</b><ul><li>The Witcher 3: انتخاب‌های سفیدرنگ گرالت هم فارسی می‌شوند؛ قبلاً فقط زردها ترجمه می‌شدند.</li><li>زمان‌بندی خواندن: زمانِ صبر پیش از ترجمه حداکثر نیم ثانیه است تا جمله‌های کوتاه جا نمانند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0275"><b dir="ltr">0.2.75</b><ul><li>صفحه‌های ۱۶:۱۰ (مثل مک‌بوک و بعضی لپ‌تاپ‌ها): در تمام‌صفحه، چپ و راست بازی و حرف اول منوها دیگر بریده نمی‌شود؛ کل تصویر دیده می‌شود، بدون نوار سیاه.</li><li>The Witcher 3: جمله‌هایی که گرالت باید انتخاب کند، در صحنه‌های تاریک هم فارسی می‌شوند؛ قبلاً در این صحنه‌ها انگلیسی می‌ماندند.</li><li>«ناحیه‌های خواندن»: حالا در همهٔ بازی‌ها می‌توانید ناحیهٔ تازه اضافه کنید تا برنامه جای دیگری از صفحه را هم بخواند. با زدن دکمه، یک نسخهٔ خودتان از آن بازی ساخته می‌شود و بازی آماده دست نمی‌خورد؛ جا و اندازهٔ ناحیه را با ماوس عوض کنید.</li></ul></div>
@@ -1419,6 +1434,7 @@
     <script src="app.js"></script>
     <script src="gamefa.js"></script>
     <script src="gamefa-dub.js"></script>
+    <script src="gamefa-help.js"></script>
     <script src="gamefa-tv.js"></script>
   </body>
 </html>

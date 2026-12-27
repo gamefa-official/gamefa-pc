@@ -91,6 +91,51 @@ fn overlay_rect(a: &Area, cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     rect_for(&a.placement, area_px(a, cw, ch), cw, ch)
 }
 
+/// F269 (#1371 = #1776: "in full screen a grey page in the middle of the game"): on some PCs Windows draws the subtitles' see-through
+/// window as a solid box. Looked at once it is up with nothing in it: where such a PC is found, each overlay window is cut to the
+/// text it shows (overlay.html sends where that is), so nothing of the box is left over the game.
+#[derive(Clone, Copy, PartialEq, Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum Glass {
+    Clear,
+    Solid,
+    /// one colour all over with the window gone too (a loading page, a black picture): to be asked again
+    Unsure,
+}
+
+/// `up`: the screen's colours at some places inside the empty window; `gone`: the same places with it hidden.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn glass(up: &[u32], gone: &[u32]) -> Glass {
+    let one = |v: &[u32]| v.windows(2).all(|p| p[0] == p[1]);
+    if up.is_empty() || up.len() != gone.len() {
+        return Glass::Unsure;
+    }
+    if !one(up) {
+        return Glass::Clear;
+    }
+    match gone.iter().filter(|c| **c != up[0]).count() {
+        0 => Glass::Unsure,
+        n if n * 3 >= gone.len() => Glass::Solid,
+        _ => Glass::Unsure,
+    }
+}
+
+static SOLID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Are the overlay windows to be cut to their text on this PC?
+#[tauri::command]
+pub fn overlay_solid() -> bool {
+    SOLID.load(Ordering::Relaxed)
+}
+
+/// Where the text of this overlay window is, in its own pixels ([x, y, w, h] each).
+#[tauri::command]
+pub fn overlay_cut(window: tauri::WebviewWindow, rects: Vec<[i32; 4]>) {
+    if window.label().starts_with("ov-") && overlay_solid() {
+        win_ops::cut(&window, &rects);
+    }
+}
+
 fn ensure_window(app: &AppHandle, label: &str, area_id: &str) -> Option<tauri::WebviewWindow> {
     if let Some(w) = app.get_webview_window(label) {
         return Some(w);
@@ -123,6 +168,8 @@ pub fn position_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared
     let mut with_text: HashMap<String, std::time::Instant> = HashMap::new();
     let mut tick = 0u32;
     let mut hidden_from_capture = false;
+    let mut looks = 0; // F269: the empty window looked at so far
+    let mut empty_since: Option<std::time::Instant> = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
         tick = tick.wrapping_add(1);
@@ -241,7 +288,53 @@ pub fn position_loop(app: AppHandle, cfg: Arc<Mutex<Config>>, shared: Arc<Shared
                 }
             }
         }
+
+        // F269: once the subtitles' window stands empty for a second, is it see-through here?
+        #[cfg(windows)]
+        if !overlay_solid() && looks < 12 {
+            let sub = label_for("subtitles");
+            let empty = !with_text.contains_key("subtitles") && shown.get(&sub) == Some(&true);
+            let since = *empty_since.get_or_insert(now);
+            if !empty {
+                empty_since = None;
+            } else if now.duration_since(since) > Duration::from_millis(1000 + 4000 * u64::from(looks > 0)) {
+                empty_since = None;
+                looks += 1;
+                if let Some(r) = last_rect.get(&sub).copied() {
+                    match look_at_glass(&app, &shared, r) {
+                        Glass::Clear => looks = 12,
+                        Glass::Solid => {
+                            SOLID.store(true, Ordering::Relaxed);
+                            let _ = app.emit("overlay-solid", ());
+                        }
+                        Glass::Unsure => {}
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (&mut looks, &mut empty_since);
     }
+}
+
+/// The subtitles' window is up and empty: is it see-through? (`Glass`; "Unsure" is asked again, some times)
+#[cfg(windows)]
+fn look_at_glass(app: &AppHandle, shared: &Shared, r: (i32, i32, i32, i32)) -> Glass {
+    let Some(win) = app.get_webview_window(&label_for("subtitles")) else { return Glass::Unsure };
+    let up = win_ops::colours(r);
+    // (a picture of the game itself in all these places: nothing to hide it for)
+    let same = up.windows(2).all(|p| p[0] == p[1]);
+    let found = if same {
+        win_ops::hide(&win);
+        std::thread::sleep(Duration::from_millis(120));
+        let gone = win_ops::colours(r);
+        win_ops::show(&win);
+        glass(&up, &gone)
+    } else {
+        Glass::Clear
+    };
+    *shared.overlay_glass.lock().unwrap_or_else(|e| e.into_inner()) = format!("{found:?} {:06x}", up.first().copied().unwrap_or(0));
+    found
 }
 
 /// Placing, showing and hiding overlay windows without ever taking focus from the game.
@@ -300,6 +393,45 @@ mod win_ops {
         }
     }
 
+    /// The screen's colours at 24 places inside this rect.
+    pub fn colours(r: (i32, i32, i32, i32)) -> Vec<u32> {
+        use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+        let mut out = Vec::with_capacity(24);
+        unsafe {
+            let dc = GetDC(None);
+            if dc.is_invalid() {
+                return out;
+            }
+            for i in 0..24 {
+                let (col, row) = (i % 6, i / 6);
+                let c = GetPixel(dc, r.0 + r.2 * (2 * col + 1) / 12, r.1 + r.3 * (2 * row + 1) / 8);
+                if c.0 != u32::MAX {
+                    out.push(c.0);
+                }
+            }
+            ReleaseDC(None, dc);
+        }
+        out
+    }
+
+    /// Only these parts of the window are drawn (none: nothing of it).
+    pub fn cut(win: &tauri::WebviewWindow, rects: &[[i32; 4]]) {
+        use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn};
+        let Some(h) = hwnd(win) else { return };
+        unsafe {
+            let all = CreateRectRgn(0, 0, 0, 0);
+            for r in rects.iter().take(64) {
+                let one = CreateRectRgn(r[0], r[1], r[0] + r[2].max(0), r[1] + r[3].max(0));
+                CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
+                let _ = DeleteObject(one.into());
+            }
+            // (the region is Windows' from here on)
+            if SetWindowRgn(h, Some(all), true) == 0 {
+                let _ = DeleteObject(all.into());
+            }
+        }
+    }
+
     pub fn hide(win: &tauri::WebviewWindow) {
         if let Some(h) = hwnd(win) {
             unsafe {
@@ -318,6 +450,8 @@ mod win_ops {
     pub fn hide_answer(_win: &tauri::WebviewWindow) -> String {
         String::new()
     }
+
+    pub fn cut(_win: &tauri::WebviewWindow, _rects: &[[i32; 4]]) {}
 
     pub fn never_focus(win: &tauri::WebviewWindow) {
         let _ = win.set_focusable(false);
@@ -348,5 +482,25 @@ mod win_ops {
 
     pub fn hide(win: &tauri::WebviewWindow) {
         let _ = win.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F269: a solid grey box over the game is told from a clear window, and from a picture that is one colour itself.
+    #[test]
+    fn f269_a_solid_overlay_window_is_noticed() {
+        let game: Vec<u32> = (0..24).map(|i| 0x102030 + i * 7).collect();
+        let (grey, black) = (vec![0x2b2b2b; 24], vec![0; 24]);
+        assert_eq!(glass(&grey, &game), Glass::Solid);
+        assert_eq!(glass(&game, &game), Glass::Clear);
+        assert_eq!(glass(&black, &black), Glass::Unsure, "a loading page");
+        assert_eq!(glass(&grey, &grey), Glass::Unsure);
+        assert_eq!(glass(&[], &[]), Glass::Unsure);
+        let mut few = grey.clone();
+        few[3] = 1;
+        assert_eq!(glass(&grey, &few), Glass::Unsure, "one place changed by itself");
     }
 }

@@ -1,23 +1,13 @@
-# Gamefa on VI Translator 2.0.5 (checklist W): every push to vi-205 builds «Gamefa Test» for Windows x64:
-# its own app beside Gamefa (name, id, folders, yellow icon; no updates), with its installer. Test only: nothing
-# here is published; the setup goes to play.gamefa.com/gtr/dl/test/ for the owner's test.
-name: Gamefa VI (Windows test)
+# Gamefa for Windows x64 (checklist W, on VI Translator 2.0.5): the program and its installer, started by hand; what it makes is
+# published by send-pc.sh, first as a beta (owner 2026-12-27: no separate test app, the beta does that work).
+name: Gamefa VI (Windows)
 
 on:
-  push:
-    branches: [vi-205]
-    paths-ignore: ['.github/workflows/gamefa-arm-check.yml']
   workflow_dispatch:
-    inputs:
-      release:
-        description: "Gamefa itself (com.gamefa.pc, for send-pc.sh), not Gamefa Test"
-        type: boolean
-        default: false
 
-# (2026-12-18: a push no longer cancels a release build: each its own group)
 concurrency:
-  group: gamefa-vi-${{ inputs.release && 'release' || github.event_name }}
-  cancel-in-progress: true
+  group: gamefa-vi
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -50,32 +40,21 @@ jobs:
           restore-keys: gamefa-vi-win-
 
       # (the installer shows Gamefa PC's own version)
-      - name: Version and test app
-        env:
-          RELEASE: ${{ inputs.release && '1' || '' }}
+      - name: Version
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           perl -0pi -e 's/"version": "[^"]*"/"version": "'"$V"'"/' src-tauri/tauri.conf.json
-          # (owner 2026-12-07: "once done, published": the release build is Gamefa itself, as gamefa-pc.yml made it)
-          if [ -n "$RELEASE" ]; then grep -E '"(version|productName|mainBinaryName|identifier)"' src-tauri/tauri.conf.json; exit 0; fi
-          perl -0pi -e 's/"productName": "Gamefa"/"productName": "Gamefa Test"/; s/"mainBinaryName": "Gamefa"/"mainBinaryName": "Gamefa Test"/; s/"identifier": "com.gamefa.pc"/"identifier": "com.gamefa.pc.test"/; s/"title": "Gamefa"/"title": "Gamefa Test"/; s#icons/icon.ico#icons/icon-test.ico#; s#icons/icon.png#icons/icon-test.png#' src-tauri/tauri.conf.json
-          cp src-tauri/icons/icon-test.ico src-tauri/icons/icon.ico
-          cp src-tauri/icons/icon-test.png src-tauri/icons/icon.png
-          grep -E '"(version|productName|mainBinaryName|identifier|title)"' src-tauri/tauri.conf.json
+          grep -E '"(version|productName|mainBinaryName|identifier)"' src-tauri/tauri.conf.json
 
       # F141 (owner 2026-12-07: "everything of the app in the package; only subtitles and maps downloaded"): gamefa-chiaki
       # (the separate full screen, ~113 MB) and the game pages' reader (PaddleOCR models, ~133 MB) go in the installer,
       # each checked against its SHA-256; the app then never downloads them (gamefa_ps5::bundled_root, main.rs ocr dir).
       - name: Bundled files (gamefa-chiaki, page reader)
-        env:
-          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           set -eu
           B=src-tauri/bundled
           mkdir -p "$B/chiaki" "$B/ocr"
           J=$(curl -fsSL --retry 5 "https://play.gamefa.com/gtr/dl/chiaki.json?t=$(date +%s)" || curl -fsSL --retry 5 "https://app.gamefa.com/dl/chiaki.json?t=$(date +%s)")
-          # (a gamefa-chiaki still being tested: in Gamefa Test alone)
-          if [ -z "$RELEASE" ] && [ -f src-tauri/chiaki-test.json ]; then J=$(cat src-tauri/chiaki-test.json); fi
           URL=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['url'])")
           SUM=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['sha256'])")
           VER=$(echo "$J" | python -c "import sys,json;print(json.load(sys.stdin)['version'])")
@@ -104,11 +83,26 @@ jobs:
           ls -l "$B/crt"; echo "from $C"
           du -sh "$B"/*
 
+      # F228 (#1490, #1495, #1572-#1575): the ready library asks for a processor of 2013 or newer (AVX2 all over it): the app ended
+      # before its first line on an older one. The same version built without that (branch ort-baseline, gamefa-ort.yml).
+      - name: The text reader's library, for older processors too
+        run: |
+          set -eu
+          curl -fsSL --retry 5 -o ort.lzma2 https://github.com/gamefa-official/gamefa-pc/releases/download/ort-1.31.0-baseline/ort-1.31.0-x64-directml-baseline.tar.lzma2
+          echo "46161daf0827ae90909267ed59c49dd22339b9c3db0323bc665a9f7b6400bfe9  ort.lzma2" | sha256sum -c -
+          python - <<'PY'
+          import io, lzma, tarfile
+          t = lzma.decompress(open('ort.lzma2', 'rb').read(), format=lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA2, 'dict_size': 1 << 26}])
+          f = tarfile.open(fileobj=io.BytesIO(t))
+          open('onnxruntime.lib.part', 'wb').write(f.extractfile('onnxruntime.lib').read())
+          PY
+          mkdir -p target/ort-baseline && mv onnxruntime.lib.part target/ort-baseline/onnxruntime.lib && rm ort.lzma2
+          echo "ORT_LIB_PATH=$(cygpath -w "$PWD/target/ort-baseline")" >> "$GITHUB_ENV"
+
       # Tauri's own build: the program and its installer (NSIS, per user); the CLI is the tauri crate's version
       - name: Build
         working-directory: src-tauri
         env:
-          GAMEFA_PC_TEST: ${{ !inputs.release && '1' || '' }}
           GAMEFA_PC_DEV_SECRET: ${{ secrets.GAMEFA_PC_DEV_SECRET }}
         run: npx --yes @tauri-apps/cli@2.12.5 build --target x86_64-pc-windows-msvc --bundles nsis --config tauri.bundle.json
 
@@ -127,7 +121,7 @@ jobs:
           "installed: $($exe.FullName)"
           Get-ChildItem $exe.Directory -Filter *.dll | Select-Object Name, Length | Out-String
           if (-not (Test-Path (Join-Path $exe.Directory 'msvcp140.dll'))) { throw 'no runtime beside the program' }
-          $id = if ('${{ inputs.release }}' -eq 'true') { 'com.gamefa.pc' } else { 'com.gamefa.pc.test' }
+          $id = 'com.gamefa.pc'
           $d = "$env:APPDATA/$id"
           $p = Start-Process $exe.FullName -PassThru
           $ok = $false
@@ -183,23 +177,16 @@ jobs:
           Get-Process Gamefa* -ErrorAction SilentlyContinue | Stop-Process -Force
 
       - name: Name the files
-        env:
-          RELEASE: ${{ inputs.release && '1' || '' }}
         run: |
           V=$(tr -d '[:space:]' < GAMEFA_VERSION)
           mkdir -p out
-          if [ -n "$RELEASE" ]; then
-            # (the names send-pc.sh takes: the program for the in-app update, the installer for the site)
-            cp target/x86_64-pc-windows-msvc/release/Gamefa.exe "out/gamefa-pc-$V-windows-x64.exe"
-            cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
-            ls -l out
-            exit 0
-          fi
-          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-test-vi-$V-setup.exe"
+          # (the names send-pc.sh takes: the program for the in-app update, the installer for the site)
+          cp target/x86_64-pc-windows-msvc/release/Gamefa.exe "out/gamefa-pc-$V-windows-x64.exe"
+          cp target/x86_64-pc-windows-msvc/release/bundle/nsis/*_"$V"_*-setup.exe "out/gamefa-pc-setup-$V-windows-x64.exe"
           ls -l out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.release && 'gamefa-pc-windows-x64' || 'gamefa-pc-test-vi-windows-x64' }}
+          name: gamefa-pc-windows-x64
           path: out/*
           if-no-files-found: error

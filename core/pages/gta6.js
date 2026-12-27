@@ -6692,8 +6692,7 @@ function mapPieces(f) {
     const t = vi.buttonWord(p.en);
     const ar = word || (t && t[1]) || "";
     const h = p.y1 - p.y0;
-    const ink = f.pixels({ x: p.x0, y: p.y0, w: p.x1 - p.x0, h }, { step: 1, bright: [95, 255], spread: [0, 28], median: true });
-    const b = { en: p.en, ar, fg: ink.median ? hex(ink.median) : "#ffffff", text_rect: f.box(p.x0, p.y0, p.x1 - p.x0, h), beside: true, outline: true };
+    const b = { en: p.en, ar, fg: buttonInk(f, p.x0, p.y0, p.x1 - p.x0, h), text_rect: f.box(p.x0, p.y0, p.x1 - p.x0, h), beside: true, outline: true };
     // its icon: the first shape just right of the word
     const ic = f.blobs({ x: p.x1 + 2, y: Math.max(p.y0 - h, 0), w: Math.round(h * 3), h: h * 3 }, { gap: 2, bright: [90, 255], spread: [0, 40] })
       .find((o) => o.h >= h * 0.8 && o.w >= h * 0.6 && o.w <= h * 2.8 && o.h <= h * 2);
@@ -7177,11 +7176,74 @@ function readMapIndex(f) {
  *  index open, the index too. */
 function readMap(f, k, tabs, menu) {
   const cards = [];
-  const card = partOn("pause_map") && objectiveCard(f);
+  // (Gamefa, F270, support #1778: the box of a place ten seconds late on a phone, the last place's Persian still up:
+  // the map moves all the time, and each time every word of the page was read again, twelve reads one after another.
+  // The box of the place first; its buttons and the objective, always the same, only now and then, never with a new box)
+  const was = MAP_SEEN.box;
+  const box = partOn("pause_map_box") && k.box && placeCard(f, k.box);
+  const busy = !!box && MAP_SEEN.box !== was;
+  const card = partOn("pause_map") && mapObjective(f, busy);
   if (card) cards.push(card);
-  const box = partOn("pause_map_box") && k.box && infoCard(f, k.box);
   if (box) cards.push(box);
-  return { tabs, menu, mapButtons: true, buttons: partOn("pause_map_buttons") ? mapPieces(f) : [], cards };
+  return { tabs, menu, mapButtons: true, buttons: partOn("pause_map_buttons") ? mapButtons(f, busy) : [], cards };
+}
+
+// what the map's last readings found (see readMap): forgotten when the page goes (`ended`)
+const MAP_SEEN = { box: null, goal: null, buttons: null };
+
+/** Six bands of the info box, each a small picture: any other line in it changes one. */
+function boxBands(b) {
+  const h = (b.y1 - b.y0) / 6;
+  return [0, 1, 2, 3, 4, 5].map((i) => ({ x: b.x0 + 2, y: Math.round(b.y0 + i * h), w: Math.max(b.x1 - b.x0 - 4, 1), h: Math.max(Math.round(h), 1) }));
+}
+
+/** The place's box as read before while it looks the same (moved with the map or not), else read now. */
+function placeCard(f, b) {
+  const was = MAP_SEEN.box, now = Date.now(), W = b.x1 - b.x0, H = b.y1 - b.y0;
+  const same = was && Math.abs(was.w - W) <= 3 && Math.abs(was.h - H) <= 3 && boxBands(b).every((r, i) => f.same(r, was.sigs[i]));
+  if (same && now - was.at < 6000) return Object.assign({}, was.card, { rect: f.box(b.x0, b.y0, W, H) });
+  const card = infoCard(f, b);
+  // (not readable this time, the picture the same: as it was)
+  if (!card && same) return Object.assign({}, was.card, { rect: f.box(b.x0, b.y0, W, H) });
+  MAP_SEEN.box = card ? { card, w: W, h: H, at: now, sigs: boxBands(b).map((r) => f.sig(r)) } : null;
+  return card;
+}
+
+/** The map's objective, read again every ten seconds (its pink line gone: gone at once). */
+function mapObjective(f, busy) {
+  const was = MAP_SEEN.goal, now = Date.now();
+  if (was && was.card && f.same(was.line, was.sig) && (busy || now - was.at < 10000)) return was.card;
+  const card = objectiveCard(f);
+  if (!card) {
+    MAP_SEEN.goal = null;
+    return null;
+  }
+  const px = (r) => ({ x: Math.round(r.x * f.w), y: Math.round(r.y * f.h), w: Math.round(r.w * f.w), h: Math.max(Math.round(card.title_h * f.h * 2), 4) });
+  const line = px(card.rect);
+  MAP_SEEN.goal = { card, at: now, line, sig: f.sig(line) };
+  return card;
+}
+
+/** The map's column of buttons: the same words in the same places for as long as the map is open ("2D VIEW" and "3D
+ *  VIEW" change places, "ADD MARKER" and "REMOVE MARKER"), so read again after five seconds, and after fifteen once two
+ *  readings said the same. Their shade (one that can't be pressed now is dim) is looked at every time: pixels only. */
+function mapButtons(f, busy) {
+  const was = MAP_SEEN.buttons, now = Date.now();
+  const every = was && was.times >= 2 ? 15000 : 5000;
+  if (was && was.w === f.w && was.h === f.h && now - was.at < (busy ? 30000 : every)) {
+    return was.list.map((b) => Object.assign({}, b, { fg: buttonInk(f, b.text_rect.x * f.w, b.text_rect.y * f.h, b.text_rect.w * f.w, b.text_rect.h * f.h) }));
+  }
+  const list = mapPieces(f);
+  const names = list.map((b) => b.en).join("|");
+  // (fewer than four of them isn't the whole column: looked for again soon)
+  MAP_SEEN.buttons = list.length >= 4 ? { list, names, at: now, w: f.w, h: f.h, times: was && was.names === names ? was.times + 1 : 1 } : null;
+  return list;
+}
+
+/** A button's letters' colour. */
+function buttonInk(f, x, y, w, h) {
+  const ink = f.pixels({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) }, { step: 1, bright: [95, 255], spread: [0, 28], median: true });
+  return ink.median ? hex(ink.median) : "#ffffff";
 }
 
 /** Progress: a row of cards, each named along its foot ("STATS", "VEHICLES" …): each name where it stands, in
@@ -7394,10 +7456,24 @@ pages.add({
     };
   },
 
+  // (Gamefa, F270) The map, its tabs as they were: they needn't be read again to see what is under the cursor now.
+  reread(f, { old, unchanged }) {
+    const k = pauseKind(f);
+    if (!k || k.kind !== this.kind) return null;
+    const tab = (old.labels.find((l) => l.selected) || {}).en;
+    if (k.kind !== "hub" || tab !== "MAP" || !k.pink || !unchanged.labels.every(Boolean)) return this.read(f, k);
+    const r = readMap(f, k, [], []);
+    return Object.assign({}, old, { cards: r.cards, buttons: r.buttons, buttons_row: buttonsRow(r.buttons) });
+  },
+
   // still the same kind of page (a different kind is a new read)
   same(f) {
     const k = pauseKind(f);
     return !!k && k.kind === this.kind;
+  },
+
+  ended() {
+    Object.assign(MAP_SEEN, { box: null, goal: null, buttons: null });
   },
 });
 

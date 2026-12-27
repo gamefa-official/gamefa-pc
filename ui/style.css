@@ -673,3 +673,22 @@ body[data-mode="setup"][data-tab="map"] :is(aside, .stage) { display: none; }
 .gft-in .btn { margin-top: 10px; }
 .gft-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 8px; }
 .gft-bar i { display: block; height: 100%; background: var(--accent-ui); }
+
+/* 0.2.78: «کمک بازی» (gamefa-help.js) */
+.gf-help-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 14px; }
+.gf-help-tabs .btn { min-height: 40px; justify-content: center; }
+.gf-help-tabs .btn.active { border-color: var(--accent-ui); background: var(--accent-soft); font-weight: 700; }
+.gf-help-label { display: block; font-weight: 600; margin-bottom: 12px; }
+.gf-help-q { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; }
+#gf-help-body > .gamefa-btn { margin-bottom: 14px; }
+.gf-help-out { margin-top: 0; }
+.gf-help-said { white-space: pre-line; line-height: 1.9; user-select: text; }
+.gf-help-bad { color: var(--err, #ff7a7a); }
+.gf-help-word { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gf-help-en { text-align: left; font-size: 15px; line-height: 1.7; }
+.gf-help-en button { all: unset; cursor: pointer; border-radius: 4px; }
+.gf-help-en button:hover, .gf-help-en button:focus-visible { background: var(--accent-soft); outline: 1px solid var(--accent-ui); }
+.gf-help-dialog { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel, var(--bg)); color: var(--text); padding: 20px; width: min(420px, 90vw); box-sizing: border-box; }
+.gf-help-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.gf-help-dialog h2, .gf-help-dialog h2 + p { text-align: center; }
+.gf-help-fa { font-size: 19px; font-weight: 700; text-align: center; }

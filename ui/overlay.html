@@ -135,6 +135,41 @@
           { W, H, ox, oy, areaW: area.w * W, areaH: area.h * H, noBoxes: !W, ride, whole });
       }
 
+      // F269: a PC whose Windows draws this window as a solid box: the window is cut to what it shows, looked at ten times a second
+      let cutKey = null;
+      function parts() {
+        const d = window.devicePixelRatio, pad = 6, out = [];
+        const add = (r) => {
+          if (r.width < 1 || r.height < 1) return;
+          const x = Math.max(0, r.left - pad), y = Math.max(0, r.top - pad);
+          const x2 = Math.min(window.innerWidth, r.right + pad), y2 = Math.min(window.innerHeight, r.bottom + pad);
+          if (x2 > x && y2 > y) out.push([Math.floor(x * d), Math.floor(y * d), Math.ceil((x2 - x) * d), Math.ceil((y2 - y) * d)]);
+        };
+        const seen = (el) => { const s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none" && +s.opacity > 0; };
+        const w = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          if (n.nodeType === 3) {
+            if (!n.nodeValue.trim() || !seen(n.parentElement)) continue;
+            const g = document.createRange();
+            g.selectNodeContents(n);
+            for (const r of g.getClientRects()) add(r);
+          } else if (/^(IMG|SVG|CANVAS)$/i.test(n.nodeName) || (getComputedStyle(n).backgroundColor !== "rgba(0, 0, 0, 0)" && n.textContent.trim())) {
+            if (seen(n)) add(n.getBoundingClientRect());
+          }
+        }
+        return out;
+      }
+      function cutToText() {
+        const rects = parts(), key = JSON.stringify(rects);
+        if (key === cutKey) return;
+        cutKey = key;
+        invoke("overlay_cut", { rects }).catch(() => { cutKey = null; });
+      }
+      let cutting = null;
+      const solid = () => { cutting = cutting || setInterval(cutToText, 100); cutToText(); };
+      listen("overlay-solid", solid);
+      invoke("overlay_solid").then((s) => { if (s) solid(); }).catch(() => {});
+
       invoke("get_config").then((c) => { cfg = c; AS.setLang(c.target_lang); document.documentElement.lang = c.target_lang || "ar"; draw(); });
       listen("config", (e) => { cfg = e.payload; AS.setLang(cfg.target_lang); document.documentElement.lang = cfg.target_lang || "ar"; anew(); });
       listen("geom", (e) => { geom = e.payload; draw(); });
