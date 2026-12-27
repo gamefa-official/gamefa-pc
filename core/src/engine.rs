@@ -5283,7 +5283,7 @@ fn translate_line(
                 }
                 Err(e) => {
                     if format!("{e:#}").contains("network error") {
-                        crate::gamefa_seen::add(en);
+                        crate::gamefa_seen::add(&c.game(), en);
                     }
                     Err(anyhow::anyhow!("offline: not in the pack on this PC"))
                 }

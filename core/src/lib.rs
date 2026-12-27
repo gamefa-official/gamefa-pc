@@ -16,6 +16,7 @@ pub mod engine;
 pub mod frame;
 pub mod gamefa_vault;
 pub mod gamefa_dev;
+pub mod gamefa_games;
 pub mod gamefa_net;
 pub mod gamefa_seen;
 pub mod game_icons;

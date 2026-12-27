@@ -1552,7 +1552,7 @@
     if (j.pays?.length) {
       const l = elt("details");
       l.append(elt("summary", "پرداخت‌های من"));
-      for (const p of j.pays) l.append(elt("p", faDay(p.at) + " · " + p.plan + " · " + (p.amount || faMoney(p.price) + " تومان") + " · " + p.text + (p.why ? ": " + p.why : ""), "small"), ...(p.pic ? [seeReceipt(p)] : []));
+      for (const p of j.pays) l.append(elt("p", faDay(p.at) + "، " + p.plan + " (" + (p.amount || faMoney(p.price) + " تومان") + ") · " + p.text + (p.why ? ": " + p.why : ""), "small"), ...(p.pic ? [seeReceipt(p)] : []));
       shop.append(l);
     }
     const again = elt("button", "تازه کردن", "gamefa-btn gamefa-btn-tiny");

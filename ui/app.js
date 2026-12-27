@@ -173,7 +173,7 @@ function updateGlance() {
 
 /** Gamefa 0.2.52 (owner 2026-12-22): the game being played, chosen in Play itself. A player's own copy for a game is used
  *  again when they come back to that game. */
-const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"];
+const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "ac2", "acodyssey", "acvalhalla", "arkhamcity", "arkhamorigins", "bioshock", "codcw", "deadspace", "deadspace2", "ds1", "doomda", "ff7r", "tsushima", "gow2018", "gow3", "hfw", "hzd", "mafia2", "mafia1", "mafiaold", "mk1", "re2", "re3", "re4", "re7", "re8", "returnal", "risetr", "spiderman", "miles", "tombraider", "uncharted3", "uncharted4"];
 function drawGames() {
   // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
   // (0.2.62: the same menu in «منبع ترجمه» too; 0.2.66: and over the four sources, where the game is started)

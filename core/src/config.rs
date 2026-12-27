@@ -1,5 +1,6 @@
 //! User settings, saved as JSON in the app's config folder.
 
+use crate::gamefa_games::SCRIPT_GAMES;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -858,7 +859,7 @@ pub const MORE_GAMES: [&str; 12] = ["rdr2", "gowr", "re9", "cyberpunk", "witcher
 
 /// The built-in profiles' ids this app has.
 pub fn builtin_ids() -> Vec<&'static str> {
-    BUILTINS.iter().chain(MORE_GAMES.iter()).copied().collect()
+    BUILTINS.iter().chain(MORE_GAMES.iter()).copied().chain(SCRIPT_GAMES.iter().map(|(id, _)| *id)).collect()
 }
 
 /// GTA VI's own text look: white, medium weight (the font sets it: not bold), a soft shadow, no
@@ -1045,7 +1046,7 @@ pub fn builtin_profile(id: &str) -> Option<Profile> {
         // Gamefa (owner 2026-12-21; see MORE_GAMES): Red Dead Redemption 2's subtitles alone, centred at the
         // bottom (one or two lines, ~0.82-0.93 of the height; a mission's objective in the same place between lines), the
         // Persian right above them. A first guess, to be set on the owner's frames.
-        id if MORE_GAMES.contains(&id) => Some(more_game_profile(id)),
+        id if MORE_GAMES.contains(&id) || SCRIPT_GAMES.iter().any(|(x, _)| *x == id) => Some(more_game_profile(id)),
         _ => None,
     }
 }
@@ -1060,6 +1061,10 @@ struct Place {
 
 fn place_of(id: &str) -> Place {
     let p = |name, read, out| Place { name, read, out };
+    // (0.6.80, owner 2026-12-27: thirty-three games at once: the whole band the measured games write theirs in, 0.716-0.979, and the Persian over it)
+    if let Some((_, name)) = SCRIPT_GAMES.iter().find(|(x, _)| *x == id) {
+        return p(name, [0.10, 0.725, 0.80, 0.255], (0.54, 0.17, "bottom"));
+    }
     match id {
         // (support #1484, "KatatoSk Indeedy eed of ggdrasil": its lines are at 0.744-0.782, two large ones at 0.716-0.816; the
         // area began at 0.78 and cut them in half)
@@ -2239,7 +2244,14 @@ mod profile_tests {
     #[test]
     fn eleven_games_in_every_app() {
         let c = Config::default();
-        assert_eq!(builtin_ids(), ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"]);
+        assert_eq!(builtin_ids()[..13], ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson"]);
+        // (the games of the scripts after them, each with a profile of its own)
+        assert_eq!(builtin_ids().len(), 13 + SCRIPT_GAMES.len());
+        for (id, name) in SCRIPT_GAMES {
+            let p = builtin_profile(id).unwrap();
+            assert_eq!((p.id.as_str(), p.game.as_str(), p.name.as_str(), p.areas.len()), (id, id, name, 1));
+            assert!(id.len() <= 16 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) && !BUILTINS.contains(&id) && !MORE_GAMES.contains(&id));
+        }
         assert_eq!(c.game(), "gta6");
         for (id, name) in [
             ("rdr2", "Red Dead Redemption 2"),

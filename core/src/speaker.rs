@@ -616,7 +616,7 @@ pub fn is_label(name: &str) -> bool {
 
 /// A word of a name in Persian letters: the known ones as they are written, any other by its sound.
 fn word_fa(word: &str) -> String {
-    let known = GAMEFA_NAMES_FA.iter().chain(MORE_GAMES_NAMES_FA.iter()).find(|(en, _)| *en == word).map(|(_, fa)| fa.to_string());
+    let known = GAMEFA_NAMES_FA.iter().chain(MORE_GAMES_NAMES_FA.iter()).chain(crate::gamefa_games::SCRIPT_NAMES_FA.iter()).find(|(en, _)| *en == word).map(|(_, fa)| fa.to_string());
     known.or_else(|| KNOWN.iter().find(|(en, _)| *en == word).map(|(_, ar)| fa_letters(ar))).unwrap_or_else(|| word.split('-').map(transliterate_fa).collect::<Vec<_>>().join("-"))
 }
 
@@ -649,7 +649,7 @@ fn name_in_core(lang: &str, name: &str, reviewed: Option<String>) -> String {
         return r;
     }
     if lang == "fa" {
-        if let Some((_, fa)) = MORE_GAMES_NAMES_FA.iter().find(|(en, _)| en.contains(' ') && *en == low) {
+        if let Some((_, fa)) = MORE_GAMES_NAMES_FA.iter().chain(crate::gamefa_games::SCRIPT_NAMES_FA.iter()).find(|(en, _)| en.contains(' ') && *en == low) {
             return fa.to_string();
         }
         return low.split(' ').filter(|w| !w.is_empty() && *w != "the").map(word_fa).collect::<Vec<_>>().join(" ");
