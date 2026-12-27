@@ -3100,10 +3100,12 @@ impl Reader {
                 let mut lines_now: Vec<String> = Vec::new();
                 if let Some(cr) = crop.as_ref().filter(|_| stacks && !words.is_empty()) {
                     // (lines sliding up, line 1's place empty for a moment: what's up stays, for 400 ms at most)
-                    let moving = ocr::stack_moving(&words, cr.h as f64);
+                    // (GTA VI's alone slide up, and stand at the area's foot: see ocr::stack_in)
+                    let gta = c.game() == "gta6";
+                    let moving = gta && ocr::stack_moving(&words, cr.h as f64);
                     let all = std::mem::take(&mut words);
-                    words = ocr::bottom_stack(&all, cr.h as f64);
-                    let lifted = if words.is_empty() { ocr::lifted_stack(&all, cr.h as f64) } else { Vec::new() };
+                    words = if gta { ocr::bottom_stack(&all, cr.h as f64) } else { ocr::stack_in(&all, (area_cfg.y - area.y).max(0.0) * fh as f64) };
+                    let lifted = if gta && words.is_empty() { ocr::lifted_stack(&all, cr.h as f64) } else { Vec::new() };
                     if words.is_empty() && (moving || !lifted.is_empty()) {
                         // the block a place up: lines sliding up (what's up is what was on screen: it stays,
                         // 400 ms at most), or GTA VI's box keeping an empty line under a new line, which stays

@@ -1503,6 +1503,20 @@ pub fn mostly_capitals(text: &str) -> bool {
 /// between two lines of one block read as a gap now and then, dropping the top line from one frame
 /// to the next.
 pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
+    stack_over(words, |lh| crop_h - 2.0 * lh)
+}
+
+/// The same in every game but GTA VI (Gamefa F272, #1808, #1798, #1786, #1768, #1720: "what is said while playing is not translated,
+/// in the films it is"): their area is as tall as every place the game writes at, and a line said while walking about is up in it, not
+/// at its foot (The Witcher 3's at 0.76 to 0.784 of an area that ends at 0.895). By [bottom_stack] it counted only with letters read a
+/// pixel or two taller: read well every time, it was dropped every other time. Here the lowest line of words from `top` down (the
+/// area's own top, in the crop's pixels) is line 1.
+pub fn stack_in(words: &[Word], top: f64) -> Vec<Word> {
+    stack_over(words, |_| top)
+}
+
+/// The lines stacked up from the lowest one, whose middle is no higher than `base` says for their height.
+fn stack_over(words: &[Word], base: impl Fn(f64) -> f64) -> Vec<Word> {
     if words.is_empty() {
         return Vec::new();
     }
@@ -1547,7 +1561,7 @@ pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
     };
     lines.retain(|l| wordy(&text_of(l)));
     let Some(first) = lines.first() else { return Vec::new() };
-    if first.mid < crop_h - 2.0 * lh {
+    if first.mid < base(lh) {
         return Vec::new();
     }
     let centre = |l: &Line| (l.x0 + l.x1) / 2.0;
@@ -3226,6 +3240,24 @@ mod centered_tests {
         assert!(!mostly_capitals("Use the GPS to find the LSPD station."));
         assert!(mostly_capitals("NORTH WEST"));
         assert!(!mostly_capitals("OK")); // (too short to tell)
+    }
+
+    /// F272 (#1808 and five more: "said while playing it is not translated, in the films it is"): a line high in an area that holds
+    /// every place the game writes at is read whatever its letters' boxes measure; nothing over the area's own top is.
+    #[test]
+    fn f272_a_line_said_while_walking_about_is_read_every_time() {
+        // (The Witcher 3 at 1080p, the crop as read: the area begins at 324 of its 497 pixels; the boxes as they came, 28 to 36 high)
+        let said = |h: u32, y: u32| ["Footprints.", "Fresh", "ones."].iter().enumerate().map(|(i, t)| Word { text: (*t).into(), rect: (760 + 130 * i as u32, y, 120, h), line: 0 }).collect::<Vec<_>>();
+        for h in 24..=38 {
+            assert_eq!(texts(&stack_in(&said(h, 362 - h / 2), 324.0)), "Footprints. Fresh ones.", "{h} high");
+        }
+        // (what it was: read or not by a few pixels)
+        let old = |h: u32| { let w = said(h, 362 - h / 2); !bottom_stack(&w, 497.0).is_empty() || !lifted_stack(&w, 497.0).is_empty() };
+        assert!(old(36) && !old(30));
+        assert!(stack_in(&said(30, 200), 324.0).is_empty(), "over the area: no line of its own");
+        // (two rows, and one at the foot with another over it, as before)
+        let two = [said(30, 440), said(30, 400)].concat();
+        assert_eq!(texts(&stack_in(&two, 324.0)), texts(&bottom_stack(&two, 497.0)));
     }
 
     #[test]
