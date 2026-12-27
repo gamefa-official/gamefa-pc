@@ -29,9 +29,23 @@ const GF_OWN = (() => {
     ],
   };
 })();
+/** 0.2.80: the guide's list of games, from the app's own (a new game is in it by itself) */
+function drawGuideGames() {
+  const ul = $("gf-guide-games");
+  const games = (cfg.builtins || []).filter((b) => GF_GAMES.includes(b.game));
+  if (!ul || ul.childElementCount === games.length) return;
+  ul.replaceChildren(...games.map((b) => {
+    const li = document.createElement("li"), n = document.createElement("b"), bdi = document.createElement("bdi");
+    bdi.textContent = b.name;
+    n.append(bdi, ":");
+    li.append(n, " " + GF_OWN.rows(b.game)[0][1]);
+    return li;
+  }));
+}
 /** the chosen game's menu under its list; opened by choosing another game */
 let gfOwnGame = "";
 function drawOwn() {
+  drawGuideGames();
   const game = activeProfile()?.game || "gta6";
   const chosen = gfOwnGame !== "" && gfOwnGame !== game;
   if (gfOwnGame === game) return;

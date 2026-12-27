@@ -78,7 +78,9 @@ fn main() {
     // everything but Remote Play over the internet (holepunch, AIA) and the decoders the app doesn't use
     let leave_out = ["aia.c", "aia_openssl.c", "holepunch.c", "holepunch-test.c", "ffmpegdecoder.c", "pidecoder.c"];
     for f in c_files(&lib.join("src")).into_iter().chain(c_files(&lib.join("src/remote"))) {
-        if !leave_out.contains(&f.file_name().unwrap().to_str().unwrap()) {
+        if f.ends_with("lib/src/takion.c") {
+            b.file(fixed_takion(&f));
+        } else if !leave_out.contains(&f.file_name().unwrap().to_str().unwrap()) {
             b.file(f);
         }
     }
@@ -105,6 +107,17 @@ fn main() {
     println!("cargo:rerun-if-changed=native");
     println!("cargo:rerun-if-changed=generated");
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// gamefa (2026-12-27, F277): chiaki-ng's peek writes the packet's number too, and takion.c gave it NULL: the app crashed whenever a
+/// packet waited in the queue at the moment the encryption was ready. A corrected copy is built; the submodule stays as it is.
+fn fixed_takion(from: &Path) -> PathBuf {
+    const WAS: &str = "chiaki_reorder_queue_peek(&takion->data_queue, i, NULL, (void **)&packet)";
+    let s = std::fs::read_to_string(from).unwrap();
+    assert_eq!(s.matches(WAS).count(), 1, "takion.c is another one now: see F277");
+    let to = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("takion.c");
+    std::fs::write(&to, s.replace(WAS, "chiaki_reorder_queue_peek(&takion->data_queue, i, &(uint64_t){0}, (void **)&packet)")).unwrap();
+    to
 }
 
 /// clang-cl: $CC if it is one, else on the PATH, else Visual Studio's own (its "C++ Clang tools"
