@@ -1033,6 +1033,14 @@ pub fn without_prompts(words: &[Word]) -> Vec<Word> {
     out
 }
 
+/// F285 (support #1850, #1851: "the dub says some things two and three times, and late"): Battlefield 6's hints ("SQUAD ORDERS: DESTROY", "Check
+/// defeated enemies for weapons and ammo.") are a box in the middle, wider than the area its lines are in: their rows begin before it, cut
+/// ("nade.", "ket launcher."), and were read, translated and said as lines. A row that begins at the area's very edge is none of a line's:
+/// those are centred and at least a tenth of the area away from it.
+pub fn without_cut_rows(words: &[Word], frame_w: f64) -> Vec<Word> {
+    rows_of(words).1.into_iter().filter(|row| row.iter().map(|w| w.rect.0).min().is_some_and(|x| x as f64 >= frame_w * 0.01)).flatten().collect()
+}
+
 /// U6 (owner 2026-12-24: "every game with a map gets subtitles and dub too"): who speaks, in a game that shows it by its colour alone.
 /// Crimson Desert writes the name before its line ("Barden Middler The Marquis insisted…", Kliff's orange, the others' cream, the words white),
 /// one row for each thing said; Kingdom Come: Deliverance II (its "Speaker name" on) alone on the row over the line, with a colon in one version
@@ -1503,7 +1511,7 @@ pub fn mostly_capitals(text: &str) -> bool {
 /// between two lines of one block read as a gap now and then, dropping the top line from one frame
 /// to the next.
 pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
-    stack_over(words, |lh| crop_h - 2.0 * lh)
+    stack_over(words, |lh| crop_h - 2.0 * lh, false)
 }
 
 /// The same in every game but GTA VI (Gamefa F272, #1808, #1798, #1786, #1768, #1720: "what is said while playing is not translated,
@@ -1512,11 +1520,13 @@ pub fn bottom_stack(words: &[Word], crop_h: f64) -> Vec<Word> {
 /// pixel or two taller: read well every time, it was dropped every other time. Here the lowest line of words from `top` down (the
 /// area's own top, in the crop's pixels) is line 1.
 pub fn stack_in(words: &[Word], top: f64) -> Vec<Word> {
-    stack_over(words, |_| top)
+    stack_over(words, |_| top, true)
 }
 
 /// The lines stacked up from the lowest one, whose middle is no higher than `base` says for their height.
-fn stack_over(words: &[Word], base: impl Fn(f64) -> f64) -> Vec<Word> {
+/// `left`: lines that begin where the lowest one begins are its too (F286, #1852: Battlefield 6 writes from the left, and of five lines over a short
+/// last one, "her together.", only that one was read, translated and said).
+fn stack_over(words: &[Word], base: impl Fn(f64) -> f64, left: bool) -> Vec<Word> {
     if words.is_empty() {
         return Vec::new();
     }
@@ -1589,7 +1599,8 @@ fn stack_over(words: &[Word], base: impl Fn(f64) -> f64) -> Vec<Word> {
         // (a quarter of the other's width at least: a shop sign's "COLLECTION" over a long line isn't one)
         let (narrow, wide) = ((l.x1 - l.x0).min(first_x.1 - first_x.0), (l.x1 - l.x0).max(first_x.1 - first_x.0));
         let nested = lx1 - lx0 >= narrow - lh && narrow >= wide / 4.0 && (centre(l) - c).abs() <= wide / 4.0;
-        if !(0.9 * lh..=2.4 * lh).contains(&pitch) || ((centre(l) - c).abs() > 3.0 * lh && !nested) {
+        let beside = left && (l.x0 - first_x.0).abs() <= 0.8 * lh;
+        if !(0.9 * lh..=2.4 * lh).contains(&pitch) || ((centre(l) - c).abs() > 3.0 * lh && !nested && !beside) {
             break;
         }
         below = l.mid;
@@ -3671,6 +3682,29 @@ mod named_rows_tests {
         // two lines, the second starting at the left with the first
         assert_eq!(read(&[(0.306, 0.691, 0.861, "Mills: Every person who has believed they were smarter than I am is no"), (0.306, 0.562, 0.892, "longer alive. And I've never had to pull a trigger.")]).0, "Mills: Every person who has believed they were smarter than I am is no longer alive. And I've never had to pull a trigger.");
         assert_eq!(read(&[(0.44, 0.56, 0.891, "Carter: GO! GO!")]).0, "Carter: GO! GO!");
+    }
+    /// F285 (#1850, #1851): the hints wider than the area, their rows cut at its edge, are no lines; a line over them still is, and the longest too.
+    #[test]
+    fn f285_battlefield_6s_hints_cut_at_the_edge_are_no_line() {
+        const A: (f64, f64) = (0.26, 0.715);
+        let read = |p: &[(f64, f64, f64, &str)]| clean(&centered_words(&without_cut_rows(&without_prompts(&at(A, p)), 1920.0), A.0 * 1920.0, 1920.0));
+        let hint = [(0.2605, 0.42, 0.80, "JAD ORDERS: DESTROY your"), (0.26, 0.738, 0.83, "squad order 'Destroy' will command your Engineer squadmate to use a"), (0.262, 0.34, 0.86, "ket launcher.")];
+        assert_eq!(read(&hint), "");
+        let mut both = vec![(0.40, 0.60, 0.74, "Murphy: Hemlock, move!")];
+        both.extend(hint);
+        assert_eq!(read(&both), "Murphy: Hemlock, move!");
+        assert_eq!(read(&[(0.302, 0.694, 0.861, "Mills: Every person who has believed they were smarter than I am is no")]), "Mills: Every person who has believed they were smarter than I am is no");
+    }
+    /// F286 (#1852): five lines written from the left over a short last one are one subtitle; what begins elsewhere, or is far above, is not in it.
+    #[test]
+    fn f286_battlefield_6s_lines_from_the_left_are_all_read() {
+        const A: (f64, f64) = (0.26, 0.715);
+        let read = |p: &[(f64, f64, f64, &str)]| clean(&stack_in(&centered_words(&without_cut_rows(&without_prompts(&at(A, p)), 1920.0), A.0 * 1920.0, 1920.0), 0.0));
+        let all = [(0.305, 0.665, 0.767, "Mills: You think I built Pax alone? It's been building for a generation."), (0.305, 0.68, 0.797, "Thanks to entrenched political powers, the military industrial complex"),
+            (0.305, 0.677, 0.827, "and more, their interests came together. I'm a part of it, but still"), (0.305, 0.69, 0.857, "only a part. This country thrives with a common enemy. It's what holds"), (0.305, 0.372, 0.887, "her together.")];
+        assert_eq!(read(&all), all.iter().map(|x| x.3).collect::<Vec<_>>().join(" "));
+        // a centred word over a short line of its own place: as before
+        assert_eq!(clean(&stack_in(&at(A, &[(0.57, 0.70, 0.857, "COLLECTION of the shop"), (0.44, 0.56, 0.887, "Carter: Go now.")]), 0.0)), "Carter: Go now.");
     }
 }
 

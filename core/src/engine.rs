@@ -3078,7 +3078,7 @@ impl Reader {
                     let game = c.game();
                     let kept = match game.as_str() {
                         "mw4" => ocr::named_rows(&words, x0, fw as f64),
-                        "bf6" => ocr::centered_words(&ocr::without_prompts(&words), x0, fw as f64),
+                        "bf6" => ocr::centered_words(&ocr::without_cut_rows(&ocr::without_prompts(&words), fw as f64), x0, fw as f64),
                         _ => ocr::centered_words(&words, x0, fw as f64),
                     };
                     if kept.len() != words.len() || game == "mw4" {
