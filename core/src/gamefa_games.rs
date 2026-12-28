@@ -70,7 +70,7 @@ pub const SCRIPT_GAMES: [(&str, &str); 117] = [
     ("mk1", "Mortal Kombat 1"),
     ("mk11", "Mortal Kombat 11"),
     ("myst", "Myst"),
-    ("narutostorm4", "Naruto Shippuden: Ultimate Ninja Storm 4"),
+    ("narutostorm4", "Naruto: Ultimate Ninja Storm 4"),
     ("ng3", "Ninja Gaiden 3: Razor's Edge"),
     ("ngsigma", "Ninja Gaiden Sigma"),
     ("ngsigma2", "Ninja Gaiden Sigma 2"),
