@@ -1389,7 +1389,7 @@
         box.append(l1);
         // 0.2.55 (owner 2026-12-23: "an icon before the card's, the sheba's and the account's number, not the copy button; and write: to
         // copy, press the icon")
-        const tip = `برای کپی، روی آیکن کنار ${x.way ? "ایمیل" : "شماره"} بزنید.`;
+        const tip = `برای کپی، روی آیکن کنار ${x.way ? "آیدی" : "شماره"} بزنید.`;
         const hint = elt("div", tip, "muted small");
         hint.style.textAlign = "center";
         // (gtr 0.82.2, PayPal's «با پشتیبانی تماس بگیرید»: words, nothing to copy)
