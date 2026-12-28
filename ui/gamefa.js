@@ -1392,7 +1392,8 @@
         const tip = `برای کپی، روی آیکن کنار ${x.way ? "ایمیل" : "شماره"} بزنید.`;
         const hint = elt("div", tip, "muted small");
         hint.style.textAlign = "center";
-        box.append(hint);
+        // (gtr 0.82.2, PayPal's «با پشتیبانی تماس بگیرید»: words, nothing to copy)
+        if (x.numbers.some((n) => n.copy !== false)) box.append(hint);
         for (const n of x.numbers) {
           const num = elt("bdi", n.show);
           num.dir = "ltr";
@@ -1415,7 +1416,8 @@
           };
           const row = elt("div");
           row.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px";
-          row.append(copy, num);
+          if (n.copy !== false) row.append(copy);
+          row.append(num);
           const l = elt("div");
           l.style.cssText = "margin-top:8px;text-align:center";
           l.append(elt("span", n.label, "muted small"), row);

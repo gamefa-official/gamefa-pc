@@ -173,7 +173,7 @@ function updateGlance() {
 
 /** Gamefa 0.2.52 (owner 2026-12-22): the game being played, chosen in Play itself. A player's own copy for a game is used
  *  again when they come back to that game. */
-const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "ac2", "acodyssey", "acvalhalla", "arkhamcity", "arkhamorigins", "bioshock", "codcw", "deadspace", "deadspace2", "ds1", "doomda", "ff7r", "tsushima", "gow2018", "gow3", "hfw", "hzd", "mafia2", "mafia1", "mafiaold", "mk1", "re2", "re3", "re4", "re7", "re8", "returnal", "risetr", "spiderman", "miles", "tombraider", "uncharted3", "uncharted4"];
+const GF_GAMES = ["gta6", "rdr2", "gowr", "re9", "cyberpunk", "witcher3", "ds2", "eldenring", "pbz", "mw4", "bf6", "kcd2", "crimson", "plague1", "plague2", "alanwake2", "alanwakean", "ac2", "acodyssey", "acvalhalla", "arkhamcity", "arkhamorigins", "bioshock", "codcw", "callisto", "clairobscur", "control", "deadspace", "deadspace2", "ds1", "dispatch", "doomda", "ff7r", "tsushima", "yotei", "gow2018", "gow3", "hellblade1", "hfw", "hzd", "mafia2", "mafia1", "mafiaold", "metro2033", "metroexodus", "mk1", "pragmata", "re2", "re3", "re4", "re5", "re6", "re7", "re1", "re8", "returnal", "risetr", "saros", "hellblade2", "silenthillf", "townfall", "soma", "southmidnight", "spiderman", "miles", "wakesdeep", "tombraider", "uncharted3", "uncharted4"];
 function drawGames() {
   // (0.2.59, owner 2026-12-23: "a drop-down, not so crowded"; built again only when the games change: an open list stays open)
   // (0.2.62: the same menu in «منبع ترجمه» too; 0.2.66: and over the four sources, where the game is started)

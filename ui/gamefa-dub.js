@@ -50,8 +50,14 @@
   // shorter at least 60% of it; or the very same Persian.
   const bodyOf = (s) => { const c = s.slice(0, 48).indexOf(": "); return c >= 0 ? s.slice(c + 2) : s; };
   const wordsOf = (s) => bodyOf(s).toLowerCase().replace(/[‘’']/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  // F288 (support #1863, Uncharted 4: "and not to beat on my inmates." then "andnot to beat ... But here we are" was said twice): two words read as one
+  const parted = (w, like) => w.flatMap((x) => {
+    const i = like.includes(x) ? -1 : like.findIndex((v, j) => j + 1 < like.length && v + like[j + 1] === x);
+    return i < 0 ? [x] : [like[i], like[i + 1]];
+  });
   function partOf(a, b) {
-    let x = wordsOf(a), y = wordsOf(b);
+    const wa = wordsOf(a), wb = wordsOf(b);
+    let x = parted(wa, wb), y = parted(wb, wa);
     const size = (w) => w.join("").length;
     if (size(x) > size(y)) [x, y] = [y, x];
     if (x.length < 3 || size(x) < 10 || size(x) < 0.6 * size(y)) return false;
