@@ -1394,7 +1394,9 @@
         const hint = elt("div", tip, "muted small");
         hint.style.textAlign = "center";
         // (gtr 0.82.2, PayPal's «با پشتیبانی تماس بگیرید»: words, nothing to copy)
-        if (x.numbers.some((n) => n.copy !== false)) box.append(hint);
+        // 0.2.87 (owner 2026-12-29, PayPal: "no copy button there, only a button that opens the support's Telegram")
+        const tgOf = (n) => (/^https:\/\/t\.me\/(\w{4,40})$/.exec(n.number || "") || [])[1];
+        if (x.numbers.some((n) => n.copy !== false && !tgOf(n))) box.append(hint);
         for (const n of x.numbers) {
           const num = elt("bdi", n.show);
           num.dir = "ltr";
@@ -1417,11 +1419,19 @@
           };
           const row = elt("div");
           row.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px";
-          if (n.copy !== false) row.append(copy);
-          row.append(num);
+          const tg = tgOf(n);
+          if (tg) {
+            const go = elt("button", "باز کردن تلگرام پشتیبانی", "gamefa-btn");
+            go.style.marginTop = "6px";
+            go.onclick = () => invoke("gamefa_open_telegram", { id: tg }).catch((e) => (go.textContent = String(e)));
+            row.append(go);
+          } else {
+            if (n.copy !== false) row.append(copy);
+            row.append(num);
+          }
           const l = elt("div");
           l.style.cssText = "margin-top:8px;text-align:center";
-          l.append(elt("span", n.label, "muted small"), row);
+          l.append(elt("span", tg ? n.label.replace(/؛ آیدی$/, "") : n.label, "muted small"), row);
           if (n.note) l.append(elt("div", n.note, "muted small"));
           box.append(l);
         }
