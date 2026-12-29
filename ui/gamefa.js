@@ -1087,6 +1087,7 @@
     setTimeout(drawReplies, 4000);
   }
   function openSupport() {
+    supportPart("message");
     document.querySelector('.modes button[data-mode="setup"]')?.click();
     document.querySelector('button[data-tab="guide"]')?.click();
     $g("gf-sec-support").open = true;
@@ -1636,6 +1637,56 @@
     drawAtts();
     $g("gamefa-support-send").disabled = false;
   };
+  // Gamefa PC 0.2.87 (owner 2026-12-29: "a part for the names of suggested games, so I see which one is asked for most; in support, two
+  // tabs"): the games this member would like, up to the server's own number of them (gtr 0.83.0 /wish)
+  const wish = { busy: false, has: false };
+  const drawWish = (j) => {
+    const box = $g("gamefa-wish-list");
+    box.replaceChildren();
+    if (!j.mine.length) return;
+    box.append(elt("p", `پیشنهادهای شما (${faNum(j.mine.length)} از ${faNum(j.max)})`));
+    for (const g of j.mine) {
+      const row = elt("div");
+      row.style.cssText = "display:flex;align-items:center;gap:10px;margin:6px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px";
+      const name = elt("bdi", g.name);
+      name.style.cssText = "flex:1;font-weight:bold";
+      const del = elt("button", "برداشتن", "gamefa-btn gamefa-btn-tiny");
+      del.onclick = () => askWish({ del: g.id });
+      row.append(name, ...(g.have ? [elt("span", "✓ در برنامه هست", "muted small")] : []), del);
+      box.append(row);
+    }
+  };
+  async function askWish(what) {
+    if (wish.busy) return;
+    wish.busy = true;
+    const msg = $g("gamefa-wish-msg");
+    msg.textContent = what.add || what.del ? "کمی صبر کنید…" : "در حال گرفتن…";
+    try {
+      const j = await invoke("gamefa_wish", { add: what.add || "", del: what.del || "" });
+      wish.has = true;
+      msg.textContent = j.error || j.said || "";
+      if (what.add && !j.error) $g("gamefa-wish-name").value = "";
+      drawWish(j);
+    } catch (e) {
+      msg.textContent = String(e);
+    }
+    wish.busy = false;
+  }
+  const addWish = () => {
+    const name = $g("gamefa-wish-name").value.trim();
+    if (name.length < 2) $g("gamefa-wish-msg").textContent = "اول اسم بازی را بنویسید.";
+    else askWish({ add: name });
+  };
+  $g("gamefa-wish-add").onclick = addWish;
+  $g("gamefa-wish-name").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) addWish(); };
+  const supportPart = (part) => {
+    $g("gamefa-support-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.part === part));
+    $g("gamefa-support-message").hidden = part !== "message";
+    $g("gamefa-wish").hidden = part !== "wish";
+    if (part === "wish" && !wish.has) askWish({});
+  };
+  $g("gamefa-support-tabs").querySelectorAll("button").forEach((b) => (b.onclick = () => supportPart(b.dataset.part)));
+
   drawReplies();
   setTimeout(checkReplies, 8000);
   setInterval(checkReplies, 10 * 60 * 1000);

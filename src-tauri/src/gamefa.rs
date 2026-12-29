@@ -224,6 +224,24 @@ pub fn news(token: &str) -> Result<serde_json::Value, String> {
     r.json::<serde_json::Value>().map_err(|e| e.to_string())
 }
 
+/// Gamefa PC 0.2.87 (owner 2026-12-29: "a part for the names of suggested games"): gtr /wish (0.83.0): this member's own list; `add`
+/// names one more game, `del` takes one back.
+pub fn wish(token: &str, add: &str, del: &str) -> Result<serde_json::Value, String> {
+    let mut u = reqwest::Url::parse(&format!("{}/wish", vi_translator_core::gamefa_net::base())).map_err(|e| e.to_string())?;
+    u.query_pairs_mut().append_pair("p", if cfg!(target_os = "macos") { "mac" } else { "pc" }).append_pair("key", token.trim());
+    for (k, v) in [("add", add), ("del", del)] {
+        if !v.is_empty() {
+            u.query_pairs_mut().append_pair(k, v);
+        }
+    }
+    let r = reqwest::blocking::Client::new().get(u).timeout(Duration::from_secs(30)).send().map_err(|_| "انجام نشد؛ اینترنت را بررسی کنید و دوباره امتحان کنید.".to_string())?;
+    let code = r.status().as_u16();
+    match r.json::<serde_json::Value>() {
+        Ok(j) if code == 200 && j["mine"].is_array() => Ok(j),
+        _ => Err(format!("جواب نیامد (کد {code})؛ دوباره امتحان کنید.")),
+    }
+}
+
 /// Gamefa PC 0.2.43 (owner 2026-12-22: "the subscription part in the test app"): gtr /sub (0.55.0): the plans, the card to
 /// pay to and this member's subscription; `pay` = a payment made ({plan, attach, card, note}), its receipt sent before.
 pub fn sub_shop(token: &str, pay: Option<serde_json::Value>) -> Result<serde_json::Value, String> {

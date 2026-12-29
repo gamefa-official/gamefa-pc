@@ -1154,9 +1154,12 @@
 
           <!-- Gamefa PC 0.1.17 (owner 2026-11-23): support apart, its answers here -->
           <details class="gf-sec" id="gf-sec-support">
-            <summary><span class="gf-ico">📨</span><b>پشتیبانی</b> <span id="gamefa-support-badge" class="gf-badge" hidden>1</span><small>پیام به پشتیبانی و جواب‌ها</small></summary>
+            <summary><span class="gf-ico">📨</span><b>پشتیبانی</b> <span id="gamefa-support-badge" class="gf-badge" hidden>1</span><small>پیام به پشتیبانی، جواب‌ها و بازی پیشنهادی</small></summary>
             <div class="gf-body">
               <div class="gamefa-box" id="gamefa-support">
+                <!-- Gamefa PC 0.2.87 (owner 2026-12-29: "a part for the names of suggested games; in support, two tabs") -->
+                <div class="gf-src-tabs" id="gamefa-support-tabs" role="tablist"><button data-part="message" class="on" role="tab">پیام به پشتیبانی</button><button data-part="wish" role="tab">بازی پیشنهادی</button></div>
+                <div id="gamefa-support-message">
                 <p class="muted small">مشکل یا سؤالتان را بنویسید. جواب‌ها را در «تاریخچهٔ جواب‌های پشتیبانی» (همین پایین) می‌توانید ببینید؛ جواب تازه را بالای برنامه هم خبر می‌دهیم.</p>
                 <textarea id="gamefa-support-text" dir="rtl" placeholder="مثلاً: بعد از «شروع بازی» زیرنویس فارسی نمی‌آید…"></textarea>
                 <!-- Gamefa PC 0.2.24 (owner 2026-12-17): pictures and videos of the problem -->
@@ -1170,6 +1173,13 @@
                 <div id="gamefa-support-history" hidden></div>
                 <!-- Gamefa PC 0.2.27 (owner 2026-12-17): the app's Telegram group, under the history -->
                 <div class="row" style="margin-top:10px"><button id="gamefa-telegram" class="gamefa-btn gamefa-btn-mid" style="background:#228bcc;border-color:#228bcc;color:#fff">گروه تلگرامی برنامه</button></div>
+                </div>
+                <div id="gamefa-wish" hidden>
+                  <p class="muted small">دوست دارید کدام بازی به گیمفا اضافه شود؟ اسمش را فارسی یا انگلیسی بنویسید. پیشنهادها شمرده می‌شوند؛ پیشنهاد به معنی اضافه شدن حتمی نیست.</p>
+                  <input id="gamefa-wish-name" type="text" dir="rtl" maxlength="60" placeholder="مثلاً: Days Gone یا دیز گان" style="width:100%;box-sizing:border-box">
+                  <div class="row" style="margin-top:8px"><button id="gamefa-wish-add" class="gamefa-btn gamefa-btn-mid">ثبت پیشنهاد</button> <span id="gamefa-wish-msg" class="muted small"></span></div>
+                  <div id="gamefa-wish-list"></div>
+                </div>
               </div>
             </div>
           </details>
@@ -1217,7 +1227,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
-                <div class="gf-ch" id="gf-ch-0287"><b dir="ltr">0.2.87</b><ul><li>اشتراک با PayPal: دکمهٔ «باز کردن تلگرام پشتیبانی» گفتگو با پشتیبانی را مستقیم باز می‌کند.</li></ul></div>
+                <div class="gf-ch" id="gf-ch-0287"><b dir="ltr">0.2.87</b><ul><li>«پشتیبانی» دو زبانه شد: «پیام به پشتیبانی» و «بازی پیشنهادی». اسم بازی‌هایی را که دوست دارید به گیمفا اضافه شوند آنجا بنویسید (تا ۵ بازی).</li><li>اشتراک با PayPal: دکمهٔ «باز کردن تلگرام پشتیبانی» گفتگو با پشتیبانی را مستقیم باز می‌کند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0286"><b dir="ltr">0.2.86</b><ul><li>زیرنویس‌های دوخطی که خط دومشان زیر جمله شروع می‌شود، نه زیر اسم گوینده (مثل Cyberpunk 2077): گاهی فقط کلمهٔ آخر ترجمه می‌شد؛ حالا کل جمله می‌آید.</li><li>The Last of Us Part II: وقتی زیرنویس اسم گوینده را فقط سر خط اول می‌نویسد، خط‌های بعدی هم با صدای همان شخصیت گفته می‌شوند؛ قبلاً گاهی صدای الی و دینا وسط حرف مردانه می‌شد.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0285"><b dir="ltr">0.2.85</b><ul><li>۶۱ بازی تازهٔ دیگر با زیرنویس و دوبلهٔ فارسی: The Last of Us Part II، Metal Gear Solid V و Rising، شش بازی Yakuza، Dark Souls 1 و 2، Middle-earth: Shadow of Mordor و Shadow of War، Uncharted: The Lost Legacy، BioShock 2، The Evil Within 2، Hitman 3، Devil May Cry 5، Halo Infinite، Mortal Kombat 11، Persona 4، Deus Ex: Mankind Divided، Borderlands 3، The Witcher 1 و چند بازی دیگر. حالا ۱۳۰ بازی در فهرست است.</li><li>بستهٔ آفلاین برای بیشتر بازی‌ها: دیالوگ‌های داستان از قبل صحنه به صحنه فارسی و یک بار بازبینی شده‌اند، پس ترجمه زودتر می‌آید.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0284"><b dir="ltr">0.2.84</b><ul><li>۲۳ بازی تازه با زیرنویس، دوبله و بستهٔ آفلاین: Ghost of Yōtei، Clair Obscur: Expedition 33، دو بازی A Plague Tale، Alan Wake 2 و American Nightmare، دو بازی Hellblade، Metro 2033 و Metro Exodus، Resident Evil 1 و 5 و 6، Silent Hill f و Silent Hill: Townfall، Control، Dispatch، Pragmata، Saros، SOMA، South of Midnight، Still Wakes the Deep و The Callisto Protocol. حالا ۶۹ بازی در فهرست است.</li><li>دوبله: وقتی فاصلهٔ دو کلمه از روی تصویر درست خوانده نمی‌شد، گاهی یک جمله دو بار گفته می‌شد؛ درست شد.</li></ul></div>
