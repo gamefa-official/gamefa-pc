@@ -94,6 +94,25 @@
     draw();
   }
 
+  // F299 (#1918, #1934, #1938, The Last of Us Part II): the name is on the first line of a turn only ("Ellie: Exactly." / "These
+  // guys were just ..."): a line without one is said by whoever spoke last, a few seconds before (Android's WhoSaid.kt)
+  const WHO_GAMES = new Set(["tlou2"]);
+  const WHO = /^[^A-Z:]{0,6}([A-Z][A-Za-z.'-]{1,14}(?: [A-Z][A-Za-z.'-]{1,14}){0,2}):\s/;
+  const lastWho = { name: "", at: 0 };
+  function whoSaid(game, en, now) {
+    if (!WHO_GAMES.has(game)) return en;
+    const m = WHO.exec(en);
+    if (m) {
+      lastWho.name = m[1];
+      lastWho.at = now;
+      return en;
+    }
+    if (!lastWho.name || now - lastWho.at > 12000 || (en.match(/[a-z]/gi) || []).length < 2) return en;
+    lastWho.at = now;
+    return lastWho.name + ": " + en.replace(/^[<>«»‹›\s]+/, "");
+  }
+  window.gfWhoSaid = whoSaid;
+
   const queue = []; // {en, fa, at, state: "asking" | "ready" | "failed", url, asked}
   const said = []; // {en, fa, at, named} of the last 30 s
   let player = null;
@@ -326,7 +345,8 @@
     const kind = locals(en) ? STREET : plain1 ? PLAIN : STORY;
     if (!more(kind) || !joins(kind)) return;
     me.plain = kind === PLAIN;
-    put({ en, fa, at: now, state: "asking", url: "", asked: now, kind });
+    const by = kind === STORY && typeof profileGame === "function" ? whoSaid(profileGame(), en, now) : en;
+    put({ en: by, fa, at: now, state: "asking", url: "", asked: now, kind });
   }
 
   // a newer subtitle while a voice plays: that voice faster at once (never slower mid-line)

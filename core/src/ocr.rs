@@ -1599,7 +1599,15 @@ fn stack_over(words: &[Word], base: impl Fn(f64) -> f64, left: bool) -> Vec<Word
         // (a quarter of the other's width at least: a shop sign's "COLLECTION" over a long line isn't one)
         let (narrow, wide) = ((l.x1 - l.x0).min(first_x.1 - first_x.0), (l.x1 - l.x0).max(first_x.1 - first_x.0));
         let nested = lx1 - lx0 >= narrow - lh && narrow >= wide / 4.0 && (centre(l) - c).abs() <= wide / 4.0;
-        let beside = left && (l.x0 - first_x.0).abs() <= 0.8 * lh;
+        // (F298, #1939: Cyberpunk writes the second line under the first one's words, not under the speaker's name: "Kirk: This ain't no setup ... a
+        // few" over "eddies.", and only "eddies." was read)
+        let said_from = |l: &Line| {
+            let mut idx = l.idx.clone();
+            idx.sort_by_key(|&i| words[i].rect.0);
+            let name = idx.iter().take(4).position(|&i| words[i].text.trim_end().ends_with(':'))?;
+            idx.get(name + 1).map(|&i| words[i].rect.0 as f64)
+        };
+        let beside = left && ((l.x0 - first_x.0).abs() <= 0.8 * lh || said_from(l).is_some_and(|x| (x - first_x.0).abs() <= 0.8 * lh));
         if !(0.9 * lh..=2.4 * lh).contains(&pitch) || ((centre(l) - c).abs() > 3.0 * lh && !nested && !beside) {
             break;
         }
@@ -3703,6 +3711,11 @@ mod named_rows_tests {
         let all = [(0.305, 0.665, 0.767, "Mills: You think I built Pax alone? It's been building for a generation."), (0.305, 0.68, 0.797, "Thanks to entrenched political powers, the military industrial complex"),
             (0.305, 0.677, 0.827, "and more, their interests came together. I'm a part of it, but still"), (0.305, 0.69, 0.857, "only a part. This country thrives with a common enemy. It's what holds"), (0.305, 0.372, 0.887, "her together.")];
         assert_eq!(read(&all), all.iter().map(|x| x.3).collect::<Vec<_>>().join(" "));
+        // F298 (#1939): a line begun under the words of the one above, not under its speaker's name (Cyberpunk 2077)
+        let kirk = [(0.215, 0.249, 0.835, "Kirk:"), (0.256, 0.76, 0.835, "This ain't no setup, V. Heard you got a good head. Maybe we help each other make a few"), (0.256, 0.299, 0.862, "eddies.")];
+        assert_eq!(clean(&stack_in(&at(A, &kirk), 0.0)), "Kirk: This ain't no setup, V. Heard you got a good head. Maybe we help each other make a few eddies.");
+        let three = [(0.215, 0.249, 0.808, "Kirk:"), (0.256, 0.76, 0.808, "This ain't no setup, V. Heard you got a good head. Maybe we help each other make a few"), (0.256, 0.74, 0.835, "eddies, and nobody asks where any of it came from, or who it is that we have to"), (0.256, 0.299, 0.862, "thank.")];
+        assert!(clean(&stack_in(&at(A, &three), 0.0)).starts_with("Kirk: This") && clean(&stack_in(&at(A, &three), 0.0)).ends_with("to thank."));
         // a centred word over a short line of its own place: as before
         assert_eq!(clean(&stack_in(&at(A, &[(0.57, 0.70, 0.857, "COLLECTION of the shop"), (0.44, 0.56, 0.887, "Carter: Go now.")]), 0.0)), "Carter: Go now.");
     }
