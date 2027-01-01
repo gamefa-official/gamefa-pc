@@ -159,9 +159,12 @@ pub fn old_browser(user_agent: &str) -> bool {
     }
 }
 
-/// Is it an LG TV's browser ("Web0S" in its user agent, with a zero)?
+/// Is it an LG TV's browser ("Web0S" in its user agent, with a zero)? (F307, #2003: a 2026 LG was given the plain page: any spelling of
+/// the system's name, and the browser's own name, are enough; for one that says nothing the plain page has a button to this one.)
 fn lg_browser(user_agent: &str) -> bool {
-    user_agent.contains("Web0S") || user_agent.contains("webOS")
+    let ua = user_agent.to_ascii_lowercase();
+    ["web0s", "webos", "lg browser", "netcast", "lge;", "lge ", "linux/smarttv"].iter().any(|x| ua.contains(x))
+        && !["android", "tizen", "vidaa", "hisense"].iter().any(|x| ua.contains(x))
 }
 
 /// The Chromium version in a user agent: "Chrome/53.0…", or a Samsung (Tizen) TV's, which gives it
@@ -331,6 +334,13 @@ mod tests {
         let lg = "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager";
         assert_eq!(get_as(server.port, "/", lg).1, page);
         assert_eq!(get(server.port, "/lg").1, page);
+        // (F307, #2003: a 2026 LG was given the plain page)
+        for ua in ["Mozilla/5.0 (Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36", "Mozilla/5.0 (X11; Linux) AppleWebKit/537.36 Chrome/132 Safari/537.36 LG Browser/9.0"] {
+            assert_eq!(get_as(server.port, "/", ua).1, page, "{ua}");
+        }
+        for ua in ["Mozilla/5.0 (Linux; Android 14; LGE Build) Chrome/130", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) Chrome/108", "Mozilla/5.0 (Linux/SmartTV; VIDAA/7.0(Hisense;SmartTV)) Chrome/88", "Mozilla/5.0 (Windows NT 10.0) Chrome/130"] {
+            assert!(!lg_browser(ua), "{ua}");
+        }
         // any other browser there: as before (nothing while the live page is off)
         assert!(get(server.port, "/").0.starts_with("HTTP/1.1 404"));
     }

@@ -46,6 +46,9 @@
       .paused { padding: 10px 14px; background: #2a2147; color: var(--accent); font-size: 14px; text-align: center;
         border-bottom: 1px solid #3a3063; font-family: "Segoe UI", system-ui, sans-serif; }
       .paused[hidden] { display: none; }
+      .lg { display: block; width: max-content; max-width: 92vw; margin: 18px auto; padding: 14px 26px; border-radius: 14px; background: #2b2b31; color: #fff; text-decoration: none; direction: rtl; font-size: max(18px, 1.6vw); }
+      .lg:focus, .lg:hover { outline: 3px solid #fff; }
+      .lg[hidden] { display: none; }
     </style>
   </head>
   <body>
@@ -63,6 +66,8 @@
     <div class="ctl" id="ctl-panel" hidden></div>
     <div class="paused" id="paused" hidden data-i18n>Paused: Live translations are switched off in VI Translator.</div>
     <main id="list"><div class="empty" id="empty" data-i18n>Waiting for translations…</div></main>
+    <!-- (F307, #2003: a TV whose browser doesn't say it is an LG came here and found no code to connect with) -->
+    <a class="lg" id="lg" href="lg" hidden>این دستگاه تلویزیون LG است؟ اینجا را بزنید تا کد اتصال بیاید</a>
     <script src="i18n.js"></script>
     <script src="snapshot.js"></script>
     <script>
@@ -102,6 +107,10 @@
         sc.onload = done;
         document.head.appendChild(sc);
       }
+      // (F307: only on a TV-like browser: no finger, a wide screen, nothing read yet; on a phone or a computer's page it is not needed)
+      const tvLike = /smart-?tv|\btv\b|web0s|webos|lg browser|netcast|lge/i.test(navigator.userAgent) ||
+        (!("ontouchstart" in window) && innerWidth >= 1200 && !/Windows|Macintosh|iPhone|iPad|Android|CrOS/i.test(navigator.userAgent));
+      $("lg").hidden = !tvLike;
       const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
       const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch {} return null; };
       let size = Number(store("size")) || 26;

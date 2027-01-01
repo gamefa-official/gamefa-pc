@@ -53,7 +53,7 @@ function fail(code) {
 }
 
 let map = null, game = null, data = null, atlas = null, pins = null, desc = {};
-let on = new Set(), done = new Set(), hideDone = false, byId = new Map(), types = new Map();
+let on = new Set(), done = new Set(), hideDone = false, chosen = null, byId = new Map(), types = new Map();
 
 // the games' boxes; with [of] (a game of several maps): that game's maps, and a box back to the games
 let boxesOf = null;
@@ -270,11 +270,11 @@ const Pins = L.Layer.extend({
     this._c = L.DomUtil.create("canvas", "pins", m.getContainer());
     this._list = [];
     this._raf = 0;
-    this._ev = { move: this._soon, zoom: this._soon, resize: this._size, zoomstart: this._hide, zoomend: this._show, viewreset: this._soon };
+    this._ev = { move: this._moved, zoom: this._moved, resize: this._size, zoomstart: this._hide, zoomend: this._show, viewreset: this._soon };
     m.on(this._ev, this);
     this._size();
   },
-  onRemove(m) { m.off(this._ev, this); this._c.remove(); },
+  onRemove(m) { clearTimeout(this._cut); m.off(this._ev, this); this._c.remove(); },
   set(list) { this._list = list; this._soon(); },
   _size() {
     const r = window.devicePixelRatio || 1, el = this._map.getContainer();
@@ -283,7 +283,15 @@ const Pins = L.Layer.extend({
     this._soon();
   },
   _hide() { this._c.style.visibility = "hidden"; },
-  _show() { this._c.style.visibility = ""; this._soon(); },
+  // (F317, support #2086: a flight to a place that is cut short, by the mouse or by the next search, never says that it ended: the pins
+  // stayed hidden and the new place without its tiles until the program was opened again)
+  _moved(e) {
+    this._soon();
+    if (!e || !e.flyTo) return;
+    clearTimeout(this._cut);
+    this._cut = setTimeout(() => { this._map.fire("viewreset"); this._show(); draw(); }, 300);
+  },
+  _show() { clearTimeout(this._cut); this._c.style.visibility = ""; this._soon(); },
   _soon() { if (!this._raf) this._raf = requestAnimationFrame(() => { this._raf = 0; this._draw(); }); },
   _draw() {
     const r = window.devicePixelRatio || 1, x = this._c.getContext("2d"), img = atlas && atlas.img;
@@ -315,7 +323,10 @@ const Pins = L.Layer.extend({
 function draw() {
   if (!map || !pins) return;
   const b = map.getBounds().pad(0.2), list = [];
+  // (F317: the place looked for is always there: also when 1,500 others are in view, or it is among the found ones that are hidden)
+  if (chosen && byId.get(chosen[0]) === chosen) list.push(chosen);
   for (const m of data.markers) {
+    if (m === chosen) continue;
     if (!on.has(m[3]) || (focus && !focus.has(m[0])) || (hideDone && done.has(m[0])) || !b.contains([m[1], m[2]])) continue;
     list.push(m);
     if (list.length >= 1500) break;
@@ -560,11 +571,14 @@ function search(q) {
     d.querySelector("small").textContent = (types.get(m[3]) || {}).fa || "";
     d.onclick = () => {
       findClose();
+      chosen = m;
       on.add(m[3]);
       store.set("on2." + game, [...on]);
       map.flyTo([m[1], m[2]], Math.max(map.getZoom(), 15));
-      map.once("moveend", () => card(m[0]));
+      // (only the last one asked for opens its card)
+      map.once("moveend", () => { if (chosen === m) card(m[0]); });
       cats();
+      redraw();
     };
     r.appendChild(d);
   }

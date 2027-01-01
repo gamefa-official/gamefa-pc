@@ -10,6 +10,16 @@
   const btn = document.getElementById("gamefa-login");
   const acct = document.getElementById("gamefa-account");
 
+  // 0.2.88 (owner 2026-12-29: "in the information, under the account, the subscription number")
+  let myNumber = 0;
+  function numberLine() {
+    const l = document.createElement("div");
+    l.id = "gf-sub-number";
+    l.style.cssText = "margin-top:8px;opacity:.8;user-select:text";
+    l.textContent = myNumber ? "شمارهٔ اشتراک: \u2066" + myNumber + "\u2069" : "";
+    l.hidden = !myNumber;
+    return l;
+  }
   function show(a) {
     gate.hidden = !!a.in;
     acct.innerHTML = "";
@@ -21,7 +31,7 @@
     out.style.marginInlineStart = "12px";
     out.textContent = "خروج از حساب گیمفا";
     out.onclick = logOut;
-    acct.append(t, out);
+    acct.append(t, out, numberLine());
     gold(subNow);
   }
   async function logOut() {
@@ -937,6 +947,9 @@
   function subDraw(s) {
     if (!s) return;
     subNow = s;
+    myNumber = s.number || 0;
+    const line = $g("gf-sub-number");
+    if (line) line.replaceWith(numberLine());
     const text = $g("gamefa-sub-text");
     const note = $g("gamefa-sub-note");
     const paid = s.until * 1000 > Date.now();
@@ -1309,7 +1322,7 @@
       const t = elt("div", "", "gf-paycard");
       for (const [what, v] of [["مدت", m.plan], ["مبلغ", m.amount || (m.price && faMoney(m.price) + " تومان")], ["تاریخ واریز", m.paid_at && faDay(m.paid_at)],
         ["شروع اشتراک", m.start && faDay(m.start)], ["پایان اشتراک", faDay(j.until)],
-        ["باقی‌مانده", faNum(Math.max(1, Math.ceil((j.until * 1000 - Date.now()) / 86400000))) + " روز"]]) {
+        ["باقی‌مانده", faNum(Math.max(1, Math.ceil((j.until * 1000 - Date.now()) / 86400000))) + " روز"], ["شمارهٔ اشتراک", j.number && String(j.number)]]) {
         if (!v) continue;
         const l = elt("div");
         l.style.cssText = "display:flex;justify-content:space-between;gap:12px;padding:4px 0";

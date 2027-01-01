@@ -67,7 +67,7 @@
           save("id", id);
         }
         var ua = navigator.userAgent || "";
-        var isLg = /web0s|webos/i.test(ua);
+        var isLg = /web0s|webos|lg browser|netcast|linux\/smarttv/i.test(ua) && !/android|tizen|vidaa|hisense/i.test(ua);
         var chrome = Number((ua.match(/Chrome\/(\d+)/) || [])[1]) || 0;
 
         // ---- connecting: this page's code, offered to the phone or computer it came from

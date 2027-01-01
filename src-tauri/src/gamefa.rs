@@ -316,7 +316,7 @@ pub fn gone_text(code: u16, j: &serde_json::Value) -> Option<String> {
 fn sub_ask(token: &str, pay: Option<serde_json::Value>, shop: bool) -> Result<(u16, serde_json::Value), String> {
     // (pay=1: the shop is drawn: the banks' logos too) (t=1: the test app, where the subscription is needed already, for the accounts that try it)
     // (0.2.56: tg=1, nc=1: this app draws the Telegram button and a newcomer's free hours itself)
-    let url = format!("{}/sub?tg=1&nc=1&pp=1&pay={}&t=0", vi_translator_core::gamefa_net::base(), shop as u8);
+    let url = format!("{}/sub?tg=1&nc=1&pp=1&num=1&pay={}&t=0", vi_translator_core::gamefa_net::base(), shop as u8);
     let c = reqwest::blocking::Client::new();
     let r = match pay {
         Some(mut b) if b.is_object() => {
@@ -789,11 +789,13 @@ pub struct Sub {
     pub offline_days: i64,
     /// when the server last answered (unix seconds; 0 = never)
     pub checked: i64,
+    /// 0.2.88: the member's subscription number (gtr 0.84.0), shown under the account; 0: not told yet
+    pub number: i64,
 }
 
 impl Default for Sub {
     fn default() -> Self {
-        Sub { active: true, free: true, until: 0, trial: 0, newcomer: false, begun: false, waiting: false, open: false, stale: false, offline_days: 14, checked: 0 }
+        Sub { active: true, free: true, until: 0, trial: 0, newcomer: false, begun: false, waiting: false, open: false, stale: false, offline_days: 14, checked: 0, number: 0 }
     }
 }
 
@@ -823,6 +825,7 @@ impl Sub {
                 offline_days: j["offline_days"].as_i64().unwrap_or(14),
                 open: true,
                 checked: now,
+                number: j["number"].as_i64().unwrap_or(0),
                 ..Sub::default()
             }),
             // (not open to this member yet: the translation is free for all)
@@ -876,6 +879,15 @@ pub fn sub_check(data: &Path, token: &str) -> Sub {
 mod sub_tests {
     use super::*;
     use serde_json::json;
+
+    /// 0.2.88: the subscription number, shown under the account, is kept between runs; an older server or file has none
+    #[test]
+    fn the_members_number_is_kept() {
+        let s = Sub::of(200, &json!({"ok": true, "number": 219872}), 5).unwrap();
+        assert_eq!(serde_json::from_value::<Sub>(serde_json::to_value(&s).unwrap()).unwrap().number, 219872);
+        assert_eq!(Sub::of(200, &json!({"ok": true}), 5).unwrap().number, 0);
+        assert_eq!(serde_json::from_value::<Sub>(json!({"until": 7})).unwrap().number, 0);
+    }
 
     #[test]
     fn the_games_help_says_the_servers_own_words() {

@@ -183,10 +183,14 @@ function drawGames() {
 function drawGameBox(box) {
   if (!box) return;
   const list = (cfg.builtins || []).filter((b) => GF_GAMES.includes(b.game));
-  const key = list.map((g) => g.game + "=" + g.name).join("|");
+  // (0.2.88, 130 games in the list: the ones played last first; built again only when another game is chosen)
+  const last = lastGames().map((id) => list.find((g) => g.game === id)).filter(Boolean).slice(0, 5);
+  const key = last.map((g) => g.game).join(",") + "|" + list.map((g) => g.game + "=" + g.name).join("|");
   if (box.dataset.key !== key) {
     box.dataset.key = key;
-    box.replaceChildren(...list.map((g) => new Option(g.name, g.game)));
+    const rows = (gs) => gs.map((g) => new Option(g.name, g.game));
+    const part = (label, gs) => { const o = document.createElement("optgroup"); o.label = label; o.append(...rows(gs)); return o; };
+    box.replaceChildren(...(last.length > 1 ? [part("آخرین بازی‌های شما", last), part("همهٔ بازی‌ها", list.filter((g) => !last.includes(g)))] : rows(list)));
     box.onchange = () => playGame(box.value);
   }
   // (0.2.61, owner 2026-12-24: "some may not see that there are more games below": how many there are, beside the title)
@@ -196,11 +200,23 @@ function drawGameBox(box) {
   if (box.value !== now) box.value = now;
 }
 
+/** the games played last, newest first (before they were kept: the ones left once) */
+function lastGames() {
+  const now = activeProfile()?.game || "gta6";
+  let was = [];
+  try {
+    const kept = localStorage.getItem("gf_games_last");
+    was = kept ? kept.split(",") : Object.keys(localStorage).filter((k) => k.startsWith("gf_prof_")).map((k) => k.slice(8)).sort();
+  } catch {}
+  return [...new Set([now, ...was])].slice(0, 6);
+}
+
 function playGame(game) {
   const p = activeProfile();
   const g = (cfg.builtins || []).find((b) => b.game === game);
   if (!g || p?.game === game) return;
   try { if (p) localStorage.setItem("gf_prof_" + p.game, p.id); } catch {}
+  try { localStorage.setItem("gf_games_last", [game, ...lastGames().filter((x) => x !== game)].slice(0, 6).join(",")); } catch {}
   let last = null;
   try { last = localStorage.getItem("gf_prof_" + game); } catch {}
   useProfile((cfg.profiles || []).some((x) => x.id === last && x.game === game) ? last : g.id);
