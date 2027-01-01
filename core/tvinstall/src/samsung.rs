@@ -321,6 +321,9 @@ mod tests {
         let (me, text) = (Some(Ipv4Addr::new(192, 168, 1, 23)), crate::text::addresses);
         assert!(text(Some("192.168.254.251"), me).contains("192.168.254.251\n") && text(Some("192.168.254.251"), me).ends_with("192.168.1.23"));
         assert!(text(Some("192.168.1.23"), me).contains("درست است") && text(None, None).is_empty());
+        // F334: the TV has it backwards: told so, with what to type this time
+        let back = text(Some("23.1.168.192"), me);
+        assert!(back.contains("برعکس وارد کنید: 23.1.168.192\n") && back.contains("آن را 192.168.1.23 می‌نویسد"), "{back}");
         // another TV's certificate: refused, and thrown away so that the next try asks for a new one
         let tv = MockTv::start(Ipv4Addr::LOCALHOST, 0, DUID).unwrap();
         let (a, d) = (p12(dir.path(), None), p12(dir.path(), Some("ANOTHERTV0001")));

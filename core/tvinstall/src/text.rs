@@ -19,9 +19,12 @@ pub fn stage(code: &str) -> &'static str {
     }
 }
 
-/// Under "samsung_host" (F331): what the TV has, and what it wants.
+/// Under "samsung_host" (F331): what the TV has, and what it wants. F334 (a player, 2027-01-01; the FAQ of Apps2Samsung knows it too): a TV
+/// whose language is written from the right keeps the four numbers in the opposite order.
 pub fn addresses(there: Option<&str>, me: Option<std::net::Ipv4Addr>) -> String {
+    let back = me.map(|ip| { let o = ip.octets(); format!("{}.{}.{}.{}", o[3], o[2], o[1], o[0]) }).unwrap_or_default();
     match (there.map(str::trim).filter(|t| !t.is_empty()), me.map(|ip| ip.to_string())) {
+        (Some(t), Some(me)) if t == back && t != me => format!("تلویزیون آدرس را برعکس نوشته است: {t}\nاین در بعضی تلویزیون‌ها پیش می‌آید که زبانشان فارسی یا عربی است. این بار همین عدد را برعکس وارد کنید: {back}\nخود تلویزیون آن را {me} می‌نویسد. بعد تلویزیون را کامل خاموش و روشن کنید."),
         (Some(t), Some(me)) if t == me => format!("آدرس نوشته‌شده در تلویزیون ({me}) درست است؛ فقط تلویزیون باید کامل از نو روشن شود."),
         (Some(t), Some(me)) => format!("الان در تلویزیون نوشته شده: {t}\nآدرسی که باید بنویسید: {me}"),
         (None, Some(me)) => format!("آدرسی که باید بنویسید: {me}"),
@@ -158,13 +161,14 @@ pub fn guide(kind: &str, me: &str, port: u16) -> String {
             title: "نصب از همین‌جا",
             who: "سامسونگ با Tizen 4 به بالا (۲۰۱۸ به بعد). مدل‌های ۲۰۲۳ به بعد (Tizen 7) حساب رایگان سامسونگ هم می‌خواهند.",
             steps: vec![
-                "روی تلویزیون صفحهٔ «Apps» را باز کنید و با کنترل عدد 12345 را بزنید (کنترل بدون عدد: دکمهٔ «123»، یا کنترل داخل برنامهٔ SmartThings گوشی).".into(),
+                "روی تلویزیون صفحهٔ «Apps» را باز کنید (در مدل‌های خیلی تازه بعد از آن پایین صفحه «App Settings») و با کنترل عدد 12345 را بزنید (کنترل بدون عدد: دکمهٔ «123»، یا کنترل داخل برنامهٔ SmartThings گوشی).".into(),
                 format!("در پنجره‌ای که باز می‌شود «Developer mode» را «On» کنید و در «Host PC IP» این آدرس را بنویسید: {me}"),
                 "«OK» را بزنید و بعد دکمهٔ پاور کنترل را چند ثانیه نگه دارید تا تلویزیون کامل از نو روشن شود (یا از برق بکشید).".into(),
                 "پایین همین صفحه «پیدا کردن تلویزیون» را بزنید؛ یا آدرس را از Settings › General › Network › Network Status › IP Settings تلویزیون بردارید.".into(),
                 "«نصب روی تلویزیون» را بزنید. اگر تلویزیون گواهی سامسونگ خواست، دکمهٔ صفحهٔ سامسونگ می‌آید: با حساب خودتان وارد شوید و به همین‌جا برگردید.".into(),
             ],
             notes: vec![
+                "اگر زبان تلویزیون فارسی یا عربی است و پیدا نشد یا گفت «Host PC IP» اشتباه است: بعضی مدل‌ها چهار عدد آدرس را برعکس ذخیره می‌کنند. یک بار آدرس را برعکس بنویسید (به جای 192.168.1.5 بنویسید 5.1.168.192) و تلویزیون را کامل خاموش و روشن کنید.",
                 "گیمفا رمز حساب سامسونگ شما را نمی‌بیند؛ ورود فقط روی سایت خود سامسونگ است.",
                 "اگر آدرس این دستگاه بعداً عوض شد، برنامهٔ نصب‌شده کار می‌کند؛ فقط برای نصب دوباره باید «Host PC IP» را درست کنید.",
             ],
