@@ -42,10 +42,57 @@ function drawGuideGames() {
     return li;
   }));
 }
+/** F310 (support #2024, #2025; the phone's OwnPlace.kt): a player's own copy whose place leaves out half of where this game writes its subtitles,
+ *  or does not read them: told under the game's menu, and one press gives the game's own place back. Their copy stays among the profiles. */
+function ownPlaceLost(mine, game) {
+  const of = (a) => (a || []).find((x) => x.id === "subtitles");
+  const g = of(game), m = of(mine);
+  if (!g || !(g.h > 0) || !(g.w > 0)) return false;
+  if (!m || m.enabled === false) return true;
+  const held = (from, size, other, otherSize) => (Math.min(from + size, other + otherSize) - Math.max(from, other)) / size;
+  return held(g.y, g.h, m.y, m.h) < 0.5 || held(g.x, g.w, m.x, m.w) < 0.5;
+}
+function drawPlace() {
+  const p = activeProfile(), own = (cfg.builtins || []).find((b) => b.game === (p?.game || "gta6"));
+  let meant = false;
+  try { meant = !!localStorage.getItem("gf_place_meant_" + p?.id); } catch {}
+  const lost = !!p && !!own && !isBuiltin(p) && !meant && ownPlaceLost(cfg.areas, own.areas);
+  for (const menu of document.querySelectorAll(".gf-own")) {
+    let box = menu.nextElementSibling;
+    if (!box?.classList.contains("gf-place")) {
+      if (!lost) continue;
+      box = document.createElement("div");
+      box.className = "gf-place";
+      menu.after(box);
+    }
+    if (box.dataset.for === (lost ? p.id : "")) continue;
+    box.dataset.for = lost ? p.id : "";
+    box.hidden = !lost;
+    if (!lost) { box.replaceChildren(); continue; }
+    const b = document.createElement("b"), q = document.createElement("p"), row = document.createElement("div");
+    b.textContent = "جای خواندن زیرنویس عوض شده";
+    q.className = "muted small";
+    q.textContent = "در نسخهٔ خودتان از تنظیمات این بازی، برنامه جایی غیر از جای معمول زیرنویس را می‌خواند؛ برای همین شاید هیچ جمله‌ای نیاید.";
+    row.className = "row";
+    for (const [text, cls, act] of [
+      ["برگشت به جای پیشنهادی", "btn primary", () => useProfile(own.id)],
+      ["همین‌طور خوب است", "btn", () => { try { localStorage.setItem("gf_place_meant_" + p.id, "1"); } catch {} drawPlace(); }],
+    ]) {
+      const e = document.createElement("button");
+      e.type = "button";
+      e.className = cls;
+      e.textContent = text;
+      e.onclick = act;
+      row.append(e);
+    }
+    box.append(b, q, row);
+  }
+}
 /** the chosen game's menu under its list; opened by choosing another game */
 let gfOwnGame = "";
 function drawOwn() {
   drawGuideGames();
+  drawPlace();
   const game = activeProfile()?.game || "gta6";
   const chosen = gfOwnGame !== "" && gfOwnGame !== game;
   if (gfOwnGame === game) return;

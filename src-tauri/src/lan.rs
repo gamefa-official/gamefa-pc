@@ -99,6 +99,10 @@ fn handle(app: &AppHandle, cfg: &Mutex<Config>, shared: &Shared, page: &LivePage
     let serve = |s, file: &str| serve_asset(app, s, file);
     let Some(s) = tv_server::route(&req, s, cfg, shared, &serve) else { return };
     let Some(s) = page.route(&req, s, &serve) else { return };
+    // F327 (#2145): a TV's browser at the bare address: what can be opened here, not a white "not found"
+    if tv_server::door(&req) {
+        return serve(s, "door.html");
+    }
     respond(s, "404 Not Found", "text/plain", b"not found")
 }
 

@@ -545,6 +545,11 @@ impl Ocr {
         if self.one_pass {
             return Ok((first.clone(), true, first));
         }
+        // (F308: read cleanly already, and sure whatever the second pass says: one picture, not two or three — on a phone each
+        // takes 100 to 400 ms, and a quarrel's short lines were gone before they had been read twice)
+        if named && (clean_named(&first) || clean_sentence(&first)) {
+            return Ok((first.clone(), true, first));
+        }
         let second = drop_junk(self.recognize_with(crop, Prep::WhiteOrColour)?);
         let score = |w: &[Word]| {
             let (g, b) = quality(w);
@@ -559,7 +564,7 @@ impl Ocr {
         // can beat a junky but useful read such as "gussian FaiLedj" for the Pricedown title)
         let txt = |w: &[Word]| w.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" ");
         // the two readings disagree, or the one taken looks wrong ("to aim uold", "aim7ät")
-        let unsure = !agree(&txt(&first), &txt(&second)) && !(named && clean_named(&first));
+        let unsure = !agree(&txt(&first), &txt(&second));
         let (t1, t2) = (txt(&first), txt(&second));
         // (the first read nothing, the second read words: a rough reading of what's there beats nothing —
         // white letters over sunlit gravel, "Drive t0'the prisgn": as nothing, the line on screen went and
@@ -638,6 +643,21 @@ fn clean_named(words: &[Word]) -> bool {
     let (good, bad) = quality(words);
     let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
     good >= 10 && bad == 0 && name_words(words).is_some_and(|(n, ..)| words.len() > n) && looks_like_words(&text) && !words_out_of_order(words)
+}
+
+/// "A whole sentence, its end read too." (F308, games without speaker names): every word of it read cleanly, from a capital
+/// letter to the mark that ends it — a line half faded in, or cut by something bright, has no end.
+fn clean_sentence(words: &[Word]) -> bool {
+    let (good, bad) = quality(words);
+    let text = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
+    let quote = |c: char| matches!(c, '"' | '\u{201c}' | '\u{201d}' | '\'' | '\u{2019}');
+    good >= 8
+        && bad == 0
+        && words.len() >= 2
+        && text.trim_start_matches(quote).starts_with(|c: char| c.is_ascii_uppercase())
+        && text.trim_end_matches(quote).ends_with(['.', '?', '!', '\u{2026}'])
+        && looks_like_words(&text)
+        && !words_out_of_order(words)
 }
 
 /// GTA VI's speaker names ("Dobbs: Not to be annoying…"): a pale colour that only the first pass
@@ -3758,13 +3778,9 @@ mod f244_scenery_above_the_line {
 
     #[test]
     fn a_clean_line_is_sure_whatever_the_wall_above_reads_as() {
-        // the line read the same twice, then the runes above it
-        let (text, sure, looks) = read(true, &["Atreus: You watching?", "Atreus: You watching?", "1 X 4"]);
-        assert_eq!((text.as_str(), sure), ("Atreus: You watching?", true));
-        assert_eq!(looks, 3, "one look at the wall is enough");
-        // the second pass lost half of it: the first is enough, and no third pass
-        let (text, sure, looks) = read(true, &["Atreus: You watching?", "Atreus: Youwatc!", "1 X 4"]);
-        assert_eq!((text.as_str(), sure, looks), ("Atreus: You watching?", true, 3));
+        // (F308: a clean line is read once, then one look at the runes above it is enough)
+        let (text, sure, looks) = read(true, &["Atreus: You watching?", "1 X 4"]);
+        assert_eq!((text.as_str(), sure, looks), ("Atreus: You watching?", true, 2));
     }
 
     #[test]
@@ -3775,6 +3791,23 @@ mod f244_scenery_above_the_line {
         // GTA VI's own reading as it was: the second pass counts there
         let (_, sure, _) = read(false, &["Atreus: You watching?", "Atreus: Youwatc!", ""]);
         assert!(!sure);
+    }
+
+    /// F308 (#2015 #2016 #2022 #2023 #2125: lines of a quarrel left out): every look takes a phone 100 to 400 ms.
+    #[test]
+    fn a_line_read_cleanly_is_read_once() {
+        for line in ["Dina: Behind the red door.", "Close the door behind you.", "It can wait until we are home!"] {
+            let (text, sure, looks) = read(true, &[line, "", ""]);
+            assert_eq!((text.as_str(), sure, looks), (line, true, 2), "its own look and one above it");
+        }
+        // no end yet (fading in, or cut by something bright), a small first letter, a word spoilt: the other looks as before
+        for line in ["Close the door behind", "lose the door behind you.", "Close the d0orX behind you."] {
+            let (_, _, looks) = read(true, &[line, line, line, line, line, line]);
+            assert!(looks > 2, "{line}: {looks}");
+        }
+        // GTA VI as it was
+        let (_, _, looks) = read(false, &["Lucia: Close the door behind you.", "Lucia: Close the door behind you.", "", ""]);
+        assert!(looks > 2, "{looks}");
     }
 
     #[test]

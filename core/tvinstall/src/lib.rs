@@ -20,10 +20,12 @@ use std::time::Duration;
 pub struct Fail {
     pub code: &'static str,
     pub detail: String,
+    /// said to the player under the code's text: the addresses it is about
+    pub more: String,
 }
 
 pub fn fail<T>(code: &'static str, detail: impl std::fmt::Display) -> Result<T, Fail> {
-    Err(Fail { code, detail: detail.to_string().chars().take(600).collect() })
+    Err(Fail { code, detail: detail.to_string().chars().take(600).collect(), more: String::new() })
 }
 
 /// What a job reports while it works.
@@ -91,7 +93,7 @@ pub struct Ask {
     /// the code LG's Developer Mode app shows
     #[serde(default)]
     pub passphrase: String,
-    /// "beside" (the TV app that works with this phone or computer) or "alone" (Android: the one that needs neither)
+    /// "beside" (the TV app that works with this phone or computer) or "alone" (Android, Samsung: the one that needs neither)
     #[serde(default)]
     pub app: String,
 }
@@ -121,7 +123,7 @@ impl Job {
                     s.say = text::stage("done").into();
                 }
                 Err(e) => {
-                    s.error = text::error(e.code).into();
+                    s.error = format!("{}{}{}", text::error(e.code), if e.more.is_empty() { "" } else { "\n" }, e.more);
                     s.code = e.code.into();
                     s.log.push(format!("failed: {} {}", e.code, e.detail));
                     s.detail = e.detail;
@@ -148,7 +150,10 @@ fn run(dir: &Path, ask: &str, says: &Says) -> Result<(), Fail> {
     match ask.kind.as_str() {
         "lg" => lg::install(dir, ip, &ask.passphrase, &Get::app("Gamefa-LG.ipk"), says),
         "lg_renew" => lg::renew(dir, ip, says),
-        "samsung" => samsung::install(dir, ip, &Get::app("Gamefa-Samsung.wgt"), says),
+        "samsung" => {
+            let app = if ask.app == "alone" { samsung::ALONE } else { samsung::BESIDE };
+            samsung::install(dir, ip, &app, &Get::app(app.file), says)
+        }
         "android" => {
             let app = if ask.app == "alone" { adb::ALONE } else { adb::BESIDE };
             adb::install(dir, SocketAddr::new(IpAddr::V4(ip), adb::PORT), &app, &Get::app(app.file), says)
@@ -245,24 +250,47 @@ pub fn my_address(ip: Ipv4Addr) -> Option<Ipv4Addr> {
     easytizen_core::connectivity::local_ip_towards(ip)
 }
 
-/// This device's address on the home network (Wi-Fi or cable first).
+/// This device's address on the home network.
 pub fn my_lan_address() -> Option<Ipv4Addr> {
-    let mut all: Vec<Ipv4Addr> = lan().into_iter().map(|(ip, _)| ip).collect();
-    all.sort_by_key(|ip| match ip.octets() {
-        [192, 168, ..] => 0,
-        [10, ..] => 1,
-        _ => 2,
-    });
-    all.first().copied()
+    // (the way out to the internet; only asked of the system, nothing is sent)
+    home_address(lan(), my_address(Ipv4Addr::new(1, 1, 1, 1)))
+}
+
+/// F331 (#2149, 2027-01-01): a phone on the home's Wi-Fi with its own hotspot on has two addresses, and the hotspot's (192.168.254.251) was
+/// the one to be typed on the TV, which then let nobody in. First the one the internet is reached by, then a Wi-Fi or cable, a hotspot last.
+fn home_address(all: Vec<(Ipv4Addr, String)>, route: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
+    const OWN: [&str; 9] = ["swlan", "softap", "ap", "p2p", "rndis", "usb", "ncm", "bt-pan", "br"];
+    all.into_iter()
+        .min_by_key(|(ip, name)| {
+            let n = name.to_lowercase();
+            let net = match ip.octets() {
+                [192, 168, ..] => 0,
+                [10, ..] => 1,
+                _ => 2,
+            };
+            // (wlan0 before wlan1: some phones' hotspot is the second)
+            (route != Some(*ip), OWN.iter().any(|s| n.starts_with(s)), net, n)
+        })
+        .map(|(ip, _)| ip)
+}
+
+/// F328 (#2144, 2027-01-01): is this address one a TV at home can reach? A phone without Wi-Fi showed its SIM's address (10.151.45.41) as the one
+/// to be typed on the TV. Operators give private addresses too, and each phone maker names that interface its own way: on a phone an address of
+/// theirs (10…, 172.16-31…) counts only on an interface that is surely Wi-Fi, a hotspot or a cable; 192.168… is never an operator's.
+fn at_home(ip: Ipv4Addr, name: &str, phone: bool) -> bool {
+    const AWAY: [&str; 18] =
+        ["tun", "ppp", "rmnet", "ccmni", "docker", "veth", "utun", "wg", "tap", "pdp", "ipsec", "vmnet", "virbr", "v4-", "clat", "seth", "ccemni", "dummy"];
+    const HOME: [&str; 12] = ["wlan", "swlan", "wifi", "ap", "softap", "eth", "usb", "rndis", "ncm", "bt-pan", "p2p", "br"];
+    let n = name.to_lowercase();
+    ip.is_private() && !AWAY.iter().any(|s| n.starts_with(s)) && (!phone || ip.octets()[0] == 192 || HOME.iter().any(|s| n.starts_with(s)))
 }
 
 fn lan() -> Vec<(Ipv4Addr, String)> {
-    let skip = ["tun", "ppp", "rmnet", "ccmni", "docker", "veth", "utun", "wg", "tap", "pdp_ip", "ipsec", "vmnet", "virbr"];
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|i| match i.addr {
-            if_addrs::IfAddr::V4(a) if a.ip.is_private() && !skip.iter().any(|s| i.name.to_lowercase().starts_with(s)) => Some((a.ip, i.name)),
+            if_addrs::IfAddr::V4(a) if at_home(a.ip, &i.name, cfg!(target_os = "android")) => Some((a.ip, i.name)),
             _ => None,
         })
         .collect()
@@ -318,9 +346,11 @@ pub fn find_json(kind: &str) -> String {
 
 /// Every kind of TV with its ways (`text::guide`, this device's address at home in it): [{name, ways: […]}].
 pub fn ways_json(port: u16) -> String {
-    let me = lan().first().map(|(ip, _)| ip.to_string()).unwrap_or_default();
+    let me = my_lan_address().map(|ip| ip.to_string()).unwrap_or_default();
     let way = |w: &&str| serde_json::from_str::<serde_json::Value>(&text::guide(w, &me, port)).unwrap_or_default();
-    let all: Vec<_> = text::BRANDS.iter().map(|(name, ways)| serde_json::json!({ "name": name, "ways": ways.iter().map(way).collect::<Vec<_>>() })).collect();
+    // (Hisense: only where the phone itself has the game's picture to give)
+    let hisense = cfg!(any(target_os = "android", test)).then_some(&text::HISENSE);
+    let all: Vec<_> = text::BRANDS.iter().chain(hisense).map(|(name, ways)| serde_json::json!({ "name": name, "ways": ways.iter().map(way).collect::<Vec<_>>() })).collect();
     serde_json::to_string(&all).unwrap_or_default()
 }
 
@@ -360,6 +390,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sims_address_is_not_the_homes() {
+        // F328 (#2144): what was shown to a player with the phone's Wi-Fi off
+        for (ip, name, home) in [
+            ("10.151.45.41", "rmnet_data2", false),
+            ("10.151.45.41", "seth_lte0", false),
+            ("10.151.45.41", "pdp0", false),
+            ("10.151.45.41", "x_new_name0", false),
+            ("100.72.1.9", "rmnet1", false),
+            ("10.0.0.7", "wlan0", true),
+            ("172.20.10.2", "wlan1", true),
+            ("192.168.1.9", "wlan0", true),
+            ("192.168.43.1", "ap0", true),
+            ("192.168.60.157", "swlan0", true),
+            ("192.168.1.9", "x_new_name0", true),
+            ("10.8.0.2", "tun0", false),
+        ] {
+            assert_eq!(super::at_home(ip.parse().unwrap(), name, true), home, "{ip} {name}");
+        }
+        // F331 (#2149): the home's Wi-Fi and the phone's own hotspot, in any order, with or without the internet by it
+        let two = |a: (&str, &str), b: (&str, &str), route: &str| {
+            let l = |x: (&str, &str)| (x.0.parse().unwrap(), x.1.to_string());
+            super::home_address(vec![l(a), l(b)], route.parse().ok()).unwrap().to_string()
+        };
+        let (home, own) = (("192.168.1.23", "wlan0"), ("192.168.254.251", "swlan0"));
+        for route in ["192.168.1.23", "10.151.45.41", ""] {
+            assert_eq!((two(home, own, route), two(own, home, route)), ("192.168.1.23".into(), "192.168.1.23".into()), "{route}");
+        }
+        assert_eq!(two(("192.168.43.1", "wlan1"), ("10.0.0.7", "wlan0"), "10.0.0.7"), "10.0.0.7");
+        assert_eq!(two(("192.168.56.1", "VirtualBox"), ("192.168.1.5", "Ethernet"), "192.168.1.5"), "192.168.1.5");
+        assert_eq!(super::home_address(vec![("192.168.43.1".parse().unwrap(), "ap0".into())], "10.151.45.41".parse().ok()).unwrap().to_string(), "192.168.43.1");
+        assert_eq!(super::home_address(vec![], None), None);
+        // a computer names its cards as it likes
+        assert!(super::at_home("10.0.0.7".parse().unwrap(), "Ethernet 2", false) && super::at_home("10.0.0.7".parse().unwrap(), "en0", false));
+    }
+
+    #[test]
     fn only_home_addresses() {
         assert_eq!(address(" ۱۹۲.۱۶۸.۱.۷ ").unwrap(), Ipv4Addr::new(192, 168, 1, 7));
         for bad in ["8.8.8.8", "", "tv", "192.168.1", "192.168.1.300", "192.168.1.7:80"] {
@@ -384,7 +450,7 @@ mod tests {
     fn guides() {
         let v: serde_json::Value = serde_json::from_str(&ways_json(8791)).unwrap();
         let ways: Vec<_> = v.as_array().unwrap().iter().flat_map(|b| b["ways"].as_array().unwrap()).collect();
-        assert_eq!(ways.iter().map(|w| w["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["lg_web", "lg", "samsung", "android"]);
+        assert_eq!(ways.iter().map(|w| w["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["lg_web", "lg", "samsung", "android", "vidaa"]);
         for w in ways {
             assert!(w["steps"].as_array().unwrap().len() >= 5 && !w["who"].as_str().unwrap().is_empty() && !w["trial"].as_str().unwrap().is_empty(), "{w}");
         }

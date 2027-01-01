@@ -52,6 +52,9 @@
     .gf-own { margin: 8px 0 10px; border: 1px solid var(--line, #0003); border-radius: 10px; padding: 0 12px; background: rgba(127,127,127,.07); }
     .gf-own > summary { cursor: pointer; font-weight: bold; padding: 9px 0; }
     .gf-own p { margin: 2px 0 8px; }
+    .gf-place { margin: 0 0 10px; border: 1px solid #ffb45466; border-radius: 10px; padding: 9px 12px; }
+    .gf-place p { margin: 2px 0 8px; }
+    .gf-place .row { gap: 8px; flex-wrap: wrap; }
     .gf-own .row { gap: 8px; flex-wrap: wrap; padding-bottom: 10px; }
     [data-gta][hidden] { display: none !important; }
     /* 0.2.70 (owner 2026-12-25: "the history, send and the Telegram group: the buttons of one size") */
@@ -1227,6 +1230,7 @@
           <details class="gf-sec" id="gf-sec-changes">
             <summary><span class="gf-ico">🆕</span><b>تغییرات نسخه‌ها</b><small>امکانات تازه و مشکل‌های درست‌شدهٔ هر نسخه</small></summary>
             <div class="gf-body">
+                <div class="gf-ch" id="gf-ch-0289"><b dir="ltr">0.2.89</b><ul><li>گفت‌وگوهای تند و پشت سر هم: جمله‌های کوتاه خیلی کمتر جا می‌مانند، مخصوصاً روی کامپیوترهای کندتر.</li><li>اگر جای خواندن زیرنویس را قبلاً عوض کرده‌اید و زیرنویس نمی‌آید، زیر تنظیمات همان بازی گفته می‌شود و با یک دکمه به جای پیشنهادی برمی‌گردد.</li><li>مرورگر تلویزیون: اگر مدل تلویزیون شناخته نشود، به‌جای «not found» صفحهٔ انتخاب تلویزیون می‌آید.</li><li>نصب گیمفا روی تلویزیون: اگر کامپیوتر دو شبکه داشته باشد (مثلاً هات‌اسپات)، آدرس درست نشان داده می‌شود؛ برای سامسونگ هم اگر Host PC IP درست نباشد، آدرس درست همان‌جا نوشته می‌شود.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0288"><b dir="ltr">0.2.88</b><ul><li>فهرست «بازی شما»: بازی‌هایی که آخرین بار بازی کرده‌اید حالا بالای فهرست هستند.</li><li>نقشه: بعد از جست‌وجو، نقشه روی جای انتخاب‌شده می‌ماند و علامتش همیشه دیده می‌شود.</li><li>تلویزیون LG: مرورگر مدل‌های بیشتری شناخته می‌شود و صفحهٔ اتصال با کد می‌آید؛ اگر نیامد، دکمه‌اش در همان صفحه هست.</li><li>شمارهٔ اشتراک شما زیر «حساب» نوشته می‌شود.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0287"><b dir="ltr">0.2.87</b><ul><li>«پشتیبانی» دو زبانه شد: «پیام به پشتیبانی» و «بازی پیشنهادی». اسم بازی‌هایی را که دوست دارید به گیمفا اضافه شوند آنجا بنویسید (تا ۵ بازی).</li><li>اشتراک با PayPal: دکمهٔ «باز کردن تلگرام پشتیبانی» گفتگو با پشتیبانی را مستقیم باز می‌کند.</li></ul></div>
                 <div class="gf-ch" id="gf-ch-0286"><b dir="ltr">0.2.86</b><ul><li>زیرنویس‌های دوخطی که خط دومشان زیر جمله شروع می‌شود، نه زیر اسم گوینده (مثل Cyberpunk 2077): گاهی فقط کلمهٔ آخر ترجمه می‌شد؛ حالا کل جمله می‌آید.</li><li>The Last of Us Part II: وقتی زیرنویس اسم گوینده را فقط سر خط اول می‌نویسد، خط‌های بعدی هم با صدای همان شخصیت گفته می‌شوند؛ قبلاً گاهی صدای الی و دینا وسط حرف مردانه می‌شد.</li></ul></div>

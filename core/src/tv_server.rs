@@ -37,6 +37,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("i18n.js", "text/javascript", include_bytes!("../web/i18n.js")),
     // (Gamefa 2026-12-25: an LG TV's own browser, nothing installed)
     ("lg.html", "text/html; charset=utf-8", include_bytes!("../web/lg.html")),
+    ("door.html", "text/html; charset=utf-8", include_bytes!("../web/door.html")),
     ("i18n/ar.js", "text/javascript", include_bytes!("../web/i18n/ar.js")),
     ("i18n/bn.js", "text/javascript", include_bytes!("../web/i18n/bn.js")),
     ("i18n/cs.js", "text/javascript", include_bytes!("../web/i18n/cs.js")),
@@ -102,7 +103,7 @@ pub fn serve_bundled(s: TcpStream, path: &str) {
 /// The TV routes. `serve` answers with one of the page's files by name ("tv.html"). The stream back
 /// when the request is for something else (the caller answers it).
 pub fn route(req: &Request, s: TcpStream, cfg: &Mutex<Config>, live: &Live, serve: &dyn Fn(TcpStream, &str)) -> Option<TcpStream> {
-    let (path, query) = (req.path.as_str(), req.query.as_str());
+    let (path, query) = (page_named(req), req.query.as_str());
     match path {
         // the TV app's page: the overlays over the whole picture, for a connected TV only (its key in t=)
         "/tv" | "/tv.json" | "/tv/forget" if !live.tvs.allowed(param(query, "t")) => respond(s, "403 Forbidden", "text/plain", b"not connected"),
@@ -157,6 +158,22 @@ pub fn old_browser(user_agent: &str) -> bool {
         Some(major) => major <= OLD_CHROMIUM,
         None => user_agent.contains("Tizen"),
     }
+}
+
+/// The page a browser asks for, as it may be typed with a TV's remote: "/LG", "/lg/", "/play " are those pages too (F327).
+fn page_named(req: &Request) -> &str {
+    let typed = req.path.replace("%20", "").trim_end_matches(['/', '.']).to_ascii_lowercase();
+    match typed.as_str() {
+        _ if req.method != "GET" => req.path.as_str(),
+        "/lg" => "/lg",
+        _ => req.path.as_str(),
+    }
+}
+
+/// F327 (#2145): a browser at the bare address, or at one that is nothing here, with the live page off: not a white "not found"
+/// but the ways there are, to be chosen on the TV. Only for what a person opens (a page, no file and no question of a program).
+pub fn door(req: &Request) -> bool {
+    req.method == "GET" && !req.path.starts_with("/tv") && !req.path.starts_with("/vit-tv") && !req.path.trim_start_matches('/').contains(['/', '.'])
 }
 
 /// Is it an LG TV's browser ("Web0S" in its user agent, with a zero)? (F307, #2003: a 2026 LG was given the plain page: any spelling of
@@ -251,6 +268,7 @@ fn handle(cfg: &Mutex<Config>, live: &Live, page: Option<&LivePage>, s: TcpStrea
     match req.path.as_str() {
         "/common.js" | "/fonts.css" => serve_bundled(s, req.path.trim_start_matches('/')),
         p if p.starts_with("/fonts/") && !p.contains("..") => serve_bundled(s, p.trim_start_matches('/')),
+        _ if door(&req) => serve_bundled(s, "door.html"),
         _ => respond(s, "404 Not Found", "text/plain", b"not found"),
     }
 }
@@ -341,8 +359,17 @@ mod tests {
         for ua in ["Mozilla/5.0 (Linux; Android 14; LGE Build) Chrome/130", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 8.0) Chrome/108", "Mozilla/5.0 (Linux/SmartTV; VIDAA/7.0(Hisense;SmartTV)) Chrome/88", "Mozilla/5.0 (Windows NT 10.0) Chrome/130"] {
             assert!(!lg_browser(ua), "{ua}");
         }
-        // any other browser there: as before (nothing while the live page is off)
-        assert!(get(server.port, "/").0.starts_with("HTTP/1.1 404"));
+        // any other browser there (F327): the ways to choose from, never a white "not found"; a page typed with a remote's keys too
+        let ways = asset("door.html").unwrap().1;
+        for p in ["/", "/1", "/index", "/gamefa"] {
+            assert_eq!(get(server.port, p).1, ways, "{p}");
+        }
+        for p in ["/LG", "/lg/", "/Lg%20"] {
+            assert_eq!(get(server.port, p).1, page, "{p}");
+        }
+        for p in ["/favicon.ico", "/live.json", "/vit-tv", "/fonts/none.ttf", "/../etc/passwd"] {
+            assert!(get(server.port, p).0.starts_with("HTTP/1.1 404"), "{p}");
+        }
     }
 
     #[test]

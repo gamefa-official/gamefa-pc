@@ -25,7 +25,7 @@
     }
     if (mine && s.state && s.state.done) {
       const st = s.state;
-      return `<div class="callout">${st.ok ? "✓ " + esc(st.say) + (s.ask === "lg_renew" ? "" : "<br>" + esc(w.after)) : `<span style="color:var(--err)">${esc(st.error)}</span>`}</div>
+      return `<div class="callout">${st.ok ? "✓ " + esc(st.say) + (s.ask === "lg_renew" ? "" : "<br>" + esc(w.after)) : `<span style="color:var(--err);white-space:pre-line">${esc(st.error)}</span>`}</div>
         ${st.ok ? join : ""}<button class="btn" data-do="again">${st.ok ? "برگشت" : "دوباره"}</button>`;
     }
     const f = s.found[w.kind];

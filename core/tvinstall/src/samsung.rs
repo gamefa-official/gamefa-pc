@@ -14,29 +14,44 @@ use std::net::Ipv4Addr;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const APP: &str = "GamefaTV01.Gamefa";
-const PACKAGE: &str = "GamefaTV01";
+pub struct App {
+    pub file: &'static str,
+    id: &'static str,
+    package: &'static str,
+    /// the oldest Tizen it runs on
+    from: u32,
+}
+/// shows what this phone or computer sends
+pub const BESIDE: App = App { file: "Gamefa-Samsung.wgt", id: "GamefaTV01.Gamefa", package: "GamefaTV01", from: 2 };
+/// does all of it on the TV (its page is for a 2021 TV on)
+pub const ALONE: App = App { file: "Gamefa-Samsung-Alone.wgt", id: "GamefaTV02.GamefaAlone", package: "GamefaTV02", from: 6 };
 const NAME: &str = "Gamefa";
 /// Samsung's own package with the kit's certificate files, and our copy (each file is checked against its known sum)
 const KIT: &str = "https://dl.gamefa.net/tools/certificate-generator_0.1.4_ubuntu-64.zip";
 
-pub fn install(dir: &Path, ip: Ipv4Addr, get: &Get, says: &Says) -> Result<(), Fail> {
-    install_on(dir, ip, &CheckOptions::default(), get, says)
+pub fn install(dir: &Path, ip: Ipv4Addr, app: &App, get: &Get, says: &Says) -> Result<(), Fail> {
+    install_on(dir, ip, &CheckOptions::default(), app, get, says)
 }
 
-pub fn install_on(dir: &Path, ip: Ipv4Addr, at: &CheckOptions, get: &Get, says: &Says) -> Result<(), Fail> {
+pub fn install_on(dir: &Path, ip: Ipv4Addr, at: &CheckOptions, app: &App, get: &Get, says: &Says) -> Result<(), Fail> {
     says.step("connect");
     let c = check_connection(ip, at, &says.cancel);
     says.stopped()?;
     says.log(format!("tv: {}", serde_json::to_string(&c.samsung).unwrap_or_default().chars().take(250).collect::<String>()));
     if !c.sdb_ok {
-        return fail(why(&c), format!("{:?} port {:?} {}", c.diagnosis, c.sdb_port, c.technical.clone().unwrap_or_default()));
+        let (me, there) = (crate::my_address(ip), c.samsung.as_ref().and_then(|s| s.developer_ip).map(|ip| ip.to_string()));
+        let r = fail(why(&c), format!("{:?} port {:?} here {me:?} {}", c.diagnosis, c.sdb_port, c.technical.clone().unwrap_or_default()));
+        return r.map_err(|e| Fail { more: if e.code == "samsung_host" { crate::text::addresses(there.as_deref(), me) } else { String::new() }, ..e });
     }
     let id = c.identity.clone();
     let duid = id.as_ref().and_then(|i| i.duid.clone());
     let version = id.as_ref().and_then(|i| i.platform_version.clone());
     says.log(format!("tizen {version:?}, model {:?}, id {}", id.as_ref().and_then(|i| i.model.clone()), duid.is_some()));
-    let new = version.as_deref().and_then(|v| v.split('.').next()).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 7);
+    let tizen = version.as_deref().and_then(|v| v.split('.').next()).and_then(|v| v.parse::<u32>().ok());
+    if tizen.is_some_and(|v| v < app.from) {
+        return fail("samsung_old", format!("tizen {version:?}, {} wants {}", app.file, app.from));
+    }
+    let new = tizen.is_some_and(|v| v >= 7);
     let package = get.bytes(says)?;
 
     // (a certificate Samsung gave for this TV before is used again)
@@ -57,8 +72,8 @@ pub fn install_on(dir: &Path, ip: Ipv4Addr, at: &CheckOptions, get: &Get, says: 
                 at.sdb_port,
                 &mut Cursor::new(&signed),
                 signed.len() as u64,
-                APP,
-                Some(PACKAGE),
+                app.id,
+                Some(app.package),
                 true,
                 Duration::from_secs(12),
                 &says.cancel,
@@ -80,7 +95,7 @@ pub fn install_on(dir: &Path, ip: Ipv4Addr, at: &CheckOptions, get: &Get, says: 
             // (Gamefa put there before with another certificate: the TV wants that one gone first)
             if r.verdict == InstallVerdict::Failed(InstallFailure::AuthorMismatch) && !removed {
                 removed = true;
-                let said = sdb::uninstall_app(ip, at.sdb_port, APP, Duration::from_secs(12), &says.cancel).or_else(|e| fail("samsung_lost", e))?;
+                let said = sdb::uninstall_app(ip, at.sdb_port, app.id, Duration::from_secs(12), &says.cancel).or_else(|e| fail("samsung_lost", e))?;
                 says.log(format!("removed the old one: {}", said.trim()));
                 continue;
             }
@@ -172,7 +187,7 @@ fn kits(dir: &Path, says: &Says) -> Result<Pair, Fail> {
     let p = password()?;
     let made = signers.create_profile(NAME, &p, now()).or_else(|e| fail("samsung_kit", e))?;
     put(&place, &made.author_p12, &made.distributor_p12, &p);
-    take(&place).ok_or(Fail { code: "samsung_kit", detail: "kept badly".into() })
+    take(&place).ok_or(Fail { code: "samsung_kit", detail: "kept badly".into(), more: String::new() })
 }
 
 /// The certificate Samsung gives an account for this TV: the player signs in on Samsung's own page, in the browser; the answer
@@ -195,13 +210,13 @@ fn samsungs(dir: &Path, duid: Option<&str>, says: &Says) -> Result<Pair, Fail> {
     says.step("samsung_ask");
     let ask = CaClient::default();
     let p = password()?;
-    let not = |e: CaError| Fail { code: if e == CaError::RateLimited { "samsung_busy" } else { "samsung_ask" }, detail: e.to_string() };
+    let not = |e: CaError| Fail { code: if e == CaError::RateLimited { "samsung_busy" } else { "samsung_ask" }, detail: e.to_string(), more: String::new() };
     let author = samsung_ca::issue_author(&ask, &token, NAME, &p).map_err(not)?;
     says.stopped()?;
     let distributor = samsung_ca::issue_distributor(&ask, &token, &[duid.to_string()], &p).map_err(not)?;
     let place = dir.join(file(duid));
     put(&place, &author, &distributor, &p);
-    take(&place).ok_or(Fail { code: "samsung_ask", detail: "kept badly".into() })
+    take(&place).ok_or(Fail { code: "samsung_ask", detail: "kept badly".into(), more: String::new() })
 }
 
 #[cfg(all(test, feature = "mock-tv"))]
@@ -236,6 +251,10 @@ mod tests {
             assert!(out.status.success());
             std::fs::read(d.path().join("a.wgt")).unwrap()
         });
+        served(body)
+    }
+
+    fn served(body: Vec<u8>) -> Get {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let at = l.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -252,7 +271,7 @@ mod tests {
     fn on(dir: &Path, tv: &MockTv) -> (Result<(), Fail>, crate::State) {
         let says = crate::quiet();
         let at = CheckOptions { sdb_port: tv.port, api_port: 9, ..Default::default() };
-        (install_on(dir, Ipv4Addr::LOCALHOST, &at, &package(), &says), says.seen())
+        (install_on(dir, Ipv4Addr::LOCALHOST, &at, &BESIDE, &package(), &says), says.seen())
     }
 
     #[test]
@@ -265,22 +284,43 @@ mod tests {
             let tv = MockTv::start_with(Ipv4Addr::LOCALHOST, 0, DUID, faults).unwrap();
             if old {
                 // (put there before with another certificate: taken off first)
-                tv.state.lock().unwrap().installed.push(APP.into());
+                tv.state.lock().unwrap().installed.push(BESIDE.id.into());
             }
             let (r, s) = on(dir.path(), &tv);
             assert_eq!(r, Ok(()), "{:?}", s.log);
             let t = tv.state.lock().unwrap();
-            assert_eq!(t.installed, [APP]);
+            assert_eq!(t.installed, [BESIDE.id]);
             assert!(old == t.shell_commands.iter().any(|c| c.contains("vd_appuninstall")), "{:?}", t.shell_commands);
             assert!(!s.log.iter().any(|l| l.contains("pw") || l.contains(DUID)), "nothing secret in the report: {:?}", s.log);
         }
+    }
+
+    /// GF_ALONE: the TV's own app («بدون گوشی»), signed and put on the TV like the other, both side by side.
+    #[test]
+    fn the_app_that_needs_no_phone_stands_beside_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, d) = (p12(dir.path(), None), p12(dir.path(), Some(DUID)));
+        put(&dir.path().join(file(DUID)), &a, &d, "pw");
+        let tv = MockTv::start(Ipv4Addr::LOCALHOST, 0, DUID).unwrap();
+        assert_eq!(on(dir.path(), &tv).0, Ok(()));
+        let says = crate::quiet();
+        let at = CheckOptions { sdb_port: tv.port, api_port: 9, ..Default::default() };
+        let get = std::env::var("GF_ALONE").ok().map(|f| served(std::fs::read(f).unwrap())).unwrap_or_else(package);
+        assert_eq!(install_on(dir.path(), Ipv4Addr::LOCALHOST, &at, &ALONE, &get, &says), Ok(()), "{:?}", says.seen().log);
+        assert_eq!(tv.state.lock().unwrap().installed, [BESIDE.id, ALONE.id]);
     }
 
     #[test]
     fn says_what_went_wrong() {
         let dir = tempfile::tempdir().unwrap();
         let tv = MockTv::start_with(Ipv4Addr::LOCALHOST, 0, DUID, MockFaults { close_on_connect: true, ..Default::default() }).unwrap();
-        assert_eq!(on(dir.path(), &tv).0.unwrap_err().code, "samsung_host");
+        let e = on(dir.path(), &tv).0.unwrap_err();
+        assert_eq!(e.code, "samsung_host");
+        // F331: with the address to be typed
+        assert!(e.more.ends_with("127.0.0.1") && e.detail.contains("here Some(127.0.0.1)"), "{e:?}");
+        let (me, text) = (Some(Ipv4Addr::new(192, 168, 1, 23)), crate::text::addresses);
+        assert!(text(Some("192.168.254.251"), me).contains("192.168.254.251\n") && text(Some("192.168.254.251"), me).ends_with("192.168.1.23"));
+        assert!(text(Some("192.168.1.23"), me).contains("درست است") && text(None, None).is_empty());
         // another TV's certificate: refused, and thrown away so that the next try asks for a new one
         let tv = MockTv::start(Ipv4Addr::LOCALHOST, 0, DUID).unwrap();
         let (a, d) = (p12(dir.path(), None), p12(dir.path(), Some("ANOTHERTV0001")));
@@ -298,6 +338,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         put(&dir.path().join("x"), &made.author_p12, &made.distributor_p12, "pw");
         let (a, d) = take(&dir.path().join("x")).unwrap();
+        // F325: the kit's own authority ends on 2027-01-01: what is made after that is still signed, inside the authority's dates
+        for later in [now() + 30 * 86_400, 1_798_761_600 + 3600, 1_830_297_600] {
+            let made = signers.create_profile(NAME, "pw", later).unwrap();
+            put(&dir.path().join("y"), &made.author_p12, &made.distributor_p12, "pw");
+            let (a, d) = take(&dir.path().join("y")).unwrap();
+            println!("made at {later}: author {:?}..{:?}", a.info.not_before, a.info.not_after);
+            std::fs::write(dir.path().join("in.wgt"), package().bytes(&crate::quiet()).unwrap()).unwrap();
+            sign_wgt(&dir.path().join("in.wgt"), &dir.path().join("out.wgt"), &a, &d, &crate::quiet().cancel, &mut |_| {}).unwrap();
+        }
         // (the kit's distributor half ended in October 2022 and is what everyone's packages still carry: those TVs do not
         // look at the dates)
         assert!(a.info.not_after != d.info.not_after);
