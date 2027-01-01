@@ -5,6 +5,7 @@
 //! server 1). The choice says which goes first; the other takes over by itself when it does not answer; "auto" measures both.
 //! 0.2.60 (owner 2026-12-23: "one more address; app.diginoy.com and app2.diginoy.com first, then app2.gamefa.net, the last
 //! app.gamefa.com"): NET is server 2 under a name of another domain, for the day diginoy.com does not work.
+//! 0.2.88 (owner 2027-01-01): INFO, server 2 once more, under a domain whose DNS is with another company than all the others'.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
@@ -15,7 +16,8 @@ pub const MAIN: &str = "https://app.diginoy.com";
 pub const BACKUP: &str = "https://app.gamefa.com";
 pub const TURKEY: &str = "https://app2.diginoy.com";
 pub const NET: &str = "https://app2.gamefa.net";
-const ALL: [&str; 4] = [MAIN, TURKEY, NET, BACKUP];
+pub const INFO: &str = "https://app.gamefa.info";
+const ALL: [&str; 5] = [MAIN, TURKEY, NET, INFO, BACKUP];
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 /// 0 = server 1 first, 1 = server 2 first, 2 = by itself
@@ -65,7 +67,7 @@ pub fn choose(c: &str) {
 /// the choice, the server used now and its last measure, for the page and support reports
 pub fn status() -> serde_json::Value {
     let ms = MS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    serde_json::json!({ "choice": choice(), "now": if base() == TURKEY || base() == NET { "tr" } else { "ir" }, "url": base(), "ms": ms.get(base()), "all": ms })
+    serde_json::json!({ "choice": choice(), "now": if base() == TURKEY || base() == NET || base() == INFO { "tr" } else { "ir" }, "url": base(), "ms": ms.get(base()), "all": ms })
 }
 
 pub fn start() {
@@ -102,7 +104,7 @@ fn look(force: bool) {
 /// "auto": server 2 only when it is clearly faster (a quarter and 20 ms), so it does not go back and forth.
 fn pick(choice: &str, now: &'static str, mut measured: impl FnMut(&'static str) -> i64) -> &'static str {
     if choice != "auto" {
-        let order = if choice == "tr" { [TURKEY, MAIN, NET, BACKUP] } else { [MAIN, TURKEY, NET, BACKUP] };
+        let order = if choice == "tr" { [TURKEY, MAIN, NET, INFO, BACKUP] } else { [MAIN, TURKEY, NET, INFO, BACKUP] };
         return order.into_iter().find(|a| measured(a) >= 0).unwrap_or(now);
     }
     let (a, b) = (measured(MAIN), measured(TURKEY));
@@ -115,7 +117,7 @@ fn pick(choice: &str, now: &'static str, mut measured: impl FnMut(&'static str) 
     } else if b >= 0 {
         TURKEY
     } else {
-        [NET, BACKUP].into_iter().find(|a| measured(a) >= 0).unwrap_or(now)
+        [NET, INFO, BACKUP].into_iter().find(|a| measured(a) >= 0).unwrap_or(now)
     }
 }
 
@@ -160,6 +162,18 @@ mod tests {
             assert_eq!(p4(c, NET, -1, 90, 20, 20), TURKEY, "{c}: back by itself");
             assert_eq!(p4(c, NET, -1, -1, -1, -1), NET, "{c}: no internet, nothing changes");
         }
+    }
+
+    /// owner 2027-01-01: app.gamefa.info between app2.gamefa.net and app.gamefa.com
+    #[test]
+    fn the_address_with_a_dns_of_its_own_before_the_last() {
+        let p5 = |c: &str, now, net: i64, info: i64, cdn: i64| pick(c, now, |a| if a == NET { net } else if a == INFO { info } else if a == BACKUP { cdn } else { -1 });
+        for c in ["ir", "tr", "auto"] {
+            assert_eq!(p5(c, MAIN, -1, 80, 20), INFO, "{c}");
+            assert_eq!(p5(c, INFO, 90, 80, 20), NET, "{c}");
+            assert_eq!(p5(c, INFO, -1, -1, 20), BACKUP, "{c}");
+        }
+        assert_eq!(swap("https://app.gamefa.info/dl/x"), format!("{}/dl/x", base()));
     }
 
     #[test]

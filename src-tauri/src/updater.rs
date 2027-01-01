@@ -22,7 +22,7 @@ const RELEASES: &str = "https://api.github.com/repos/vi-translator/vi-translator
 /// Gamefa (owner 2026-11-22: "the Windows app updates itself too"): the newest Gamefa PC is described on gamefa's
 /// game server (~/.gamefa-translator/send-pc.sh writes it): {"version","url","mirror","sig","sha256","notes"}
 /// (Gamefa for Mac, 0.2.32: its own mac.json, the same version as Windows' (one code, both built together))
-const GAMEFA_DL: [&str; 4] = ["https://app.diginoy.com/dl", "https://app2.gamefa.net/dl", "https://app.gamefa.com/dl", "https://play.gamefa.com/gtr/dl"];
+const GAMEFA_DL: [&str; 5] = ["https://app.diginoy.com/dl", "https://app2.gamefa.net/dl", "https://app.gamefa.info/dl", "https://app.gamefa.com/dl", "https://play.gamefa.com/gtr/dl"];
 /// The Ed25519 key Gamefa PC's files are signed with (its private half only in ~/.gamefa-translator/pc-update-key.pem)
 const GAMEFA_KEY: &str = "zupP7gF0zYAKcTrbNXFzi3+6MZzGfgjX1KWhcjKplrc=";
 /// Ed25519 public key that release files are signed with, and the check (in the core: page
